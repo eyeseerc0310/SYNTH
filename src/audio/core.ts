@@ -44,6 +44,10 @@ export class AudioCore {
 
   async start(): Promise<void> {
     if (this.ctx) { await this.ctx.resume(); return; }
+    // iPad/iPhone Safari treats web audio as "ambient" sound, which silent
+    // mode mutes. An instrument should play like music does: ask for playback.
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = 'playback';
     const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     this.noiseBuf = noiseBuffer(ctx);
