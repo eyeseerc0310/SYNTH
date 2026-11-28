@@ -18,17 +18,18 @@ import { ICONS } from '../icons';
 import { ARP_MODES, ARP_RATES, DEFS, fmtHz, fmtPct, fmtTime, fromNorm, toNorm, type ParamId } from '../../audio/params';
 import type { SoundStore } from '../../audio/store';
 
-export function soundPage(store: SoundStore): { el: HTMLElement; controls: Control[] } {
-  const p = () => store.p;
+/** `st` returns the selected track's sound (the page follows track changes). */
+export function soundPage(st: () => SoundStore): { el: HTMLElement; controls: Control[] } {
+  const p = () => st().p;
   const controls: Control[] = [];
   const add = <T extends Control>(c: T) => { controls.push(c); return c; };
   const param = (label: string, id: ParamId, fmt: (v: number) => string) => {
     const s = add(slider({
       label,
       get: () => toNorm(id, p()[id]),
-      set: n => store.set(id, fromNorm(id, n)),
+      set: n => st().set(id, fromNorm(id, n)),
       format: () => fmt(p()[id]),
-      reset: () => store.set(id, DEFS[id].def),
+      reset: () => st().set(id, DEFS[id].def),
     }));
     return add(tile(label, () => fmt(p()[id]), s.el));
   };
@@ -40,7 +41,7 @@ export function soundPage(store: SoundStore): { el: HTMLElement; controls: Contr
       { label: 'Saw', icon: ICONS.saw }, { label: 'Square', icon: ICONS.square },
     ],
     get: () => p().osc1Wave,
-    set: i => { store.set('osc1Wave', i); store.set('osc2Wave', i); },
+    set: i => { st().set('osc1Wave', i); st().set('osc2Wave', i); },
   }));
 
   // SPACE moves reverb and delay together, by the same amount
@@ -51,16 +52,16 @@ export function soundPage(store: SoundStore): { el: HTMLElement; controls: Contr
     set: n => {
       const d = n - spaceGet();
       const r = p().reverb, dl = p().delayMix;
-      store.set('reverb', r + d);
-      store.set('delayMix', dl + d);
+      st().set('reverb', r + d);
+      st().set('delayMix', dl + d);
     },
     format: () => fmtPct(spaceGet()),
-    reset: () => { store.set('reverb', DEFS.reverb.def); store.set('delayMix', DEFS.delayMix.def); },
+    reset: () => { st().set('reverb', DEFS.reverb.def); st().set('delayMix', DEFS.delayMix.def); },
   }));
 
-  const arpOn = add(toggle({ label: 'ARP', get: () => p().arpOn === 1, set: on => store.set('arpOn', on ? 1 : 0) }));
-  const arpMode = add(choice({ options: ARP_MODES.map(m => ({ label: m })), get: () => p().arpMode, set: i => store.set('arpMode', i) }));
-  const arpRate = add(choice({ options: ARP_RATES.map(r => ({ label: r[0] })), get: () => p().arpRate, set: i => store.set('arpRate', i) }));
+  const arpOn = add(toggle({ label: 'ARP', get: () => p().arpOn === 1, set: on => st().set('arpOn', on ? 1 : 0) }));
+  const arpMode = add(choice({ options: ARP_MODES.map(m => ({ label: m })), get: () => p().arpMode, set: i => st().set('arpMode', i) }));
+  const arpRate = add(choice({ options: ARP_RATES.map(r => ({ label: r[0] })), get: () => p().arpRate, set: i => st().set('arpRate', i) }));
 
   const grid = h('div', 'tiles sound-grid');
   const arpRow = h('div', 'arp-row');
@@ -74,7 +75,5 @@ export function soundPage(store: SoundStore): { el: HTMLElement; controls: Contr
     add(tile('Space', () => fmtPct(spaceGet()), space.el)).el,
     add(tile('Arpeggiator', null, arpRow)).el,
   );
-  const el = h('div');
-  el.appendChild(grid);
-  return { el, controls };
+  return { el: grid, controls };
 }

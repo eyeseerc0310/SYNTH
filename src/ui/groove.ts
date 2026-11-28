@@ -1,7 +1,10 @@
 // groove.ts — GROOVE mode: two rows of note keys, 16 step buttons, 4 bar buttons.
 //
 //   [ C4 C#4 D4 … B4 ]   upper octave
-//   [ C3 C#3 D3 … B3 ]   lower octave        (on a drum track: the kit's pads)
+//   [ C3 C#3 D3 … B3 ]   lower octave
+// On a drum track the two rows become 16 labelled pads, 8 per row:
+//   [ pads 9–16 ]  toms, bell, percussion, extras
+//   [ pads 1–8  ]  kick, snare, clap, rim, hats, crash, shaker
 //   [ 1 2 3 4 | 5 6 7 8 | 9 … 16 ]  [ bar 1 ][ bar 2 ][ bar 3 ][ bar 4 ]
 //
 // The keys play like the keybed (multi-touch, slide between keys). The steps
@@ -15,15 +18,34 @@ import type { NoteSink } from './keybed';
 export class Groove {
   readonly el: HTMLElement;
   readonly keys: HTMLButtonElement[] = [];
+  readonly pads: HTMLButtonElement[] = [];
+  private noteRows: HTMLElement[] = [];
+  private padRows: HTMLElement[] = [];
+  private drums: string[] | null = null;
   readonly steps: HTMLButtonElement[] = [];
   readonly bars: HTMLButtonElement[] = [];
-  private labels: string[] | null = null;
 
   onStep: ((i: number) => void) | null = null;
   onBar: ((i: number) => void) | null = null;
 
   constructor(private sink: NoteSink, private base: () => number) {
     this.el = h('div', 'groove');
+    // drum pads (shown on drum tracks)
+    for (const row of [1, 0]) {
+      const r = h('div', 'gkeys pads');
+      r.hidden = true;
+      for (let k = 0; k < 8; k++) {
+        const i = row * 8 + k;
+        const b = h('button', 'gkey pad', '<span class="gk-name"></span><span class="gk-letter"></span>');
+        b.type = 'button';
+        b.dataset.i = String(i);
+        r.appendChild(b);
+        this.pads[i] = b;
+      }
+      this.el.appendChild(r);
+      this.padRows.push(r);
+      this.bindKeys(r);
+    }
     // upper row first (higher notes on top), each row one octave
     for (const row of [1, 0]) {
       const r = h('div', 'gkeys');
@@ -36,6 +58,7 @@ export class Groove {
         this.keys[i] = b;
       }
       this.el.appendChild(r);
+      this.noteRows.push(r);
       this.bindKeys(r);
     }
     const seqrow = h('div', 'seqrow');
@@ -67,15 +90,21 @@ export class Groove {
     this.label();
   }
 
-  /** Note names on the keys, or drum names on a drum track (labels = 24 names). */
-  setLabels(labels: string[] | null): void {
-    this.labels = labels;
+  /** A drum track: show 16 pads with these names. null = note keys. */
+  setDrums(names: string[] | null): void {
+    this.drums = names;
+    for (const r of this.padRows) r.hidden = !names;
+    for (const r of this.noteRows) r.hidden = !!names;
     this.label();
   }
 
   label(): void {
     this.keys.forEach((b, i) => {
-      b.querySelector('.gk-name')!.textContent = this.labels ? (this.labels[i] ?? '') : noteName(this.base() + i);
+      b.querySelector('.gk-name')!.textContent = noteName(this.base() + i);
+      b.querySelector('.gk-letter')!.textContent = letterFor(i);
+    });
+    this.pads.forEach((b, i) => {
+      b.querySelector('.gk-name')!.textContent = this.drums?.[i] ?? '';
       b.querySelector('.gk-letter')!.textContent = letterFor(i);
     });
   }
@@ -90,7 +119,7 @@ export class Groove {
     const press = (id: number, i: number, y: number) => {
       const note = this.base() + i;
       fingers.set(id, { i, note });
-      const r = this.keys[i].getBoundingClientRect();
+      const r = (this.drums ? this.pads : this.keys)[i].getBoundingClientRect();
       // nearer the bottom edge = louder, like the keybed
       this.sink.on(note, 0.45 + 0.55 * Math.min(1, Math.max(0, (y - r.top) / r.height)), `gk:${id}`);
     };
@@ -120,7 +149,7 @@ export class Groove {
 
   refresh(held: Set<number>, sounding: Set<number>): void {
     const base = this.base();
-    this.keys.forEach((k, i) => {
+    (this.drums ? this.pads : this.keys).forEach((k, i) => {
       const n = base + i;
       k.classList.toggle('down', held.has(n));
       k.classList.toggle('lit', sounding.has(n) || held.has(n));

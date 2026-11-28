@@ -4,6 +4,7 @@
 // tracked on its own, so chords and slides work, and the note a finger
 // started is remembered — changing octave mid-press can't strand a note.
 // Velocity comes from where you press: nearer the front edge is louder.
+// On a drum track each key is a pad (labelled), repeating after 16 keys.
 
 import { h } from './dom';
 import { isBlack, letterFor } from '../input/keymap';
@@ -31,7 +32,7 @@ export class Keybed {
       k.dataset.i = String(i);
       // a white key takes the next slot; a black key sits on the line before it
       k.style.setProperty('--pos', String(black ? pos : pos++));
-      k.innerHTML = `<span class="key-glow"></span><span class="key-letter">${letterFor(i)}</span>${i % 12 === 0 ? '<span class="key-c"></span>' : ''}`;
+      k.innerHTML = `<span class="key-glow"></span><span class="key-drum"></span><span class="key-letter">${letterFor(i)}</span>${i % 12 === 0 ? '<span class="key-c"></span>' : ''}`;
       bed.appendChild(k);
       this.keys.push(k);
     }
@@ -45,6 +46,13 @@ export class Keybed {
       const c = k.querySelector('.key-c');
       if (c) c.textContent = `C${Math.floor((this.base() + i) / 12) - 1}`;
     });
+  }
+
+  /** Drum names on the keys (a drum track), or null for notes. */
+  setDrums(names: string[] | null): void {
+    this.el.classList.toggle('drums', !!names);
+    this.keys.forEach((k, i) => { k.querySelector('.key-drum')!.textContent = names ? names[i % names.length] : ''; });
+    this.label();
   }
 
   private keyAt(x: number, y: number): number | null {

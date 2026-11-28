@@ -7,6 +7,7 @@
 // family can be let go at once (window blur, unplugged keyboard).
 // SUSTAIN (the MIDI pedal) keeps released notes ringing until it's lifted.
 // With the arp on, notes feed the arpeggiator instead of the synth.
+// The target is whatever the selected track plays (a synth or a drum kit).
 
 import type { Arp } from '../audio/arp';
 import type { NoteSink } from '../ui/keybed';
@@ -14,6 +15,7 @@ import type { NoteSink } from '../ui/keybed';
 export interface Target {
   ready: boolean;
   arpOn(): boolean;
+  arp(): Arp;
   noteOn(note: number, vel: number): void;
   noteOff(note: number): void;
 }
@@ -25,7 +27,9 @@ export class NoteRouter implements NoteSink {
   onBlocked: (() => void) | null = null;
   onNote: ((note: number, vel: number) => void) | null = null;
 
-  constructor(private target: Target, private arp: Arp) {}
+  constructor(private target: Target) {}
+
+  private get arp(): Arp { return this.target.arp(); }
 
   on(note: number, vel: number, src: string): void {
     if (note < 0 || note > 127) return;
