@@ -1,24 +1,49 @@
 # ORBIT-29
 
-A small 70s retro-future synthesizer that runs in the browser. It has a cream
-panel, five coloured knobs, a glowing screen and a 29-key keybed. Play it with
-the computer keyboard, the mouse or touch, or a USB MIDI keyboard.
+A small future-retro synthesizer that runs in the browser: a matte off-white
+instrument with a touchscreen, an XY oscilloscope, five knobs and a 29-key
+keybed. Play it with the computer keyboard, a finger, a mouse, or a USB MIDI
+keyboard.
 
 Plain HTML, CSS and JavaScript modules with no build step, so it runs as-is on
 GitHub Pages.
 
 ## Run it locally
 
-Any static server works (the browser won't load modules from `file://`):
-
 ```sh
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Press **POWER** first. Browsers only start audio after a click.
+Press **POWER** first. Browsers only start audio after a click or tap.
 
-## Playing
+## The panel
+
+- **Screen:** touch it, or use a mouse. Five pages are listed along the
+  bottom. Swipe left/right or tap a tab to move between them. The gear opens
+  Settings.
+  - **SOUND:** pick a wave for each oscillator, switch *Sub* and *Noise* on
+    or off, and set *Mix* and *Thickness*.
+  - **SHAPE:** drag the three handles of the envelope (*Fade in*, *Fall* /
+    *Hold*, *Fade out*). Switch between the *Volume* and *Filter* envelopes.
+  - **MOVE:** *Wobble* (target, speed, amount) or *Arp* (on/off, pattern,
+    speed).
+  - **FX:** *Chorus*, *Delay* and *Reverb*, each with an on/off switch and
+    an amount.
+  - **PRESETS:** tap to load, drag to scroll, *Save*, *Random*, *Undo*.
+    Long-press a sound to rename or delete it.
+- **Sliders:** drag anywhere on them or tap to jump. A bubble shows the value
+  while you drag. Double-tap resets.
+- **Knobs:** each does one job. By default these are FILTER, RESO, SPACE
+  (reverb + delay), DRIVE and VOLUME. Turning one shows its value on the
+  screen for a second. Drag up/down or scroll; hold Shift for fine steps;
+  double-click resets. **Long-press** (or right-click) a knob for **MIDI
+  Learn** or **Assign** (give it a different job). Assignments are saved.
+- **Pills:** POWER, OCT −, OCT +, HOLD, REC. Shift + POWER opens Settings.
+  Right-click a pill for MIDI Learn.
+- **BEND / MOD strips:** drag sideways. Bend springs back to the centre.
+
+## Computer keyboard
 
 | Keys | What they do |
 | --- | --- |
@@ -26,79 +51,56 @@ Press **POWER** first. Browsers only start audio after a click.
 | `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P` | upper 17 keys (C–E, an octave up; overlaps in the middle) |
 | `←` `→` | octave down / up |
 | `↑` `↓` | velocity up / down |
-| `Space` | hold (sustain) on/off |
-| `Tab` / `Shift+Tab` | next / previous mode |
-| `Shift` + `1`–`8` | jump to a mode |
+| `Space` | hold on/off |
+| `Tab` / `Shift+Tab` | next / previous screen page |
+| `Shift` + `1`–`5` | jump to a page |
 | `Ctrl/⌘ + Z`, `Ctrl/⌘ + Shift + Z` | undo / redo |
 | `Esc` | close / cancel; otherwise all notes off |
 
-**Knobs:** drag up/down or scroll. Hold `Shift` for fine steps. Double-click
-resets a knob. Right-click (or long-press) starts **MIDI Learn**: move a
-control on your MIDI device and it's mapped. Buttons can be learned the same
-way.
-
-**SHIFT button:** tap to latch the second knob layer, or hold it while you
-turn a knob.
-
-**Settings:** the gear on the screen, or Shift + POWER. They cover the MIDI
-input and channel, pitch-bend range, the letters on the keys, and a
-performance mode for slower computers such as a Raspberry Pi.
-
 **MIDI** works in Chrome and Edge, and in Firefox once you allow it. Safari
-and iPad have no Web MIDI, but the computer keyboard and touch still work.
+and iPad have no Web MIDI, but touch and the computer keyboard still work.
 
-## What the knobs do
+## The XY scope
 
-| Mode | 1 | 2 | 3 | 4 | 5 | Shift layer |
-| --- | --- | --- | --- | --- | --- | --- |
-| PLAY | Cutoff | Resonance | Attack | Release | Volume | Glide · Drift · Poly/Mono/Legato · LFO 1 depth · Delay mix |
-| SYNTH | Osc 1 shape | Osc 2 shape | Detune | Osc mix | Sub | Osc 1 oct · Osc 2 oct · Osc 2 semi · Pulse width · Noise |
-| FILTER | Cutoff | Resonance | Env amount | Drive | LP/HP/BP | Key tracking · Velocity → filter |
-| ENV | Attack | Decay | Sustain | Release | Amp/Filter | Velocity → amp · Velocity → filter |
-| LFO | Rate | Depth | Shape | Target | LFO 1/2 | Free / BPM sync |
-| FX | Tape drive | Chorus | Delay time | Delay feedback | Reverb | Chorus rate · Delay sync · Delay mix · Reverb size |
-| ARP | Mode | Rate | Octaves | Gate | BPM | Latch |
-| PRESET | Browse | Category | Save | Rename | Delete | Random · Undo · Redo · Import · Export |
+The left channel moves the beam sideways and the right channel moves it up
+and down, like vintage lab gear. The synth's dry sound is the same in both
+channels, which on a true XY scope is just a diagonal line. So Y reads the
+right channel a quarter-cycle later than X (of the lowest note playing). A
+pure tone then draws a circle, richer waves draw loops, chords and detune
+make the figure twist, and silence is a dot in the middle. Chorus and reverb
+make the channels really differ, and that shows up too.
 
-In PRESET mode, *click* knobs 3–5 to save, rename or delete. Delete asks you
-to press again to confirm. Delay feedback at 0 turns the delay off.
+In Settings you can switch the scope to a plain waveform line, or off.
+Performance mode uses a shorter trail and lower resolution. If your system
+asks for reduced motion, the scope shows still frames with no trail.
 
 ## Change the name
 
-Edit `DEVICE_NAME` in `js/config.js`. It's used on the badge, the boot screen
-and file names. The same file holds the palette, the lowest note of the
-keybed and the voice count.
+Edit `DEVICE_NAME` in `js/config.js`. The scope traces it when the synth
+boots.
 
 ## How the code is laid out
 
 ```
-index.html            the device's markup
-css/style.css         the whole look (drawn at 1120×600, scaled to fit)
-js/main.js            builds everything and wires it together
-js/config.js          name, palette, keybed range
-js/params.js          every sound parameter: range, default, display format
-js/modes.js           what the 5 knobs control in each mode
-js/store.js           parameter values + undo/redo
-js/presets.js         built-in and user presets, import/export
-js/settings.js        saved settings
-js/audio/
-  engine.js           voices, modulation buses, master chain, clock
-  voice.js            one note: oscillators → drive → filter → amp
-  envelope.js         ADSR on AudioParams
-  lfo.js              the two LFOs
-  effects.js          tape saturation, chorus, tape delay, reverb
-  arp.js              arpeggiator
-  dsp.js              pulse waves, curves, noise, reverb impulse
-  recorder.js (+ recorder-worklet.js)   WAV recording
-js/input/
-  notes.js            every note goes through here (hold, arp, stuck-note safety)
-  keyboard.js         computer keyboard
-  midi.js             Web MIDI + MIDI Learn
-js/ui/                knob, keybed, touch strips, buttons/panel, settings sheet
-js/screen/
-  screen.js           the display: strip, ripples, messages, scanlines
-  modes/*.js          one file per screen visual
+index.html             the device's markup
+css/style.css          the whole look (drawn at 900×740, scaled to fit)
+js/main.js             builds everything and wires it together
+js/config.js           name, serial line, keybed range
+js/params.js           every sound parameter: range, default, display format
+js/knobfuncs.js        the jobs a knob can have (FILTER, SPACE, …)
+js/store.js            parameter values + undo/redo
+js/presets.js          built-in and user presets, import/export
+js/settings.js         saved settings (MIDI, scope style, knob jobs …)
+js/audio/              the sound engine (voices, envelopes, LFOs, effects, arp, recorder)
+js/input/              notes (hold, arp, stuck-note safety), computer keyboard, MIDI
+js/screen/scope.js     the XY oscilloscope and boot animation
+js/screen/vecfont.js   the single-stroke font the boot traces
+js/ui/screen-ui.js     the touchscreen pages, tabs, settings, overlays
+js/ui/controls.js      touch controls: slider, toggle, choice, drag-to-scroll
+js/ui/envgraph.js      the envelope graph with draggable handles
+js/ui/sheet.js         small dialogs inside the screen
+js/ui/knobs.js, knob.js   the five knobs and their menu
+js/ui/keybed.js, strip.js the keys and the touch strips
 ```
 
 The audio files are commented to explain what each part does and why.
-`engine.js` and `voice.js` are a good place to start.

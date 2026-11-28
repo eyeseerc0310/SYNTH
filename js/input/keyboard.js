@@ -7,8 +7,8 @@
 // We match on `event.code` (the physical key), so it works on any layout.
 //
 //   ← / →  octave down / up        ↑ / ↓   velocity up / down
-//   Space  hold                    Tab     next mode (Shift+Tab: previous)
-//   Shift + 1…8  jump to a mode    Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z redo
+//   Space  hold                    Tab     next screen page (Shift+Tab: back)
+//   Shift + 1…5  jump to a page    Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z redo
 //   Esc    close / cancel, or all notes off
 
 export const KEY_CODES = {
@@ -45,9 +45,10 @@ export function initKeyboard({ router, ui, actions, baseNote }) {
     if (mod && e.code === 'KeyY') { e.preventDefault(); actions.redo(); return; }
     if (mod || e.altKey) return; // leave browser shortcuts alone
 
-    if (e.shiftKey && /^Digit[1-8]$/.test(e.code)) {
+    // Shift + a digit picks a page; it never plays a note
+    if (e.shiftKey && /^Digit[0-9]$/.test(e.code)) {
       e.preventDefault();
-      actions.mode(Number(e.code.slice(5)) - 1);
+      actions.tab(Number(e.code.slice(5)) - 1);
       return;
     }
 
@@ -67,7 +68,7 @@ export function initKeyboard({ router, ui, actions, baseNote }) {
       case 'ArrowUp': e.preventDefault(); actions.velocity(e.repeat ? 4 : 8); break;
       case 'ArrowDown': e.preventDefault(); actions.velocity(e.repeat ? -4 : -8); break;
       case 'Space': e.preventDefault(); if (!e.repeat) actions.hold(); break;
-      case 'Tab': e.preventDefault(); actions.nextMode(e.shiftKey ? -1 : 1); break;
+      case 'Tab': e.preventDefault(); actions.nextTab(e.shiftKey ? -1 : 1); break;
       case 'Escape': actions.escape(); break;
     }
   });

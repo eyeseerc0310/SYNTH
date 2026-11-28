@@ -96,6 +96,14 @@ export class Engine extends EventTarget {
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.75;
     this.out.connect(this.analyser);
+    // Left and right on their own, for the XY scope (a visual tap only).
+    const split = ctx.createChannelSplitter(2);
+    this.analyserL = ctx.createAnalyser();
+    this.analyserR = ctx.createAnalyser();
+    this.analyserL.fftSize = this.analyserR.fftSize = 2048;
+    this.out.connect(split);
+    split.connect(this.analyserL, 0);
+    split.connect(this.analyserR, 1);
 
     // --- LFOs ---
     this.lfos = [new LFO(this, 1), new LFO(this, 2)];
