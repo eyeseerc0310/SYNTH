@@ -1,4 +1,4 @@
-// strip.js — vertical touch strips for pitch bend and modulation.
+// strip.js — horizontal touch strips for pitch bend and modulation.
 //
 // BEND is −1…+1 and springs back to the centre when you let go.
 // MOD is 0…1 and stays where you leave it.
@@ -13,9 +13,9 @@ export class Strip {
     this.thumb = el.querySelector('.strip-thumb');
     this.fill = el.querySelector('.strip-fill');
     let id = null;
-    const fromY = y => {
+    const fromX = x => {
       const r = el.getBoundingClientRect();
-      const f = 1 - Math.min(1, Math.max(0, (y - r.top) / r.height)); // 0 bottom … 1 top
+      const f = Math.min(1, Math.max(0, (x - r.left) / r.width)); // 0 left … 1 right
       return bipolar ? f * 2 - 1 : f;
     };
     el.addEventListener('pointerdown', e => {
@@ -24,9 +24,9 @@ export class Strip {
       id = e.pointerId;
       el.setPointerCapture(id);
       el.classList.add('touch');
-      this.set(fromY(e.clientY), true);
+      this.set(fromX(e.clientX), true);
     });
-    el.addEventListener('pointermove', e => { if (e.pointerId === id) this.set(fromY(e.clientY), true); });
+    el.addEventListener('pointermove', e => { if (e.pointerId === id) this.set(fromX(e.clientX), true); });
     const end = e => {
       if (e.pointerId !== id) return;
       id = null;
@@ -47,15 +47,11 @@ export class Strip {
   }
 
   render() {
-    const pos = this.bipolar ? (this.value + 1) / 2 : this.value; // 0..1 from bottom
-    this.thumb.style.bottom = `calc(${pos * 100}% - ${pos * 14}px)`;
-    if (this.bipolar) {
-      const a = Math.min(0.5, pos), b = Math.max(0.5, pos);
-      this.fill.style.bottom = `${a * 100}%`;
-      this.fill.style.height = `${(b - a) * 100}%`;
-    } else {
-      this.fill.style.bottom = '0';
-      this.fill.style.height = `${pos * 100}%`;
-    }
+    const pos = this.bipolar ? (this.value + 1) / 2 : this.value; // 0..1 from the left
+    this.thumb.style.left = `${pos * 100}%`;
+    const a = this.bipolar ? Math.min(0.5, pos) : 0;
+    const b = this.bipolar ? Math.max(0.5, pos) : pos;
+    this.fill.style.left = `${a * 100}%`;
+    this.fill.style.width = `${(b - a) * 100}%`;
   }
 }
