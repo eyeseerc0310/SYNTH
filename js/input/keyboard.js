@@ -8,8 +8,8 @@
 //
 //   ← / →  octave down / up        ↑ / ↓   velocity up / down
 //   Space  hold                    Tab     next screen page (Shift+Tab: back)
-//   Shift + 1…5  jump to a page    Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z redo
-//   Esc    close / cancel, or all notes off
+//   Shift + 1…6  jump to a page    Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z redo
+//   Enter  play / stop the loops         Esc  close / cancel, or all notes off
 
 export const KEY_CODES = {
   KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8,
@@ -30,7 +30,7 @@ export function keyLabels() {
 const isTyping = el =>
   el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-export function initKeyboard({ router, ui, actions, baseNote }) {
+export function initKeyboard({ router, ui, actions, noteFor }) {
   const down = new Map(); // code → note it started (octave can change while held)
 
   window.addEventListener('keydown', e => {
@@ -56,7 +56,7 @@ export function initKeyboard({ router, ui, actions, baseNote }) {
     if (i !== undefined) {
       e.preventDefault();
       if (e.repeat || down.has(e.code)) return; // auto-repeat must not retrigger
-      const note = baseNote() + i;
+      const note = noteFor(i);
       down.set(e.code, note);
       router.on(note, ui.state.velocity / 127, 'kbd:' + e.code);
       return;
@@ -70,6 +70,7 @@ export function initKeyboard({ router, ui, actions, baseNote }) {
       case 'Space': e.preventDefault(); if (!e.repeat) actions.hold(); break;
       case 'Tab': e.preventDefault(); actions.nextTab(e.shiftKey ? -1 : 1); break;
       case 'Escape': actions.escape(); break;
+      case 'Enter': if (!e.repeat) { e.preventDefault(); actions.playStop?.(); } break;
     }
   });
 

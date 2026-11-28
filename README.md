@@ -1,9 +1,9 @@
 # ORBIT-29
 
-A small future-retro synthesizer that runs in the browser: a matte off-white
-instrument with a touchscreen, an XY oscilloscope, five knobs and a 29-key
-keybed. Play it with the computer keyboard, a finger, a mouse, or a USB MIDI
-keyboard.
+A future-retro synthesizer and groovebox that runs in the browser. It's a
+matte off-white instrument with a touchscreen, a separate XY oscilloscope,
+five knobs, a 29-key keybed or 16 pads, an arpeggiator and 8 loop tracks.
+Play it with a finger, the computer keyboard, a mouse or a USB MIDI keyboard.
 
 Plain HTML, CSS and JavaScript modules with no build step, so it runs as-is on
 GitHub Pages.
@@ -15,92 +15,102 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-Press **POWER** first. Browsers only start audio after a click or tap.
+Flip the **POWER** switch (top-right corner) first. Browsers only start audio
+after a click or tap.
 
 ## The panel
 
-- **Screen:** touch it, or use a mouse. Five pages are listed along the
-  bottom. Swipe left/right or tap a tab to move between them. The gear opens
-  Settings.
-  - **SOUND:** pick a wave for each oscillator, switch *Sub* and *Noise* on
-    or off, and set *Mix* and *Thickness*.
-  - **SHAPE:** drag the three handles of the envelope (*Fade in*, *Fall* /
-    *Hold*, *Fade out*). Switch between the *Volume* and *Filter* envelopes.
-  - **MOVE:** *Wobble* (target, speed, amount) or *Arp* (on/off, pattern,
-    speed).
-  - **FX:** *Chorus*, *Delay* and *Reverb*, each with an on/off switch and
-    an amount.
-  - **PRESETS:** tap to load, drag to scroll, *Save*, *Random*, *Undo*.
-    Long-press a sound to rename or delete it.
-- **Sliders:** drag anywhere on them or tap to jump. A bubble shows the value
-  while you drag. Double-tap resets.
-- **Knobs:** each does one job. By default these are FILTER, RESO, SPACE
-  (reverb + delay), DRIVE and VOLUME. Turning one shows its value on the
-  screen for a second. Drag up/down or scroll; hold Shift for fine steps;
-  double-click resets. **Long-press** (or right-click) a knob for **MIDI
-  Learn** or **Assign** (give it a different job). Assignments are saved.
-- **Pills:** POWER, OCT −, OCT +, HOLD, REC. Shift + POWER opens Settings.
-  Right-click a pill for MIDI Learn.
-- **BEND / MOD strips:** drag sideways. Bend springs back to the centre.
+- **Main screen** (left)
+  - **Top bar:** tracks **T1–T8** (tap to select; a dot means it has notes),
+    the sound name (tap for the Sounds / Songs library), the bar position
+    while playing (e.g. `2.3`), the **BPM** (tap for tempo, tap tempo,
+    metronome and count-in) and the gear (Settings).
+  - **Tabs:**
+    - **SOUND:** two oscillators (wave, octave, fine), mix, thickness,
+      glide, sub, noise, poly / mono / legato
+    - **SHAPE:** drag the envelope's handles, or use the A/D/S/R sliders;
+      switch between Volume and Filter
+    - **MOVE:** two LFOs (shape, target, speed with sync, amount)
+    - **ARP:** pattern (Up, Down, Up-Down, Random, As played, Chord), rate,
+      octaves, gate, swing, and step lights
+    - **FX:** drive, chorus, delay (time, feedback, mix) and reverb (size,
+      mix), each with on/off
+    - **TRACK:** instrument, mute, solo, volume, the pads' scale and root,
+      loop length (1–16 bars), quantise, and a **Pattern** grid (tap a step
+      to add or remove a note, Undo pass, Clear)
+  - Sliders: drag or tap to jump, a bubble shows the value, double-tap
+    resets. Swipe sideways between pages.
+- **Scope screen** (right): tap it to cycle **XY · Wave · Spectrum · Off**.
+- **Knobs:** FILTER · RESO · SPACE (reverb + delay) · DRIVE · VOLUME
+  (master). They act on the selected track. Turning one shows its value on
+  the main screen for a second. Long-press (or right-click) a knob for
+  **MIDI Learn** or **Assign** (give it a different job).
+- **Button strip:**
+  - **OCT − / OCT +**, **HOLD** (sustain; with the arp on it latches the
+    notes) and **ARP**
+  - **KEYS | PADS** switches the bottom between the keybed and 16 pads
+  - **REC** (count-in, then records into the selected track), **PLAY /
+    STOP** and **METRO**
+  - **BEND** and **MOD** strips
+- **Pads:** on a drum track each pad is a drum sound. On a synth track they
+  play the track's scale. Hit nearer the top for louder.
+
+## Making a loop
+
+1. Select a track (T1–T8). Load a sound or a drum kit from the sound name.
+   Kits are under **KITS**: 808, Tight and Lo-fi.
+2. On **TRACK**, pick the loop length and quantise.
+3. Press **REC**. One bar of count-in clicks, then play. When the loop comes
+   round it keeps playing and keeps recording, so each pass adds more
+   (overdub). **Undo pass** takes back the last pass.
+4. Press **REC** again to stop recording, then pick another track and record
+   that too. Loops of different lengths stay locked to the bar. They keep
+   playing while you change tabs, tracks, sounds or KEYS/PADS.
+5. **Songs** (in the library): Save, load, New, Export / Import as JSON,
+   and **Record WAV** of the output. Your work is also kept automatically
+   in the browser.
 
 ## Computer keyboard
 
 | Keys | What they do |
 | --- | --- |
-| `Z S X D C V G B H N J M , L . ; /` | lower 17 keys (C–E) |
-| `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P` | upper 17 keys (C–E, an octave up; overlaps in the middle) |
-| `←` `→` | octave down / up |
-| `↑` `↓` | velocity up / down |
-| `Space` | hold on/off |
-| `Tab` / `Shift+Tab` | next / previous screen page |
-| `Shift` + `1`–`5` | jump to a page |
-| `Ctrl/⌘ + Z`, `Ctrl/⌘ + Shift + Z` | undo / redo |
+| `Z S X D C V G B H N J M , L . ; /` | lower 17 keys (on a drum track: the 16 sounds) |
+| `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P` | upper 17 keys |
+| `←` `→` / `↑` `↓` | octave / velocity |
+| `Space` | hold |
+| `Enter` | play / stop |
+| `Tab`, `Shift` + `1`–`6` | change page |
+| `Ctrl/⌘ + Z`, `Ctrl/⌘ + Shift + Z` | undo / redo (sound changes) |
 | `Esc` | close / cancel; otherwise all notes off |
 
-**MIDI** works in Chrome and Edge, and in Firefox once you allow it. Safari
-and iPad have no Web MIDI, but touch and the computer keyboard still work.
+**MIDI** works in Chrome and Edge, and in Firefox once you allow it. Notes go
+to the selected track; drum pads that send notes 36–51 play the 16 sounds.
+Safari and iPad have no Web MIDI, but touch and the computer keyboard still
+work.
 
-## The XY scope
-
-The left channel moves the beam sideways and the right channel moves it up
-and down, like vintage lab gear. The synth's dry sound is the same in both
-channels, which on a true XY scope is just a diagonal line. So Y reads the
-right channel a quarter-cycle later than X (of the lowest note playing). A
-pure tone then draws a circle, richer waves draw loops, chords and detune
-make the figure twist, and silence is a dot in the middle. Chorus and reverb
-make the channels really differ, and that shows up too.
-
-In Settings you can switch the scope to a plain waveform line, or off.
-Performance mode uses a shorter trail and lower resolution. If your system
-asks for reduced motion, the scope shows still frames with no trail.
-
-## Change the name
-
-Edit `DEVICE_NAME` in `js/config.js`. The scope traces it when the synth
-boots.
-
-## How the code is laid out
+## How it fits together
 
 ```
-index.html             the device's markup
-css/style.css          the whole look (drawn at 900×740, scaled to fit)
-js/main.js             builds everything and wires it together
-js/config.js           name, serial line, keybed range
-js/params.js           every sound parameter: range, default, display format
-js/knobfuncs.js        the jobs a knob can have (FILTER, SPACE, …)
-js/store.js            parameter values + undo/redo
-js/presets.js          built-in and user presets, import/export
-js/settings.js         saved settings (MIDI, scope style, knob jobs …)
-js/audio/              the sound engine (voices, envelopes, LFOs, effects, arp, recorder)
-js/input/              notes (hold, arp, stuck-note safety), computer keyboard, MIDI
-js/screen/scope.js     the XY oscilloscope and boot animation
-js/screen/vecfont.js   the single-stroke font the boot traces
-js/ui/screen-ui.js     the touchscreen pages, tabs, settings, overlays
-js/ui/controls.js      touch controls: slider, toggle, choice, drag-to-scroll
-js/ui/envgraph.js      the envelope graph with draggable handles
-js/ui/sheet.js         small dialogs inside the screen
-js/ui/knobs.js, knob.js   the five knobs and their menu
-js/ui/keybed.js, strip.js the keys and the touch strips
+keys / pads / keyboard / MIDI → note router → arp → live port → selected track
+sequencer (audio-clock look-ahead) → every track's instrument
+each track: synth engine or drum machine → its own effects → track gain
+all tracks → core mix → master volume → limiter → speakers, scope, WAV
 ```
 
-The audio files are commented to explain what each part does and why.
+```
+js/main.js              wiring (live port, pills, power, frame loop)
+js/audio/core.js        shared: context, master, limiter, scope taps, clock, metronome
+js/audio/engine.js      one synth instrument (voices, LFOs, effects)
+js/audio/drums.js       synthesised drum kits (808, Tight, Lo-fi)
+js/audio/arp.js         the arpeggiator (patterns, rate, octaves, gate, swing)
+js/seq/session.js       the 8 tracks, their sounds, mute/solo, save/restore
+js/seq/sequencer.js     play / record / overdub / quantise / undo / metronome
+js/screen/scope.js      the oscilloscope (XY, wave, spectrum) and boot trace
+js/ui/screen-ui.js      main screen: top bar, pages, library, settings
+js/ui/controls.js       the screen's controls (one style each)
+js/ui/arp-page.js, track-page.js, songs-view.js, tracks-bar.js, pads.js …
+css/style.css           the whole look; a fluid grid that fills the window
+```
+
+The audio and sequencer files are commented to explain what each part does
+and why.

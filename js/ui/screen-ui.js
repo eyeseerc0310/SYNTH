@@ -109,6 +109,14 @@ export class ScreenUI {
       presets: this.presetsView(),
       settings: this.settingsView(),
     };
+    if (this.extraViews?.songs) {
+      const v = h('div', 'view view-songs');
+      v.appendChild(this.libraryHead(1));
+      const songs = this.extraViews.songs(this);
+      v.append(...songs.elements);
+      this.songsRender = songs.render;
+      this.views.songs = v;
+    }
     for (const v of Object.values(this.views)) this.root.appendChild(v);
 
     this.kov = h('div', 'kov', '<div class="kov-name"></div><div class="kov-num"></div><div class="kov-bar"><i></i></div>');
@@ -120,6 +128,10 @@ export class ScreenUI {
   addPage({ id, label, build }) {
     const page = h('section', `page page-${id}`);
     page.append(...[].concat(build(this)));
+    if (['sound', 'shape', 'move'].includes(id)) {
+      // shown instead of the synth controls when the track is a drum kit
+      page.appendChild(h('div', 'drum-note', '<b>Drum kit</b><span>These pages shape synth tracks. On a drum track use the knobs, FX, ARP and TRACK — or load a synth sound from the sound name above.</span>'));
+    }
     this.track.appendChild(page);
     const i = this.tabs.length;
     const b = button(`${ICONS[id] ?? ''}<span>${label}</span>`, () => this.tab(i), 'ms-tab');
@@ -215,7 +227,7 @@ export class ScreenUI {
   // --- PRESETS (slides over the pages) ---
   presetsView() {
     const v = h('div', 'view view-presets');
-    v.appendChild(this.viewHead('Sounds'));
+    v.appendChild(this.extraViews?.songs ? this.libraryHead(0) : this.viewHead('Sounds'));
     const chips = h('div', 'chips');
     this.chipButtons = CATEGORIES.map((c, i) => {
       const b = button(c, () => { this.presets.category = i; this.presets.index = 0; this.renderPresets(); }, 'chip');
@@ -232,7 +244,11 @@ export class ScreenUI {
       button('Save', () => this.savePreset(), 'pill'),
       button('Rename', () => this.renamePreset(), 'pill'),
       button('Delete', () => this.deletePreset(), 'pill'),
-      button('Random', () => { this.presets.randomise(); this.toast('Random sound · Ctrl+Z to undo'); }, 'pill'),
+      button('Random', () => {
+        if (this.isDrums?.()) { this.toast('Random works on synth tracks'); return; }
+        this.presets.randomise();
+        this.toast('Random sound · Ctrl+Z to undo');
+      }, 'pill'),
     );
     v.append(chips, this.plist, actions);
     return v;
@@ -312,6 +328,15 @@ export class ScreenUI {
     return v;
   }
 
+  /** Back + a Sounds | Songs switch (the two halves of the library). */
+  libraryHead(which) {
+    const head = h('div', 'view-head');
+    const sw = segmented({ options: [{ label: 'Sounds' }, { label: 'Songs' }], get: () => which, set: i => this.openView(i ? 'songs' : 'presets') });
+    sw.update();
+    head.append(button(`${ICONS.back}<span>Back</span>`, () => this.closeView(), 'back'), sw.el);
+    return head;
+  }
+
   viewHead(title) {
     const head = h('div', 'view-head');
     head.append(button(`${ICONS.back}<span>Back</span>`, () => this.closeView(), 'back'), h('span', 'view-title', title));
@@ -323,6 +348,7 @@ export class ScreenUI {
     this.view = name;
     this.root.dataset.view = name;
     if (name === 'presets') this.renderPresets();
+    if (name === 'songs') this.songsRender?.();
     if (name === 'settings') this.midi.init();
     this.refresh();
   }
@@ -427,6 +453,7 @@ export class ScreenUI {
     const amp = this.p.envSel === 0;
     this.touchSlider.hidden = !amp;
     this.amountSlider.hidden = amp;
+    this.root.classList.toggle('drum-track', !!this.isDrums?.());
     this.refreshTop();
     this.onRefresh?.();
   }
