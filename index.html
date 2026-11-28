@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ORBIT-29 · pocket synth</title>
+  <meta name="description" content="A small 70s retro-future synthesizer that plays in the browser. Use the computer keyboard or a USB MIDI keyboard.">
+  <meta name="theme-color" content="#24160f">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Michroma&family=Silkscreen&family=Varela+Round&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="stage">
+    <div id="fit">
+      <div id="device" class="off" data-mode="play">
+        <div class="wood" aria-hidden="true"></div>
+        <div class="slab">
+
+          <div class="row row-top">
+            <div class="side">
+              <div class="badge">
+                <span class="wordmark" data-name>ORBIT-29</span>
+                <span class="stripe" aria-hidden="true"><i></i><i></i><i></i></span>
+              </div>
+              <div class="side-controls">
+                <div class="btn-wrap">
+                  <button id="power" class="btn power" aria-label="Power (Shift + Power: settings)"><span class="led"></span></button>
+                  <span class="btn-label">POWER</span>
+                </div>
+                <div class="midi-wrap">
+                  <span id="midiLed" class="midi-led" aria-hidden="true"></span>
+                  <span class="btn-label">MIDI</span>
+                </div>
+              </div>
+              <div class="grille" aria-hidden="true"></div>
+            </div>
+
+            <div class="screen-bezel">
+              <canvas id="screen" aria-label="Synth display"></canvas>
+              <div class="glass" aria-hidden="true"></div>
+              <button id="gear" class="gear" aria-label="Settings"></button>
+              <form id="screenInput" class="screen-input" hidden autocomplete="off">
+                <label for="screenName">NAME</label>
+                <input id="screenName" maxlength="16" spellcheck="false">
+                <span class="hint">ENTER ↵</span>
+              </form>
+            </div>
+
+            <div id="knobs" class="knobs"></div>
+          </div>
+
+          <div class="row row-mid">
+            <div id="modeButtons" class="btn-group modes"></div>
+            <div id="utilButtons" class="btn-group utils"></div>
+          </div>
+
+          <div class="row row-keys">
+            <div class="strips">
+              <div class="strip-wrap">
+                <div id="bendStrip" class="strip bipolar" aria-label="Pitch bend">
+                  <span class="strip-centre"></span><span class="strip-fill"></span><span class="strip-thumb"></span>
+                </div>
+                <span class="btn-label">BEND</span>
+              </div>
+              <div class="strip-wrap">
+                <div id="modStrip" class="strip" aria-label="Modulation">
+                  <span class="strip-fill"></span><span class="strip-thumb"></span>
+                </div>
+                <span class="btn-label">MOD</span>
+              </div>
+            </div>
+            <div id="keybed" class="keybed"></div>
+          </div>
+
+          <div class="fine-print">
+            <span>29-KEY POCKET SYNTHESIZER</span>
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <span>8 VOICES · 2 OSC · 2 LFO</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p id="note" class="note" role="status"></p>
+    <p class="rotate-hint">Turn your phone sideways for bigger keys.</p>
+    <p class="help">Power on, then play with <kbd>Z</kbd>–<kbd>/</kbd> and <kbd>Q</kbd>–<kbd>P</kbd> · <kbd>←</kbd><kbd>→</kbd> octave · <kbd>Tab</kbd> mode · drag knobs · right-click a knob for MIDI Learn</p>
+  </main>
+
+  <div id="settings" class="sheet" hidden>
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <h2 id="setTitle">SETTINGS</h2>
+      <label class="field"><span>MIDI input</span><select id="setMidiInput"></select></label>
+      <label class="field"><span>MIDI channel</span><select id="setMidiChannel"></select></label>
+      <p id="midiNote" class="small"></p>
+      <label class="field"><span>Pitch bend range</span><select id="setBend"></select></label>
+      <label class="check"><input type="checkbox" id="setLetters"><span>Show keyboard letters on the keys</span></label>
+      <label class="check"><input type="checkbox" id="setPerf"><span>Performance mode (simpler screen for slower computers)</span></label>
+      <div class="actions">
+        <button id="setClearMidi" class="pill">Clear MIDI mappings</button>
+        <button id="setPanic" class="pill">All notes off</button>
+        <button id="setClose" class="pill primary">Done</button>
+      </div>
+      <p id="setNote" class="small" role="status"></p>
+    </div>
+  </div>
+
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
