@@ -101,8 +101,9 @@ export class Effects {
     };
     switch (id) {
       case 'tape':
-        to(this.satIn.gain, 0.25 + p.tape * 2.4);
-        to(this.satOut.gain, 1 / (0.3 + p.tape * 1.4));
+        // unity gain for quiet signals (see the drive note in voice.js)
+        to(this.satIn.gain, 0.2 + p.tape * 2.2);
+        to(this.satOut.gain, (1 + p.tape * 0.4) / ((0.2 + p.tape * 2.2) * 3));
         // a touch of high-cut as the tape is driven harder
         to(this.tone.frequency, 18000 - p.tape * 9000);
         break;

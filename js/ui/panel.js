@@ -213,7 +213,11 @@ export class Panel {
         break;
       case 'delete': {
         if (!pr.isUser()) { scr.flash('BUILT-IN SOUND', { sub: 'ONLY YOUR OWN CAN BE DELETED' }); break; }
-        const armed = performance.now() - this.deleteArmed < 3000;
+        // Confirm needs a second, separate press (not the second half of a
+        // double-click) within 3 seconds.
+        const since = performance.now() - this.deleteArmed;
+        const armed = since > 450 && since < 3000;
+        if (pressed && since <= 450) break;
         if (pressed && armed) {
           const n = pr.current.name;
           pr.remove();

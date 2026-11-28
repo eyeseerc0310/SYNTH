@@ -193,10 +193,12 @@ export class Voice {
       case 'sub': set(this.gSub.gain, p.sub * 0.55); break;
       case 'noise': set(this.gNoise.gain, p.noise * p.noise * 0.5); break;
       case 'drive':
-        // More gain into the tanh curve = more saturation; the output gain
-        // comes down to keep the level roughly even.
-        set(this.driveIn.gain, 0.35 + p.drive * 2.2);
-        set(this.driveOut.gain, 1 / (0.6 + p.drive * 1.1));
+        // More gain into the tanh curve = more saturation. The curve itself
+        // amplifies quiet signals ~3× (its slope at zero), so the output gain
+        // divides that back out: quiet parts stay the same level, loud peaks
+        // get rounded off. A little make-up keeps it feeling as loud.
+        set(this.driveIn.gain, 0.3 + p.drive * 2.5);
+        set(this.driveOut.gain, (1 + p.drive * 0.5) / ((0.3 + p.drive * 2.5) * 3));
         break;
       case 'filterType': this.filter.type = FILTER_NODE_TYPES[p.filterType]; this.update('resonance', t, immediate); break;
       case 'resonance': {

@@ -65,8 +65,8 @@ export class Engine extends EventTarget {
     this.nextDrift = 0;
 
     // --- voice bus ---
-    // 0.3 leaves headroom for 8 voices; the limiter catches the rest.
-    this.voiceBus = g(0.3);
+    // 0.36 leaves headroom for 8 voices; the limiter catches the rest.
+    this.voiceBus = g(0.36);
     this.trem = g(1);
     this.panner = ctx.createStereoPanner();
     this.voiceBus.connect(this.trem).connect(this.panner);
@@ -84,10 +84,13 @@ export class Engine extends EventTarget {
     this.limiter.ratio.value = 20;
     this.limiter.attack.value = 0.002;
     this.limiter.release.value = 0.12;
+    // The browser's compressor adds its own make-up gain; this trim takes
+    // it back off so the limited level sits just under the clipper.
+    this.trim = g(0.78);
     this.clip = ctx.createWaveShaper();
     this.clip.curve = softClipCurve();
     this.out = g();
-    this.fx.output.connect(this.master).connect(this.limiter).connect(this.clip).connect(this.out);
+    this.fx.output.connect(this.master).connect(this.limiter).connect(this.trim).connect(this.clip).connect(this.out);
     this.out.connect(ctx.destination);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 2048;
