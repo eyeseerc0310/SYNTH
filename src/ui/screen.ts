@@ -93,6 +93,19 @@ export class Screen {
     if (this.soundBtn.innerHTML !== html) this.soundBtn.innerHTML = html;
   }
 
+  /** Track buttons: a wave for a synth track, a dot for drums; the selected one lit. */
+  setTracks(drums: boolean[], current: number): void {
+    this.trackButtons.forEach((b, i) => {
+      const kind = drums[i] ? 'drums' : 'synth';
+      if (b.dataset.kind !== kind) {
+        b.dataset.kind = kind;
+        b.innerHTML = `${drums[i] ? ICONS.trackDrum : ICONS.trackSynth}<span class="t-num">${i + 1}</span>`;
+        b.setAttribute('aria-label', `Track ${i + 1} (${drums[i] ? 'drums' : 'synth'})`);
+      }
+      b.classList.toggle('on', i === current);
+    });
+  }
+
   setBpm(bpm: number): void {
     const html = `${bpm}<small>BPM</small>`;
     if (this.bpmBtn.innerHTML !== html) this.bpmBtn.innerHTML = html;

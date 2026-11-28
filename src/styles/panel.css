@@ -16,6 +16,7 @@
   cursor: pointer;
   transition: transform 70ms var(--ease), box-shadow 70ms var(--ease);
 }
+.pill.dim { opacity: .4; }
 .pill svg { width: 16px; height: 16px; flex: none; }
 .pill .lbl { font: 500 10px var(--mono); letter-spacing: .14em; }
 .pill:active, .pill.pressed { transform: translateY(2.5px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 .5px 0 var(--grey-3), 0 1px 2px rgba(40, 36, 30, .15); }
@@ -105,6 +106,10 @@
 .key.black .key-letter { color: rgba(241, 238, 232, .5); bottom: 7px; font-size: 9px; }
 .key-c { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font: 9px var(--mono); color: rgba(31, 30, 28, .3); pointer-events: none; }
 #app.no-letters .key-letter { display: none; }
+/* a drum track: pad names on the keys */
+.key-drum { position: absolute; left: 0; right: 0; bottom: 28px; text-align: center; font: 500 8px var(--mono); letter-spacing: .04em; color: rgba(31, 30, 28, .55); pointer-events: none; white-space: nowrap; }
+.key.black .key-drum { bottom: 24px; writing-mode: vertical-rl; transform: rotate(180deg); left: 50%; right: auto; translate: -50% 0; color: rgba(241, 238, 232, .62); }
+.drums .key-c { display: none; }
 
 /* ---------- GROOVE mode ---------- */
 .groove {
@@ -132,6 +137,8 @@
 .gkey.black.down { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 1px 0 #0c0c0c; }
 .gkey.lit { background: linear-gradient(180deg, #ffd8c6, #ffae86); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), 0 4px 0 #c27850, 0 0 14px var(--accent-glow); }
 .gkey.lit .gk-name { color: #6a2a0f; }
+.gkeys.pads { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: var(--u); }
+.gkey.pad .gk-name { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 .gkey.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* steps + bars: one row (two rows when narrow) */

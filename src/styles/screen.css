@@ -258,6 +258,30 @@
 .arp-row .choice { flex: 1; }
 .arp-label { font: 500 10px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--s-faint); white-space: nowrap; }
 
+/* ---------- SOUND on a drum track ---------- */
+.drum-page { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--u); }
+.drum-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 6px; min-height: 0; touch-action: none; }
+.dpad {
+  position: relative;
+  display: flex; flex-direction: column; justify-content: space-between;
+  min-width: 0; min-height: 0; padding: 6px 9px 7px;
+  border: 1px solid var(--s-edge); border-radius: 8px; background: var(--s-card);
+  color: var(--s-text); text-align: left; cursor: pointer; overflow: hidden;
+  transition: background 90ms var(--ease), border-color var(--fast);
+}
+.dp-num { font: 500 9px var(--mono); letter-spacing: .1em; color: var(--s-faint); }
+.dp-name { font: 500 13px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dp-dot { position: absolute; right: 8px; top: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: 0; }
+.dpad.changed .dp-dot { opacity: 1; }
+.dpad.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.dpad.sel .dp-num { color: var(--accent); }
+.dpad.lit { background: #4a200c; transition: none; }
+.drum-side { grid-template-rows: auto repeat(3, minmax(0, 1fr)); min-height: 0; }
+.drum-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--u); min-width: 0; padding: 2px 4px 0; }
+.drum-head b { font: 600 18px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drum-head small { font: 500 10px var(--mono); letter-spacing: .16em; color: var(--s-dim); white-space: nowrap; }
+.kits .row em { flex: 1; min-width: 0; margin: 0 16px; font: 13px var(--sans); font-style: normal; color: var(--s-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* ---------- SCOPE ---------- */
 .scope-box { position: relative; flex: 1; min-height: 0; border-radius: 10px; background: #050505; box-shadow: inset 0 0 0 1px var(--s-line); cursor: pointer; overflow: hidden; }
 .scope-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
