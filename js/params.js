@@ -17,7 +17,7 @@ export const FILTER_TYPES = ['LP', 'HP', 'BP'];
 export const FILTER_NODE_TYPES = ['lowpass', 'highpass', 'bandpass'];
 export const LFO_SHAPES = ['SINE', 'TRI', 'SAW', 'SQUARE', 'RANDOM'];
 export const LFO_TARGETS = ['PITCH', 'FILTER', 'AMP', 'PAN'];
-export const ARP_MODES = ['UP', 'DOWN', 'UP-DN', 'RANDOM', 'PLAYED'];
+export const ARP_MODES = ['UP', 'DOWN', 'UP-DN', 'RANDOM', 'PLAYED', 'CHORD'];
 export const VOICE_MODES = ['POLY', 'MONO', 'LEGATO'];
 // [label, length in beats]
 export const ARP_RATES = [['1/4', 1], ['1/8', 0.5], ['1/8T', 1 / 3], ['1/16', 0.25], ['1/16T', 1 / 6], ['1/32', 0.125]];
@@ -52,6 +52,8 @@ list('osc2Shape', 'OSC2', SHAPES, 2);
 add('osc1Oct', 'OCT1', 'int', -2, 2, 0, { fmt: signed });
 add('osc2Oct', 'OCT2', 'int', -2, 2, 0, { fmt: signed });
 add('osc2Semi', 'SEMI2', 'int', -12, 12, 0, { fmt: signed });
+add('osc1Fine', 'FINE1', 'cont', -50, 50, 0, { fmt: v => (v > 0.5 ? '+' : '') + Math.round(v) + 'C', bipolar: true });
+add('osc2Fine', 'FINE2', 'cont', -50, 50, 0, { fmt: v => (v > 0.5 ? '+' : '') + Math.round(v) + 'C', bipolar: true });
 add('detune', 'DETUNE', 'cont', 0, 50, 6, { curve: 'sq', fmt: cents });
 add('oscMix', 'MIX', 'cont', 0, 1, 0.5, { fmt: v => Math.round((1 - v) * 100) + ':' + Math.round(v * 100) });
 add('pulseWidth', 'PW', 'cont', 0.05, 0.95, 0.5);
@@ -98,7 +100,7 @@ add('delayTime', 'TIME', 'cont', 0.02, 1.5, 0.35, { curve: 'exp', fmt: secs });
 divList('delayDiv', 'TIME', 7);
 list('delaySync', 'D.SYNC', ['FREE', 'BPM'], 1);
 add('delayFb', 'FEEDBK', 'cont', 0, 0.95, 0, { fmt: v => pct(v / 0.95) });
-add('delayMix', 'D.MIX', 'cont', 0, 1, 0.3);
+add('delayMix', 'D.MIX', 'cont', 0, 1, 0); // 0 = delay off
 add('reverb', 'REVERB', 'cont', 0, 1, 0.15);
 add('reverbSize', 'SIZE', 'cont', 0, 1, 0.5);
 
@@ -108,6 +110,7 @@ list('arpMode', 'MODE', ARP_MODES, 0);
 list('arpRate', 'RATE', ARP_RATES.map(r => r[0]), 3);
 add('arpOct', 'OCTS', 'int', 1, 4, 1, { fmt: String });
 add('arpGate', 'GATE', 'cont', 0.05, 1, 0.5);
+add('arpSwing', 'SWING', 'cont', 0, 1, 0);
 add('bpm', 'BPM', 'int', 40, 240, 110, { fmt: String });
 list('arpLatch', 'LATCH', ['OFF', 'ON'], 0);
 

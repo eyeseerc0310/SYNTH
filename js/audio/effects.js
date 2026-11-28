@@ -114,13 +114,12 @@ export class Effects {
         to(this.chDepthR.gain, -(0.001 + p.chorus * 0.003));
         break;
       case 'chorusRate': to(this.chLfo.frequency, p.chorusRate, 0.1); break;
-      case 'delayFb': case 'delayMix': {
-        // Feedback at 0 means "delay off"; turning it up brings the echo in.
-        const on = Math.min(1, p.delayFb * 12);
-        to(this.delaySend.gain, p.delayMix * on);
+      case 'delayFb': case 'delayMix':
+        // MIX sets how loud the echoes are (0 = delay off);
+        // FEEDBACK sets how many times they repeat.
+        to(this.delaySend.gain, p.delayMix);
         to(this.delayFb.gain, p.delayFb);
         break;
-      }
       case 'delayTime': case 'delayDiv': case 'delaySync': case 'bpm': {
         const time = p.delaySync
           ? Math.min(2.9, beatsToSec(DIVS[p.delayDiv][1], p.bpm))

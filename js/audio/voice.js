@@ -159,9 +159,9 @@ export class Voice {
   setDetunes(t, immediate = false) {
     const p = this.e.p;
     const vals = [
-      [this.o1.detune, -p.detune / 2 + this.drift1],
-      [this.o2.detune, p.detune / 2 + this.drift2 + p.osc2Semi * 100],
-      [this.sub.detune, this.drift1],
+      [this.o1.detune, -p.detune / 2 + this.drift1 + p.osc1Fine],
+      [this.o2.detune, p.detune / 2 + this.drift2 + p.osc2Semi * 100 + p.osc2Fine],
+      [this.sub.detune, this.drift1 + p.osc1Fine],
     ];
     for (const [param, v] of vals) {
       param.cancelScheduledValues(t);
@@ -210,7 +210,7 @@ export class Voice {
       }
       case 'cutoff': case 'keyTrack': this.setCutoff(t, immediate); break;
       case 'osc1Oct': case 'osc2Oct': this.setPitch(this.pitchNote, t, true); break;
-      case 'detune': case 'osc2Semi': this.setDetunes(t); break;
+      case 'detune': case 'osc2Semi': case 'osc1Fine': case 'osc2Fine': this.setDetunes(t); break;
       case 'ampS': this.ampEnv.setSustain(t, this.peak * p.ampS); break;
     }
   }

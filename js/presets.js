@@ -6,8 +6,9 @@
 
 import { PARAMS, fromNorm, isDiscrete, clampParam } from './params.js';
 import { storage } from './store.js';
+import { KITS, KIT_IDS } from './audio/drums.js';
 
-export const CATEGORIES = ['ALL', 'PAD', 'BASS', 'LEAD', 'KEYS', 'ARP', 'FX', 'USER'];
+export const CATEGORIES = ['ALL', 'PAD', 'BASS', 'LEAD', 'KEYS', 'ARP', 'FX', 'KITS', 'USER'];
 
 export const BUILTIN = [
   { name: 'Init', category: 'KEYS', params: {} },
@@ -138,7 +139,11 @@ export class Presets extends EventTarget {
   }
 
   all() {
-    return [...BUILTIN.map(p => ({ ...p, builtin: true })), ...this.user.map(p => ({ ...p, category: 'USER' }))];
+    return [
+      ...BUILTIN.map(p => ({ ...p, builtin: true })),
+      ...KIT_IDS.map(id => ({ name: KITS[id].name, category: 'KITS', kit: id, builtin: true, params: {} })),
+      ...this.user.map(p => ({ ...p, category: 'USER' })),
+    ];
   }
 
   list() {
@@ -155,8 +160,10 @@ export class Presets extends EventTarget {
   }
 
   load(preset) {
-    this.current = preset;
-    this.store.load(preset.params);
+    // With tracks, the session decides where a sound or kit goes.
+    if (preset.kit && this.onKit) this.onKit(preset.kit);
+    else if (this.onSound) this.onSound(preset);
+    else { this.current = preset; this.store.load(migrate(preset)); }
     this.emit();
   }
 
@@ -174,7 +181,7 @@ export class Presets extends EventTarget {
   save(name) {
     name = cleanName(name);
     if (!name) return null;
-    const preset = { name, category: 'USER', params: this.store.snapshot() };
+    const preset = { name, category: 'USER', v: 2, params: this.store.snapshot() };
     const i = this.user.findIndex(u => u.name === name);
     if (i >= 0) this.user[i] = preset; else this.user.push(preset);
     this.persist();
@@ -201,10 +208,10 @@ export class Presets extends EventTarget {
     if (!this.isUser()) return false;
     this.user = this.user.filter(p => p.name !== this.current.name);
     this.persist();
-    const l = this.list();
-    this.index = Math.min(this.index, Math.max(0, l.length - 1));
-    if (l.length) this.load(l[this.index]);
-    else { this.current = { name: 'Init', params: {} }; this.emit(); }
+    // the sound stays on the track; it just no longer has a saved name
+    this.current = { name: 'Untitled', params: this.store.snapshot(), category: 'USER' };
+    this.index = 0;
+    this.emit();
     return true;
   }
 
@@ -259,7 +266,7 @@ export class Presets extends EventTarget {
       for (const id in raw.params) if (PARAMS[id] && !PARAMS[id].ui) params[id] = clampParam(PARAMS[id], raw.params[id]);
       const name = cleanName(raw.name) || 'Imported';
       const i = this.user.findIndex(u => u.name === name);
-      const preset = { name, category: 'USER', params };
+      const preset = { name, category: 'USER', v: raw.v, params };
       if (i >= 0) this.user[i] = preset; else this.user.push(preset);
       n++;
     }
@@ -277,4 +284,14 @@ export class Presets extends EventTarget {
 }
 
 const validPreset = p => p && typeof p.name === 'string' && p.params && typeof p.params === 'object';
+
+/**
+ * Presets saved before version 2 used "delay feedback 0 = delay off".
+ * Now the delay's MIX switches it off, so translate the old meaning.
+ */
+export function migrate(preset) {
+  const params = { ...preset.params };
+  if ((preset.v ?? 1) < 2 && (params.delayFb ?? 0) < 0.001) params.delayMix = 0;
+  return params;
+}
 const cleanName = s => String(s || '').replace(/[^\w\s\-.'!&]/g, '').trim().slice(0, 16);

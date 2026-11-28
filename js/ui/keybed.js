@@ -11,10 +11,10 @@ import { keyLabels } from '../input/keyboard.js';
 const IS_SHARP = [false, true, false, true, false, false, true, false, true, false, true, false];
 
 export class Keybed {
-  constructor(el, { router, baseNote, count = 29 }) {
+  constructor(el, { router, noteFor, count = 29 }) {
     this.el = el;
     this.router = router;
-    this.baseNote = baseNote;
+    this.noteFor = noteFor; // key index → MIDI note
     this.count = count;
     this.keys = [];
     this.build();
@@ -58,7 +58,7 @@ export class Keybed {
     const fingers = new Map(); // pointerId → { i, note }
     const src = id => 'ptr:' + id;
     const press = (id, i, y) => {
-      const note = this.baseNote() + i;
+      const note = this.noteFor(i);
       fingers.set(id, { i, note });
       this.router.on(note, this.velocityAt(i, y), src(id));
     };
@@ -91,10 +91,9 @@ export class Keybed {
 
   /** Depress keys held from any source; glow ones sounding (incl. the arp). */
   refresh(sounding = null) {
-    const base = this.baseNote();
     const r = this.router;
     for (let i = 0; i < this.count; i++) {
-      const note = base + i;
+      const note = this.noteFor(i);
       const down = r.pressed.has(note);
       const held = r.sustained.has(note);
       const k = this.keys[i];

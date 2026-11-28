@@ -83,6 +83,15 @@ export class NoteRouter extends EventTarget {
     }
   }
 
+  /** Release every held note normally (e.g. before switching tracks). */
+  releaseAll() {
+    for (const n of [...this.pressed.keys(), ...this.sustained]) this.stop(n);
+    this.pressed.clear();
+    this.sustained.clear();
+    this.arp.clear();
+    this.emit('change');
+  }
+
   /** Everything off, now. */
   panic() {
     this.pressed.clear();

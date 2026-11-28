@@ -5,9 +5,12 @@
 // clock), so the timing stays steady.
 //
 // Modes: UP, DOWN, UP-DN (bounces, without repeating the end notes), RANDOM,
-// PLAYED (the order you pressed the keys). OCTS repeats the pattern 1–4
-// octaves up. GATE is how long each note sounds, as a share of a step.
-// LATCH keeps the pattern going after you let go; the next chord replaces it.
+// PLAYED (the order you pressed the keys), CHORD (the whole chord on every
+// step, climbing through the octaves). OCTS repeats the pattern 1–4 octaves
+// up. GATE is how long each note sounds, as a share of a step. SWING delays
+// every second step (up to three-quarters of the way to the next one), for a
+// shuffled feel. LATCH keeps the pattern going after you let go; the next
+// chord replaces it.
 
 import { ARP_RATES, beatsToSec } from '../params.js';
 
@@ -36,7 +39,15 @@ export class Arp {
     if (!this.held.includes(note)) this.held.push(note);
     if (this.p.arpLatch && !this.latched.includes(note)) this.latched.push(note);
     this.vel.set(note, vel);
-    if (!this.running) this.startClock();
+    if (!this.running) {
+      // Start 30 ms from now: a chord arrives as separate key presses, so
+      // this gathers all of its notes before the first step. That step is
+      // scheduled right away (not at the next 25 ms clock tick), so its
+      // start and length are exact.
+      this.startClock();
+      clearTimeout(this.kick);
+      this.kick = setTimeout(() => this.tick(this.e.now, 0.12), 20);
+    }
   }
 
   noteOff(note) {
@@ -64,14 +75,18 @@ export class Arp {
     this.running = true;
     this.step = 0;
     this.dir = 1;
-    this.nextTime = this.e.now + 0.01;
+    this.count = 0;
+    this.nextTime = this.e.now + 0.03;
   }
 
   stop() {
     this.running = false;
   }
 
-  stepSec() { return beatsToSec(ARP_RATES[this.p.arpRate][1], this.p.bpm); }
+  stepSec() { return beatsToSec(ARP_RATES[this.p.arpRate][1], this.bpm()); }
+
+  /** Tempo: the session's (when there is one), else the sound's own. */
+  bpm() { return this.e.bpm ?? this.p.bpm; }
 
   /** The full pattern: pool notes ordered by mode, across the octaves. */
   sequence() {
@@ -104,31 +119,54 @@ export class Arp {
 
   tick(now, ahead) {
     if (!this.running || !this.p.arpOn) return;
-    if (this.nextTime < now - 0.2) this.nextTime = now + 0.01; // fell behind (tab asleep)
+    // never schedule in the past (just started, or the tab was asleep)
+    if (this.nextTime < now) this.nextTime = now + 0.005;
     while (this.nextTime < now + ahead) {
       const seq = this.sequence();
       if (!seq.length) { this.stop(); return; }
-      const i = this.nextIndex(seq.length);
-      const note = seq[i];
       const dur = this.stepSec();
-      const t = this.nextTime;
-      // velocity of the key this step came from (octave copies share it)
-      let vel;
-      for (let k = 0; k < 4 && vel == null; k++) vel = this.vel.get(note - 12 * k);
-      vel ??= 0.8;
-      this.e.noteOn(note, vel, t);
-      this.e.noteOff(note, t + dur * Math.min(0.97, this.p.arpGate));
-      this.history.push({ t, index: i, note, len: seq.length });
+      // swing: every second step lands late, by up to half a step
+      const swing = this.count % 2 ? this.p.arpSwing * 0.5 * dur : 0;
+      const t = this.nextTime + swing;
+      const len = dur * Math.min(0.97, this.p.arpGate) - swing * 0.5;
+      let notes, i, size;
+      if (this.p.arpMode === 5) {
+        // CHORD: all held notes together, climbing an octave each step
+        const pool = [...this.pool()].sort((a, b) => a - b);
+        const oct = this.count % this.p.arpOct;
+        notes = pool.map(n => n + 12 * oct);
+        i = oct; size = this.p.arpOct;
+      } else {
+        i = this.nextIndex(seq.length);
+        notes = [seq[i]];
+        size = seq.length;
+      }
+      for (const note of notes) {
+        // velocity of the key this note came from (octave copies share it)
+        let vel;
+        for (let k = 0; k < 5 && vel == null; k++) vel = this.vel.get(note - 12 * k);
+        this.e.noteOn(note, vel ?? 0.8, t);
+        this.e.noteOff(note, t + Math.max(0.02, len));
+      }
+      this.history.push({ t, index: i, notes, len: size, dur });
       if (this.history.length > 64) this.history.shift();
+      this.count++;
       this.nextTime += dur;
     }
   }
 
-  /** The step sounding now (for the screen), or null. */
+  /** The step sounding now (for the screen), or null when nothing plays. */
   current(now) {
     for (let i = this.history.length - 1; i >= 0; i--) {
-      if (this.history[i].t <= now) return this.history[i];
+      const h = this.history[i];
+      if (h.t <= now) return now - h.t < h.dur * 1.05 ? h : null;
     }
     return null;
+  }
+
+  /** How many steps the pattern has right now (for the step lights). */
+  length() {
+    if (!this.pool().length) return 0;
+    return this.p.arpMode === 5 ? this.p.arpOct : this.sequence().length;
   }
 }

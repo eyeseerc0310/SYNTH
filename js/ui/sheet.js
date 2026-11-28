@@ -20,15 +20,16 @@ export class Sheet {
   get isOpen() { return !this.el.hidden; }
 
   /**
-   * open({ title, text, input, buttons: [{ key, label, primary, danger }] })
+   * open({ title, text, input, body, buttons: [{ key, label, primary, danger }] })
    * → Promise<{ key, value } | null>
    */
-  open({ title, text = '', input = null, buttons = [] }) {
+  open({ title, text = '', input = null, body = null, buttons = [] }) {
     this.close(null);
     const box = h('div', 'sheet-box');
     box.setAttribute('role', 'dialog');
     box.appendChild(h('div', 'sheet-title', esc(title)));
     if (text) box.appendChild(h('div', 'sheet-text', esc(text)));
+    if (body) box.appendChild(body);
     let field = null;
     if (input != null) {
       field = h('input', 'sheet-input');

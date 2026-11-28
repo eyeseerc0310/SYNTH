@@ -75,7 +75,14 @@ export function noiseBuffer(ctx, seconds = 2) {
  * own noise (that is what makes it sound wide), and a one-pole low-pass that
  * closes over time makes the tail darker as it fades, like a real room.
  */
+const impulseCache = new WeakMap();
 export function reverbImpulse(ctx, size) {
+  // Tracks with the same room size share one impulse (built once).
+  let cache = impulseCache.get(ctx);
+  if (!cache) impulseCache.set(ctx, (cache = new Map()));
+  const key = Math.round(size * 20);
+  if (cache.has(key)) return cache.get(key);
+  size = key / 20;
   const seconds = 0.7 + size * 5;
   const len = Math.floor(ctx.sampleRate * seconds);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -92,6 +99,7 @@ export function reverbImpulse(ctx, size) {
       d[i] = lp * env * fadeIn;
     }
   }
+  cache.set(key, buf);
   return buf;
 }
 

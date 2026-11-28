@@ -1,4 +1,4 @@
-// knobs.js — the five panel knobs. Each always does one job (FILTER, RESO,
+// knobs.js — the five panel knobs, in one row. Each always does one job (FILTER, RESO,
 // SPACE, DRIVE, VOLUME by default; see knobfuncs.js). Turning one shows a
 // one-second overlay on the screen. Long-press (or right-click) opens a small
 // menu: MIDI Learn, or Assign a different job. Assignments are saved.
@@ -18,12 +18,8 @@ export class KnobBank {
     this.onMessage = onMessage; // (title, text) → small screen notice
     this.virtual = [null, null, null, null, null];
     this.knobs = [];
-    // honeycomb: two on top, three below
-    const top = h('div', 'knob-row upper');
-    const bottom = h('div', 'knob-row lower');
-    el.prepend(top, bottom);
     for (let i = 0; i < 5; i++) {
-      this.knobs.push(new Knob(i < 2 ? top : bottom, {
+      this.knobs.push(new Knob(el, {
         index: i,
         accent: i === 4, // the volume knob wears the orange cap
         onTurn: (dy, fine) => this.turn(i, dy, fine),

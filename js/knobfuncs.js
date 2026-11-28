@@ -8,21 +8,13 @@
 //   show(p)       → the big number on the screen overlay
 //   reset(store)  → back to the default (double-click)
 // Most functions drive one parameter. SPACE and DRIVE are "macros" that move
-// two parameters together, nudging both by the same amount so a preset's own
+// two parameters together (SPACE: reverb + delay mix; DRIVE: tape + filter drive), nudging both by the same amount so a preset's own
 // balance between them is kept.
 
 import { PARAMS, toNorm, fromNorm } from './params.js';
 
 const clamp01 = v => Math.min(1, Math.max(0, v));
 const pct = n => String(Math.round(n * 100));
-
-// Delay as one "amount": 0 = off; more = louder echoes that repeat longer.
-export const delayAmount = p => clamp01(p.delayFb / 0.75);
-export function setDelayAmount(store, a) {
-  a = clamp01(a);
-  store.set('delayFb', a * 0.75);
-  store.set('delayMix', 0.2 + a * 0.4);
-}
 
 const param = (id, label, name) => ({
   label, name,
@@ -52,12 +44,21 @@ const amount = id => ({
   def: toNorm(PARAMS[id], PARAMS[id].def),
 });
 
+// The master volume lives outside any one track's sound; main.js connects it.
+export const master = { get: () => 0.8, set: () => {} };
+
 export const KNOB_FUNCS = {
   filter: param('cutoff', 'FILTER', 'Brightness'),
   reso: param('resonance', 'RESO', 'Resonance'),
-  space: pair('SPACE', 'Space', amount('reverb'), { get: delayAmount, set: setDelayAmount, def: 0 }),
+  space: pair('SPACE', 'Space', amount('reverb'), amount('delayMix')),
   drive: pair('DRIVE', 'Warmth', amount('tape'), amount('drive')),
-  volume: param('volume', 'VOLUME', 'Volume'),
+  volume: {
+    label: 'VOLUME', name: 'Volume',
+    get: () => master.get(),
+    set: (store, n) => master.set(clamp01(n)),
+    show: () => pct(master.get()),
+    reset: () => master.set(0.8),
+  },
   attack: param('ampA', 'ATTACK', 'Fade in'),
   release: param('ampR', 'RELEASE', 'Fade out'),
   thick: param('detune', 'THICK', 'Thickness'),

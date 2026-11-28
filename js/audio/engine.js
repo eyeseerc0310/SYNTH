@@ -1,48 +1,38 @@
-// engine.js — the synthesizer: voices, modulation, effects, master output.
+// engine.js — one synth instrument (each synth track has its own).
 //
-//  voices → voice bus → tremolo → panner → effects → volume → limiter → safety clip → speakers
-//                                                                      └→ analyser (screen)
-//                                                                      └→ recorder tap
+//  voices → voice bus → tremolo → panner → effects → level → track gain → core mix bus
 //
-// Shared modulation buses (summed into every voice):
+// Modulation buses (summed into every voice of this instrument):
 //   pitchBus  (cents): pitch bend + mod-wheel vibrato + drift wander + LFOs
 //   filterBus (cents): LFOs aimed at the filter
 //
-// A clock (setInterval, every 25 ms) looks ~120 ms ahead and schedules
-// anything that must land on time: arpeggiator steps and random LFO steps.
-// Scheduling on the audio clock instead of "now" keeps timing tight even when
-// the page is busy drawing.
+// Parameters come from the track's own store, so every track keeps its own
+// sound. The shared parts (master volume, limiter, scope taps, the clock)
+// live in core.js.
 
 import { Voice } from './voice.js';
 import { Effects } from './effects.js';
 import { LFO } from './lfo.js';
-import { noiseBuffer, tanhCurve, softClipCurve, smooth } from './dsp.js';
+import { smooth } from './dsp.js';
 import { MAX_VOICES } from '../config.js';
 
-export class Engine extends EventTarget {
-  constructor(store) {
-    super();
+export class SynthEngine {
+  constructor(core, store, out) {
+    this.core = core;
     this.store = store;
     this.p = store.p;
-    this.ctx = null;
+    this.ctx = core.ctx;
+    this.kind = 'synth';
     this.voices = [];
     this.monoStack = [];
     this.monoVoice = null;
     this.lastNote = null;
     this.bendRange = 2;
-    this.clockFns = new Set();
-  }
-
-  get ready() { return !!this.ctx && this.ctx.state === 'running'; }
-  get now() { return this.ctx ? this.ctx.currentTime : 0; }
-
-  async start() {
-    if (this.ctx) { await this.ctx.resume(); return; }
-    const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }));
+    const ctx = this.ctx;
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
 
-    this.noiseBuf = noiseBuffer(ctx);
-    this.driveCurve = tanhCurve();
+    this.noiseBuf = core.noiseBuf;
+    this.driveCurve = core.driveCurve;
 
     // --- modulation buses ---
     this.pitchBus = g();
@@ -64,83 +54,56 @@ export class Engine extends EventTarget {
     this.drift.start();
     this.nextDrift = 0;
 
-    // --- voice bus ---
-    // 0.36 leaves headroom for 8 voices; the limiter catches the rest.
+    // --- voice bus → effects → level ---
+    // 0.36 leaves headroom for 8 voices; the core's limiter catches the rest.
     this.voiceBus = g(0.36);
     this.trem = g(1);
     this.panner = ctx.createStereoPanner();
     this.voiceBus.connect(this.trem).connect(this.panner);
-
-    // --- effects + master ---
     this.fx = new Effects(ctx, this.p);
     this.panner.connect(this.fx.input);
-    this.master = g(this.volumeGain());
-    // The limiter: a compressor with a very high ratio and fast attack holds
-    // peaks under −3 dB; the soft clipper after it guarantees nothing ever
-    // goes past full scale, so the output never distorts harshly.
-    this.limiter = ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -4;
-    this.limiter.knee.value = 3;
-    this.limiter.ratio.value = 20;
-    this.limiter.attack.value = 0.002;
-    this.limiter.release.value = 0.12;
-    // The browser's compressor adds its own make-up gain; this trim takes
-    // it back off so the limited level sits just under the clipper.
-    this.trim = g(0.78);
-    this.clip = ctx.createWaveShaper();
-    this.clip.curve = softClipCurve();
-    this.out = g();
-    this.fx.output.connect(this.master).connect(this.limiter).connect(this.trim).connect(this.clip).connect(this.out);
-    this.out.connect(ctx.destination);
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    this.analyser.smoothingTimeConstant = 0.75;
-    this.out.connect(this.analyser);
-    // Left and right on their own, for the XY scope (a visual tap only).
-    const split = ctx.createChannelSplitter(2);
-    this.analyserL = ctx.createAnalyser();
-    this.analyserR = ctx.createAnalyser();
-    this.analyserL.fftSize = this.analyserR.fftSize = 2048;
-    this.out.connect(split);
-    split.connect(this.analyserL, 0);
-    split.connect(this.analyserR, 1);
+    this.level = g(this.volumeGain());
+    this.fx.output.connect(this.level).connect(out);
 
     // --- LFOs ---
     this.lfos = [new LFO(this, 1), new LFO(this, 2)];
     this.updateTremolo(true);
 
-    this.store.on(id => this.apply(id));
-    this.clock = setInterval(() => this.tick(), 25);
-    await ctx.resume();
+    this.unsub = store.on(id => this.apply(id));
+    this.tickFn = (now, ahead) => this.tick(now, ahead);
+    core.clockFns.add(this.tickFn);
   }
 
-  async suspend() {
-    if (!this.ctx) return;
-    this.panic();
-    await this.ctx.suspend();
-  }
+  get ready() { return this.core.ready; }
+  get now() { return this.core.now; }
 
   volumeGain() { return Math.pow(this.p.volume, 2) * 1.4; }
 
-  tick() {
-    if (!this.ready) return;
-    const now = this.ctx.currentTime;
-    const ahead = document.hidden ? 1.2 : 0.12;
+  tick(now, ahead) {
     for (const l of this.lfos) l.tick(now, ahead);
-    for (const fn of this.clockFns) fn(now, ahead);
     if (now > this.nextDrift) {
       this.drift.offset.setTargetAtTime((Math.random() * 2 - 1) * this.p.drift * 9, now, 0.8);
       this.nextDrift = now + 0.7 + Math.random();
     }
   }
 
+  /** Disconnect everything (the track changed instrument). */
+  dispose() {
+    this.panic();
+    this.unsub?.();
+    this.core.clockFns.delete(this.tickFn);
+    const t = this.now + 0.05;
+    for (const s of [this.bend, this.vib, this.drift]) s.stop(t);
+    for (const l of this.lfos) { l.osc.stop(t); l.sh.stop(t); }
+    setTimeout(() => this.level.disconnect(), 200);
+  }
+
   // ---------- notes ----------
 
   liveVoices() { return this.voices.filter(v => !v.dead); }
 
-  /** Start a note. `t` may be in the future (arpeggiator). vel is 0..1. */
+  /** Start a note. `t` may be in the future (arpeggiator, sequencer). vel is 0..1. */
   noteOn(note, vel = 0.8, t = this.now) {
-    if (!this.ctx) return null;
     t = Math.max(t, this.now);
     const mode = this.p.voiceMode;
     if (mode === 0) {
@@ -149,7 +112,6 @@ export class Engine extends EventTarget {
       const v = new Voice(this, note, vel, t, this.p.glide > 0.001 ? this.lastNote : null);
       this.voices.push(v);
       this.lastNote = note;
-      this.emitNote(note, vel, t);
       return v;
     }
     // Mono / legato: one voice; remember held notes so letting go of one
@@ -167,12 +129,10 @@ export class Engine extends EventTarget {
       this.voices.push(this.monoVoice);
     }
     this.lastNote = note;
-    this.emitNote(note, vel, t);
     return this.monoVoice;
   }
 
   noteOff(note, t = this.now) {
-    if (!this.ctx) return;
     t = Math.max(t, this.now);
     if (this.p.voiceMode === 0) {
       // The newest still-held voice playing this note.
@@ -216,29 +176,22 @@ export class Engine extends EventTarget {
     this.monoStack = [];
   }
 
-  /** Silence everything at once (stuck-note safety net). */
+  /** Silence everything at once, including notes scheduled for later. */
   panic() {
-    if (!this.ctx) return;
     const t = this.now;
     for (const v of this.voices) v.kill(t);
     this.monoStack = [];
-  }
-
-  emitNote(note, vel, t) {
-    this.dispatchEvent(new CustomEvent('note', { detail: { note, vel, t } }));
   }
 
   // ---------- performance controls ----------
 
   /** Pitch bend, −1..+1 (spring back uses a slower glide). */
   setBend(v, slow = false) {
-    if (!this.ctx) return;
     smooth(this.bend.offset, v * this.bendRange * 100, this.ctx, slow ? 0.12 : 0.015);
   }
 
   /** Mod wheel, 0..1 → vibrato depth up to ±40 cents. */
   setMod(v) {
-    if (!this.ctx) return;
     smooth(this.vibAmt.gain, v * v * 40, this.ctx, 0.03);
   }
 
@@ -255,9 +208,8 @@ export class Engine extends EventTarget {
   }
 
   apply(id) {
-    if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    if (id === 'volume') { smooth(this.master.gain, this.volumeGain(), this.ctx, 0.03); return; }
+    if (id === 'volume') { smooth(this.level.gain, this.volumeGain(), this.ctx, 0.03); return; }
     if (id.startsWith('lfo') || id === 'bpm') {
       for (const l of this.lfos) l.configure();
       this.updateTremolo();
@@ -267,7 +219,7 @@ export class Engine extends EventTarget {
     for (const v of this.voices) if (!v.dead) v.update(id, t);
   }
 
-  /** Sounding notes at time t (for the screen and key glow). */
+  /** Notes sounding at time t (for the keys, pads and scope). */
   soundingNotes(t = this.now) {
     const s = new Set();
     for (const v of this.voices) if (v.soundingAt(t)) s.add(v.note);

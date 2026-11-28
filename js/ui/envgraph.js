@@ -1,45 +1,54 @@
 // envgraph.js — the envelope as a graph with three handles you drag.
 //
-//   ● Fade in   — drag left/right: attack time
-//   ● Fall/Hold — drag left/right: decay time; up/down: sustain level
-//   ● Fade out  — drag left/right: release time
+//   ● Attack           — drag left/right: attack time
+//   ● Decay / Sustain  — drag left/right: decay time; up/down: sustain level
+//   ● Release          — drag left/right: release time
 //
-// The graph edits the amp ("Volume") or filter envelope, whichever is
-// selected above it. Times use the same musical (log) curve as the knobs.
+// It edits the amp ("Volume") or filter envelope, whichever is selected.
+// The graph measures itself, so it stays crisp and the handles stay round
+// at any size. Times use the same musical (log) curve as the sliders.
 
 import { PARAMS, toNorm, fromNorm, formatParam } from '../params.js';
 import { h, doubleTap } from './controls.js';
 
-const W = 504, H = 168;
-const X0 = 18, XR = W - 18;
-const Y_TOP = 14, Y_BOT = H - 30;
-const SPAN = XR - X0;
 const ZONE_A = 0.26, ZONE_D = 0.26, HOLD = 0.16, ZONE_R = 0.32;
+const PAD_X = 16, PAD_TOP = 14, PAD_BOT = 14;
 
 export class EnvGraph {
   constructor({ store }) {
     this.store = store;
-    const el = (this.el = h('div', 'ctl envgraph'));
+    const el = (this.el = h('div', 'envgraph'));
     el.dataset.control = '';
     el.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" aria-label="Envelope">
-        <g class="eg-grid">${Array.from({ length: 9 }, (_, i) => `<line x1="${X0 + (SPAN / 8) * i}" y1="${Y_TOP}" x2="${X0 + (SPAN / 8) * i}" y2="${Y_BOT}"/>`).join('')}
-          <line x1="${X0}" y1="${Y_BOT}" x2="${XR}" y2="${Y_BOT}" class="eg-base"/></g>
+      <svg aria-label="Envelope">
+        <g class="eg-grid"></g>
         <path class="eg-fill"/>
         <path class="eg-line"/>
-        <g class="eg-labels">
-          <text data-l="a">Fade in</text><text data-l="d">Fall</text><text data-l="s">Hold</text><text data-l="r">Fade out</text>
-        </g>
-        ${['a', 'd', 'r'].map(k => `<g class="eg-handle" data-h="${k}"><circle class="hit" r="25"/><circle class="ring" r="9"/></g>`).join('')}
+        ${['a', 'd', 'r'].map(k => `<g class="eg-handle" data-h="${k}"><circle class="ring" r="8"/></g>`).join('')}
       </svg>
       <span class="bubble eg-bubble"></span>`;
     this.svg = el.querySelector('svg');
+    this.gridG = el.querySelector('.eg-grid');
     this.fillPath = el.querySelector('.eg-fill');
     this.linePath = el.querySelector('.eg-line');
     this.handles = Object.fromEntries([...el.querySelectorAll('.eg-handle')].map(g => [g.dataset.h, g]));
-    this.labels = Object.fromEntries([...el.querySelectorAll('[data-l]')].map(t => [t.dataset.l, t]));
     this.bubble = el.querySelector('.eg-bubble');
+    this.W = 300; this.H = 120;
+    new ResizeObserver(() => this.measure()).observe(el);
     this.bind();
+  }
+
+  measure() {
+    const r = this.el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    this.W = r.width; this.H = r.height;
+    this.svg.setAttribute('viewBox', `0 0 ${this.W} ${this.H}`);
+    const span = this.W - PAD_X * 2;
+    this.gridG.innerHTML = Array.from({ length: 9 }, (_, i) => {
+      const x = PAD_X + (span / 8) * i;
+      return `<line x1="${x}" y1="${PAD_TOP}" x2="${x}" y2="${this.H - PAD_BOT}"/>`;
+    }).join('') + `<line class="eg-base" x1="${PAD_X}" y1="${this.H - PAD_BOT}" x2="${this.W - PAD_X}" y2="${this.H - PAD_BOT}"/>`;
+    this.update();
   }
 
   ids() {
@@ -50,39 +59,29 @@ export class EnvGraph {
   geometry() {
     const p = this.store.p;
     const id = this.ids();
-    const nA = toNorm(PARAMS[id.a], p[id.a]);
-    const nD = toNorm(PARAMS[id.d], p[id.d]);
-    const nR = toNorm(PARAMS[id.r], p[id.r]);
-    const S = p[id.s];
-    const x1 = X0 + SPAN * ZONE_A * nA;
-    const x2 = x1 + SPAN * ZONE_D * nD;
-    const x3 = x2 + SPAN * HOLD;
-    const x4 = x3 + SPAN * ZONE_R * nR;
-    const yS = Y_BOT - S * (Y_BOT - Y_TOP);
-    return { x1, x2, x3, x4, yS };
+    const span = this.W - PAD_X * 2;
+    const yTop = PAD_TOP, yBot = this.H - PAD_BOT;
+    const x1 = PAD_X + span * ZONE_A * toNorm(PARAMS[id.a], p[id.a]);
+    const x2 = x1 + span * ZONE_D * toNorm(PARAMS[id.d], p[id.d]);
+    const x3 = x2 + span * HOLD;
+    const x4 = x3 + span * ZONE_R * toNorm(PARAMS[id.r], p[id.r]);
+    const yS = yBot - p[id.s] * (yBot - yTop);
+    return { x1, x2, x3, x4, yS, yTop, yBot, span };
   }
 
   update() {
-    const { x1, x2, x3, x4, yS } = this.geometry();
-    const pts = `M${X0},${Y_BOT} L${x1},${Y_TOP} L${x2},${yS} L${x3},${yS} L${x4},${Y_BOT}`;
-    this.linePath.setAttribute('d', pts);
-    this.fillPath.setAttribute('d', pts + ' Z');
-    const place = (k, x, y) => this.handles[k].setAttribute('transform', `translate(${x},${y})`);
-    place('a', x1, Y_TOP);
-    place('d', x2, yS);
-    place('r', x4, Y_BOT);
-    // labels sit under each stage's zone, so they never crowd together
-    const lab = (k, x) => { this.labels[k].setAttribute('x', x); this.labels[k].setAttribute('y', H - 6); };
-    lab('a', X0 + SPAN * ZONE_A * 0.5);
-    lab('d', X0 + SPAN * (ZONE_A + ZONE_D * 0.5));
-    lab('s', X0 + SPAN * (ZONE_A + ZONE_D + HOLD * 0.5));
-    lab('r', X0 + SPAN * (ZONE_A + ZONE_D + HOLD + ZONE_R * 0.5));
+    const { x1, x2, x3, x4, yS, yTop, yBot } = this.geometry();
+    const d = `M${PAD_X},${yBot} L${x1},${yTop} L${x2},${yS} L${x3},${yS} L${x4},${yBot}`;
+    this.linePath.setAttribute('d', d);
+    this.fillPath.setAttribute('d', d + ' Z');
+    this.handles.a.setAttribute('transform', `translate(${x1},${yTop})`);
+    this.handles.d.setAttribute('transform', `translate(${x2},${yS})`);
+    this.handles.r.setAttribute('transform', `translate(${x4},${yBot})`);
   }
 
-  /** Pointer position in graph units. */
   local(e) {
     const r = this.svg.getBoundingClientRect();
-    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+    return [((e.clientX - r.left) / r.width) * this.W, ((e.clientY - r.top) / r.height) * this.H];
   }
 
   bind() {
@@ -90,12 +89,11 @@ export class EnvGraph {
     const taps = { a: doubleTap(() => this.reset('a')), d: doubleTap(() => this.reset('d')), r: doubleTap(() => this.reset('r')) };
     this.el.addEventListener('pointerdown', e => {
       if (e.button > 0) return;
-      // the nearest handle within reach (generous for fingers); away from
-      // the handles the event carries on, so a swipe there changes page
+      // the nearest handle within finger reach; elsewhere the event carries on
       const [x, y] = this.local(e);
       const g = this.geometry();
-      const pos = { a: [g.x1, Y_TOP], d: [g.x2, g.yS], r: [g.x4, Y_BOT] };
-      let best = null, bestD = 46;
+      const pos = { a: [g.x1, g.yTop], d: [g.x2, g.yS], r: [g.x4, g.yBot] };
+      let best = null, bestD = 40;
       for (const k in pos) {
         const dist = Math.hypot(pos[k][0] - x, pos[k][1] - y);
         if (dist < bestD) { best = k; bestD = dist; }
@@ -131,35 +129,30 @@ export class EnvGraph {
     const st = this.store;
     const id = this.ids();
     const g = this.geometry();
-    if (k === 'a') {
-      st.set(id.a, fromNorm(PARAMS[id.a], (x - X0) / (SPAN * ZONE_A)));
-    } else if (k === 'd') {
-      const x1 = g.x1;
-      st.set(id.d, fromNorm(PARAMS[id.d], (x - x1) / (SPAN * ZONE_D)));
-      st.set(id.s, Math.min(1, Math.max(0, (Y_BOT - y) / (Y_BOT - Y_TOP))));
-    } else {
-      st.set(id.r, fromNorm(PARAMS[id.r], (x - g.x3) / (SPAN * ZONE_R)));
-    }
+    if (k === 'a') st.set(id.a, fromNorm(PARAMS[id.a], (x - PAD_X) / (g.span * ZONE_A)));
+    else if (k === 'd') {
+      st.set(id.d, fromNorm(PARAMS[id.d], (x - g.x1) / (g.span * ZONE_D)));
+      st.set(id.s, Math.min(1, Math.max(0, (g.yBot - y) / (g.yBot - g.yTop))));
+    } else st.set(id.r, fromNorm(PARAMS[id.r], (x - g.x3) / (g.span * ZONE_R)));
   }
 
   reset(k) {
     const id = this.ids();
-    const keys = k === 'd' ? [id.d, id.s] : [id[k]];
-    for (const pid of keys) this.store.set(pid, PARAMS[pid].def);
+    for (const pid of k === 'd' ? [id.d, id.s] : [id[k]]) this.store.set(pid, PARAMS[pid].def);
   }
 
   showBubble(k) {
     const p = this.store.p;
     const id = this.ids();
-    const text = k === 'a' ? `Fade in ${formatParam(id.a, p[id.a]).toLowerCase()}`
-      : k === 'd' ? `Fall ${formatParam(id.d, p[id.d]).toLowerCase()} · Hold ${Math.round(p[id.s] * 100)}%`
-      : `Fade out ${formatParam(id.r, p[id.r]).toLowerCase()}`;
-    this.bubble.textContent = text;
+    const t = v => formatParam(v, p[v]).toLowerCase();
+    this.bubble.textContent = k === 'a' ? `Attack ${t(id.a)}`
+      : k === 'd' ? `Decay ${t(id.d)} · Sustain ${Math.round(p[id.s] * 100)}%`
+      : `Release ${t(id.r)}`;
     const g = this.geometry();
     const x = k === 'a' ? g.x1 : k === 'd' ? g.x2 : g.x4;
-    const y = k === 'a' ? Y_TOP : k === 'd' ? g.yS : Y_BOT;
-    this.bubble.style.left = `${(x / W) * 100}%`;
-    this.bubble.style.top = `${(y / H) * 100}%`;
+    const y = k === 'a' ? g.yTop : k === 'd' ? g.yS : g.yBot;
+    this.bubble.style.left = `${x}px`;
+    this.bubble.style.top = `${y}px`;
     this.bubble.classList.add('show');
   }
 }

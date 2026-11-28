@@ -1,262 +1,308 @@
-// scope.js — the XY oscilloscope behind the screen.
+// scope.js — the oscilloscope on its own small screen.
 //
-// Like vintage lab gear (and "oscilloscope music"): the left channel moves
-// the beam left/right (X), the right channel moves it up/down (Y). Where the
-// beam has been keeps glowing for a moment (phosphor persistence).
+// Tap the scope to cycle its modes: XY · WAVE · SPECTRUM · OFF.
 //
-// A mono sound has L = R, which on a real XY scope is just a diagonal line.
-// So Y reads the right channel a quarter-cycle later than X (of the lowest
-// note sounding), which is what a classic phase-shift network does: a pure
-// tone draws a circle, richer waves draw loops and figures, chords and detune
-// make the figure twist and spin, and silence collapses it to a dot. When the
-// chorus or reverb make the channels differ, that shows up as extra motion.
+// XY — the left channel moves the beam sideways (X), the right channel moves
+//   it up and down (Y), like vintage lab gear. A mono sound has L = R, which on
+//   a real XY scope is only a diagonal line, so Y reads the right channel a
+//   quarter-cycle (of the lowest note playing) later: a pure tone draws a
+//   circle, richer waves draw loops, detune and chords make it turn and twist,
+//   and silence leaves a small dot in the middle.
+// WAVE — the classic trace, triggered on a rising zero-crossing so it stands
+//   still instead of scrolling.
+// SPECTRUM — clean bars, low notes on the left, high on the right.
 //
-// Drawing: the trace goes onto an offscreen "phosphor" canvas that is faded a
-// little each frame (the trail), then copied onto a black screen with a faint
-// graticule (the grid printed on a scope's glass).
+// Clean look: one smooth, thin continuous line (a light 3-sample average,
+// then thinned to a few hundred points), a soft blurred pass under one sharp
+// pass, short persistence (each frame fades the last one a little), auto-gain
+// that moves slowly so the figure keeps a steady size. The graticule (grid)
+// lives on its own canvas underneath, so the fading never touches it.
 
 import { midiToFreq } from '../audio/dsp.js';
 import { textStrokes } from './vecfont.js';
 
-export const SCREEN_W = 536;
-export const SCREEN_H = 360;
-const TABS_H = 58;
+export const SCOPE_MODES = ['xy', 'line', 'spectrum', 'off'];
 
-// Where the scope draws, and how bright, for each screen state.
-const VIEWS = {
-  band: { x: 0, y: 0, w: SCREEN_W, h: 122, a: 1 },                  // SOUND page: big, on top
-  dim: { x: 0, y: 0, w: SCREEN_W, h: SCREEN_H - TABS_H, a: 0.13 },   // behind other pages
-  boot: { x: 0, y: 0, w: SCREEN_W, h: SCREEN_H, a: 1 },
+/** A centred moving average of width 2w+1, read sample by sample. */
+const smoother = w => arr => i => {
+  let s = 0, c = 0;
+  for (let k = i - w; k <= i + w; k++) if (k >= 0 && k < arr.length) { s += arr[k]; c++; }
+  return c ? s / c : 0;
 };
+const MODE_NAMES = { xy: 'XY', line: 'WAVE', spectrum: 'SPECTRUM', off: 'OFF' };
 const BEAM = '238,235,228';
-const BOOT_TIME = 2.7;
-
+const BOOT_TIME = 2.6;
 const ease = k => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
 export class Scope {
-  constructor(canvas, { engine, settings }) {
+  constructor({ canvas, grid, label, engine, settings, lowestNote }) {
     this.canvas = canvas;
+    this.gridCanvas = grid;
+    this.label = label;
     this.g = canvas.getContext('2d');
+    this.gg = grid.getContext('2d');
     this.engine = engine;
     this.settings = settings;
-    this.ph = document.createElement('canvas');
-    this.pg = this.ph.getContext('2d');
-    this.L = new Float32Array(2048);
-    this.R = new Float32Array(2048);
+    this.lowestNote = lowestNote; // () → MIDI note or null
+    this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.gain = 1;
     this.f0 = 220;
     this.on = false;
     this.bootStart = null;
-    this.onBootDone = null;
-    this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-    this.cur = { ...VIEWS.band };
-    this.from = { ...VIEWS.band };
-    this.to = VIEWS.band;
-    this.viewT = 0;
-    this.lastStill = 0;
-    this.deviceScale = 1;
-    this.resize(1);
+    this.bars = new Float32Array(40);
+    this.peaks = new Float32Array(40);
+    this.w = 1; this.h = 1;
+    this.lastFrame = 0;
+    new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+    canvas.parentElement.addEventListener('click', () => this.cycle());
+    settings.addEventListener('change', e => {
+      if (e.detail.key === 'scopeStyle') { this.drawGrid(); this.showLabel(); }
+      if (e.detail.key === 'perfMode') this.resize();
+    });
+    this.resize();
+    this.showLabel(true);
   }
 
-  /** Match the canvas to its real pixel size (device scale × screen DPR). */
-  resize(deviceScale = this.deviceScale) {
-    this.deviceScale = deviceScale;
+  get mode() { return this.settings.get('scopeStyle'); }
+
+  cycle() {
+    if (!this.on || this.bootStart != null) return;
+    const i = SCOPE_MODES.indexOf(this.mode);
+    this.settings.set('scopeStyle', SCOPE_MODES[(i + 1) % SCOPE_MODES.length]);
+  }
+
+  showLabel(quiet = false) {
+    this.label.textContent = MODE_NAMES[this.mode] ?? 'XY';
+    if (quiet) return;
+    this.label.classList.add('flash');
+    clearTimeout(this.labelT);
+    this.labelT = setTimeout(() => this.label.classList.remove('flash'), 1200);
+  }
+
+  /** Match both canvases to their real pixel size. */
+  resize() {
+    const box = this.canvas.parentElement.getBoundingClientRect();
     const perf = this.settings.get('perfMode');
-    const dpr = window.devicePixelRatio || 1;
-    // Performance mode: lower resolution and no glow pass.
-    const ps = perf ? Math.min(1, deviceScale) * 0.75 : Math.min(2, Math.max(1, deviceScale * dpr));
-    this.ps = ps;
-    for (const c of [this.canvas, this.ph]) {
-      c.width = Math.round(SCREEN_W * ps);
-      c.height = Math.round(SCREEN_H * ps);
+    const dpr = perf ? 1 : Math.min(2, window.devicePixelRatio || 1);
+    this.w = Math.max(1, box.width);
+    this.h = Math.max(1, box.height);
+    this.ps = dpr;
+    for (const c of [this.canvas, this.gridCanvas]) {
+      c.width = Math.round(this.w * dpr);
+      c.height = Math.round(this.h * dpr);
     }
-    this.g.setTransform(ps, 0, 0, ps, 0, 0);
-    this.pg.setTransform(ps, 0, 0, ps, 0, 0);
-  }
-
-  /** 'band' (SOUND page) or 'dim' (behind controls); slides over ~180 ms. */
-  setView(name) {
-    const to = VIEWS[name];
-    if (this.to === to) return;
-    this.from = { ...this.cur };
-    this.to = to;
-    this.viewT = performance.now();
+    this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.gg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.drawGrid();
   }
 
   power(on) {
     this.on = on;
-    this.pg.clearRect(0, 0, SCREEN_W, SCREEN_H);
-    this.bootStart = on ? performance.now() : null;
+    this.g.clearRect(0, 0, this.w, this.h);
+    this.bootStart = null;
+    this.drawGrid();
   }
 
-  get booting() { return this.bootStart != null; }
-
-  frame(now) {
-    const g = this.g;
-    g.globalAlpha = 1;
-    g.globalCompositeOperation = 'source-over';
-    g.fillStyle = '#050505';
-    g.fillRect(0, 0, SCREEN_W, SCREEN_H);
-    if (!this.on) return;
-
-    if (this.bootStart != null) {
-      this.drawBoot(now);
-      return;
-    }
-
-    // ease the view rectangle between states
-    const k = this.reduced.matches ? 1 : Math.min(1, (now - this.viewT) / 180);
-    const e = ease(k);
-    for (const key of ['x', 'y', 'w', 'h', 'a']) this.cur[key] = this.from[key] + (this.to[key] - this.from[key]) * e;
-    const v = this.cur;
-
-    const style = this.settings.get('scopeStyle');
-    if (style === 'off') return;
-
-    // Reduced motion: no trail, and only a few still frames a second.
-    const still = this.reduced.matches;
-    if (still && now - this.lastStill < 250) { this.composite(v, style); return; }
-    this.lastStill = now;
-
-    this.fade(still ? 1 : this.settings.get('perfMode') ? 0.5 : 0.3);
-    if (this.engine.analyserL) {
-      this.engine.analyserL.getFloatTimeDomainData(this.L);
-      this.engine.analyserR.getFloatTimeDomainData(this.R);
-      if (style === 'line') this.traceLine(v);
-      else this.traceXY(v);
-    }
-    this.composite(v, style);
-  }
-
-  /** Dim what's on the phosphor (the trail). 1 = clear completely. */
+  /** Fade the trace canvas towards transparent (persistence). 1 = clear. */
   fade(amount) {
-    const pg = this.pg;
-    pg.globalCompositeOperation = 'destination-out';
-    pg.fillStyle = `rgba(0,0,0,${amount})`;
-    pg.fillRect(0, 0, SCREEN_W, SCREEN_H);
-    pg.globalCompositeOperation = 'lighter';
+    const g = this.g;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = `rgba(0,0,0,${amount})`;
+    g.fillRect(0, 0, this.w, this.h);
+    g.globalCompositeOperation = 'source-over';
   }
 
-  /** Draw a path twice: a wide faint pass (the glow) and a thin bright one. */
+  /** One soft blurred pass, then one sharp line. */
   beam(path, bright = 1) {
-    const pg = this.pg;
-    pg.lineJoin = 'round';
-    pg.lineCap = 'round';
+    const g = this.g;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
     if (!this.settings.get('perfMode')) {
-      pg.strokeStyle = `rgba(${BEAM},${0.1 * bright})`;
-      pg.lineWidth = 4.5;
-      pg.stroke(path);
+      g.save();
+      g.filter = 'blur(2.5px)';
+      g.strokeStyle = `rgba(${BEAM},${0.45 * bright})`;
+      g.lineWidth = 3;
+      g.stroke(path);
+      g.restore();
     }
-    pg.strokeStyle = `rgba(${BEAM},${0.85 * bright})`;
-    pg.lineWidth = 1.25;
-    pg.stroke(path);
+    g.strokeStyle = `rgba(${BEAM},${0.95 * bright})`;
+    g.lineWidth = 1.3;
+    g.stroke(path);
   }
 
-  dot(x, y, r = 1.8, bright = 1) {
-    const pg = this.pg;
-    pg.fillStyle = `rgba(${BEAM},${0.18 * bright})`;
-    pg.beginPath(); pg.arc(x, y, r * 2.6, 0, Math.PI * 2); pg.fill();
-    pg.fillStyle = `rgba(${BEAM},${bright})`;
-    pg.beginPath(); pg.arc(x, y, r, 0, Math.PI * 2); pg.fill();
-  }
-
-  /** Lowest sounding note → the quarter-cycle delay for Y. */
-  updatePitch() {
-    const e = this.engine;
-    let low = Infinity;
-    for (const v of e.voices) if (v.soundingAt(e.now) || (!v.dead && v.relT != null)) low = Math.min(low, v.pitchNote ?? v.note);
-    if (low !== Infinity) this.f0 = midiToFreq(low) * Math.pow(2, e.p.osc1Oct);
-  }
-
-  traceXY(v) {
-    this.updatePitch();
-    const sr = this.engine.ctx.sampleRate;
-    const L = this.L, R = this.R, n = L.length;
-    const d = Math.max(1, Math.min(900, Math.round(sr / (4 * this.f0))));
-    const start = Math.max(d, n - 1400);
-    let peak = 0;
-    for (let i = start; i < n; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i - d]));
-    // auto-gain, capped so near-silence stays a dot in the middle
-    const target = Math.min(5, 0.9 / Math.max(peak, 0.9 / 5));
-    this.gain += (target - this.gain) * 0.12;
-    const r = (Math.min(v.w, v.h) - 16) / 2;
-    const cx = v.x + v.w / 2, cy = v.y + v.h / 2;
-    const lim = r * 1.08;
-    const clampv = q => Math.max(-lim, Math.min(lim, q));
-    if (peak < 0.004) { this.dot(cx, cy, 1.6, 0.9); return; }
-    const path = new Path2D();
-    for (let i = start; i < n; i++) {
-      const x = cx + clampv(L[i] * this.gain * r);
-      const y = cy - clampv(R[i - d] * this.gain * r);
-      i === start ? path.moveTo(x, y) : path.lineTo(x, y);
-    }
-    this.beam(path);
-  }
-
-  traceLine(v) {
-    const L = this.L, n = L.length;
-    let start = 0;
-    for (let i = 1; i < n / 2; i++) if (L[i - 1] < 0 && L[i] >= 0) { start = i; break; }
-    const span = Math.min(n - start, 1024);
-    let peak = 0;
-    for (let i = start; i < start + span; i++) peak = Math.max(peak, Math.abs(L[i]));
-    const target = Math.min(5, 0.9 / Math.max(peak, 0.9 / 5));
-    this.gain += (target - this.gain) * 0.12;
-    const cy = v.y + v.h / 2, amp = v.h / 2 - 10;
-    const x0 = v.x + 12, w = v.w - 24;
-    const path = new Path2D();
-    for (let i = 0; i < span; i++) {
-      const x = x0 + (i / (span - 1)) * w;
-      const y = cy - Math.max(-1.05, Math.min(1.05, L[start + i] * this.gain)) * amp;
-      i ? path.lineTo(x, y) : path.moveTo(x, y);
-    }
-    this.beam(path);
-  }
-
-  /** Graticule + phosphor onto the screen. */
-  composite(v, style) {
+  dot(x, y, r = 2.2) {
     const g = this.g;
-    g.globalAlpha = v.a;
-    this.graticule(v, style);
-    g.drawImage(this.ph, 0, 0, SCREEN_W, SCREEN_H);
-    g.globalAlpha = 1;
+    g.fillStyle = `rgba(${BEAM},0.2)`;
+    g.beginPath(); g.arc(x, y, r * 2.4, 0, Math.PI * 2); g.fill();
+    g.fillStyle = `rgba(${BEAM},1)`;
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
   }
 
-  graticule(v, style) {
-    const g = this.g;
-    g.lineWidth = 1;
-    let x0, y0, w, h, cols, rows;
-    if (style === 'line') {
-      x0 = v.x + 12; y0 = v.y + 8; w = v.w - 24; h = v.h - 16; cols = 10; rows = 4;
+  drawGrid() {
+    const g = this.gg, w = this.w, h = this.h;
+    g.clearRect(0, 0, w, h);
+    if (!this.on || this.mode === 'off') return;
+    const m = 10;
+    let x0, y0, gw, gh, cols, rows;
+    if (this.mode === 'xy') {
+      const s = Math.min(w, h) - m * 2;
+      x0 = (w - s) / 2; y0 = (h - s) / 2; gw = gh = s; cols = rows = 8;
     } else {
-      const s = Math.min(v.w, v.h) - 16;
-      x0 = v.x + (v.w - s) / 2; y0 = v.y + (v.h - s) / 2; w = h = s; cols = rows = 8;
+      x0 = m; y0 = m; gw = w - m * 2; gh = h - m * 2; cols = 10; rows = 8;
     }
+    g.lineWidth = 1;
     g.strokeStyle = `rgba(${BEAM},0.07)`;
     g.beginPath();
-    for (let i = 0; i <= cols; i++) { const x = Math.round(x0 + (i / cols) * w) + 0.5; g.moveTo(x, y0); g.lineTo(x, y0 + h); }
-    for (let j = 0; j <= rows; j++) { const y = Math.round(y0 + (j / rows) * h) + 0.5; g.moveTo(x0, y); g.lineTo(x0 + w, y); }
+    for (let i = 0; i <= cols; i++) { const x = Math.round(x0 + (i / cols) * gw) + 0.5; g.moveTo(x, y0); g.lineTo(x, y0 + gh); }
+    for (let j = 0; j <= rows; j++) { const y = Math.round(y0 + (j / rows) * gh) + 0.5; g.moveTo(x0, y); g.lineTo(x0 + gw, y); }
     g.stroke();
-    // centre axes with minor ticks, a little brighter
-    g.strokeStyle = `rgba(${BEAM},0.14)`;
+    if (this.mode === 'spectrum') return;
+    g.strokeStyle = `rgba(${BEAM},0.15)`;
     g.beginPath();
-    const cx = Math.round(x0 + w / 2) + 0.5, cy = Math.round(y0 + h / 2) + 0.5;
-    g.moveTo(cx, y0); g.lineTo(cx, y0 + h); g.moveTo(x0, cy); g.lineTo(x0 + w, cy);
-    const step = w / cols / 5;
-    for (let x = x0; x <= x0 + w + 0.1; x += step) { g.moveTo(x, cy - 2); g.lineTo(x, cy + 2); }
-    const stepY = h / rows / 5;
-    for (let y = y0; y <= y0 + h + 0.1; y += stepY) { g.moveTo(cx - 2, y); g.lineTo(cx + 2, y); }
+    const cx = Math.round(x0 + gw / 2) + 0.5, cy = Math.round(y0 + gh / 2) + 0.5;
+    g.moveTo(cx, y0); g.lineTo(cx, y0 + gh); g.moveTo(x0, cy); g.lineTo(x0 + gw, cy);
+    for (let x = x0; x <= x0 + gw + 0.1; x += gw / cols / 5) { g.moveTo(x, cy - 2); g.lineTo(x, cy + 2); }
+    for (let y = y0; y <= y0 + gh + 0.1; y += gh / rows / 5) { g.moveTo(cx - 2, y); g.lineTo(cx + 2, y); }
     g.stroke();
+  }
+
+  frame(now) {
+    if (!this.on) return;
+    if (this.bootStart != null) { this.drawBoot(now); return; }
+    const mode = this.mode;
+    const still = this.reduced.matches;
+    if (still && now - this.lastFrame < 250) return; // reduced motion: a few still frames
+    this.lastFrame = now;
+    if (mode === 'off' || !this.engine.analyserL) { this.fade(1); return; }
+    // short persistence: fade most of the last frame away
+    this.fade(still ? 1 : this.settings.get('perfMode') ? 0.6 : 0.42);
+    if (mode === 'xy') this.traceXY();
+    else if (mode === 'line') this.traceLine();
+    else this.traceSpectrum();
+  }
+
+  /** Period of the lowest note sounding, in samples. */
+  period(sr) {
+    const n = this.lowestNote();
+    if (n != null) this.f0 = midiToFreq(n);
+    return Math.max(16, sr / this.f0);
+  }
+
+  /** Smooth gain: grows slowly, shrinks fast enough that loud hits never overflow. */
+  autoGain(peak, fill = 0.82, max = 8) {
+    const target = Math.min(max, fill / Math.max(peak, fill / max));
+    const k = target < this.gain ? 0.25 : 0.06;
+    this.gain += (target - this.gain) * k;
+    return this.gain;
+  }
+
+  traceXY() {
+    const L = this.engine.readL(), R = this.engine.readR();
+    const n = L.length;
+    const sr = this.engine.ctx.sampleRate;
+    const per = this.period(sr);
+    const d = Math.round(per / 4);                       // quarter-cycle for Y
+    const span = Math.min(n - d - 2, Math.max(256, Math.round(per * 2.02)));
+    const start = n - span;
+    let peak = 0;
+    for (let i = start; i < n; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i - d]));
+    const cx = this.w / 2, cy = this.h / 2;
+    if (peak < 0.004) { this.gain += (1 - this.gain) * 0.05; this.dot(cx, cy); return; }
+    const gain = this.autoGain(peak);
+    const r = (Math.min(this.w, this.h) - 24) / 2;
+    const step = Math.max(1, Math.floor(span / 700));     // ≤ 700 points
+    // smoothing window follows the pitch (≈ 1/28 of a cycle): it irons out
+    // the fizz and ringing without rounding off the shape
+    const sm = smoother(Math.max(1, Math.min(12, Math.round(per / 28))));
+    const sx = sm(L), sy = sm(R);
+    const path = new Path2D();
+    let first = true;
+    for (let i = start + 1; i < n - 1; i += step) {
+      const x = sx(i);
+      const y = sy(i - d);
+      const px = cx + Math.max(-1.05, Math.min(1.05, x * gain)) * r;
+      const py = cy - Math.max(-1.05, Math.min(1.05, y * gain)) * r;
+      if (first) { path.moveTo(px, py); first = false; } else path.lineTo(px, py);
+    }
+    this.beam(path);
+  }
+
+  traceLine() {
+    const L = this.engine.readL();
+    const n = L.length;
+    const per = this.period(this.engine.ctx.sampleRate);
+    const span = Math.min(n / 2, Math.max(256, Math.round(per * 2)));
+    // find a rising zero-crossing (with a little hysteresis) so the wave stands still
+    let peak = 0;
+    for (let i = n - span * 2; i < n; i++) peak = Math.max(peak, Math.abs(L[i]));
+    const cy = this.h / 2;
+    if (peak < 0.004) {
+      const p = new Path2D(); p.moveTo(10, cy); p.lineTo(this.w - 10, cy);
+      this.beam(p, 0.6);
+      return;
+    }
+    // Trigger on a heavily smoothed copy (close to the fundamental, which has
+    // one low point per cycle): find the newest cycle's lowest point, then the
+    // first rising zero-crossing after it. Locking to the same spot in every
+    // cycle makes the trace stand still, even with detuned or rich waves.
+    const sl = smoother(Math.max(1, Math.min(12, Math.round(per / 28))))(L);
+    const fund = smoother(Math.max(2, Math.round(per / 5)))(L);
+    const from = n - span - 2;
+    const back = Math.max(2, from - Math.round(per * 1.2));
+    let lo = from, loV = Infinity;
+    for (let i = from; i > back; i -= 2) { const v = fund(i); if (v < loV) { loV = v; lo = i; } }
+    let trig = lo;
+    for (let i = lo; i < from; i++) if (fund(i - 1) < 0 && fund(i) >= 0) { trig = i; break; }
+    if (trig + span >= n - 1) trig = from;
+    const gain = this.autoGain(peak, 0.8, 8);
+    const amp = this.h / 2 - 14;
+    const step = Math.max(1, Math.floor(span / 600));
+    const path = new Path2D();
+    for (let k = 0, i = trig; k < span; k += step, i += step) {
+      const v = sl(i) * gain;
+      const x = 10 + (k / span) * (this.w - 20);
+      const y = cy - Math.max(-1.05, Math.min(1.05, v)) * amp;
+      k ? path.lineTo(x, y) : path.moveTo(x, y);
+    }
+    this.beam(path);
+  }
+
+  traceSpectrum() {
+    const f = this.engine.readSpectrum();
+    const g = this.g;
+    this.fade(1);
+    const N = this.bars.length;
+    const nyq = this.engine.ctx.sampleRate / 2;
+    const bin = hz => Math.min(f.length - 1, Math.round((hz / nyq) * f.length));
+    const m = 10, w = this.w - m * 2, h = this.h - m * 2;
+    const bw = w / N;
+    const path = new Path2D();
+    for (let i = 0; i < N; i++) {
+      const a = 40 * Math.pow(16000 / 40, i / N), b = 40 * Math.pow(16000 / 40, (i + 1) / N);
+      let v = -140;
+      for (let k = bin(a); k <= bin(b); k++) v = Math.max(v, f[k]);
+      const lvl = Math.max(0, Math.min(1, (v + 90) / 80)); // −90 dB … −10 dB
+      this.bars[i] += (lvl - this.bars[i]) * (lvl > this.bars[i] ? 0.5 : 0.15);
+      this.peaks[i] = Math.max(this.peaks[i] - 0.006, this.bars[i]);
+      const x = m + i * bw + 1.5, bh = Math.max(1, this.bars[i] * h);
+      path.rect(x, m + h - bh, bw - 3, bh);
+      g.fillStyle = `rgba(${BEAM},0.75)`;
+      g.fillRect(x, m + h - this.peaks[i] * h - 2, bw - 3, 1.5);
+    }
+    g.fillStyle = `rgba(${BEAM},0.22)`;
+    g.fill(path);
+    g.strokeStyle = `rgba(${BEAM},0.8)`;
+    g.lineWidth = 1;
+    g.stroke(path);
   }
 
   // ---------- boot: the dot traces the device name ----------
 
   boot(name, onDone) {
-    this.bootName = name;
     this.onBootDone = onDone;
     const { strokes, width, height } = textStrokes(name);
-    const u = Math.min((SCREEN_W * 0.72) / width, (SCREEN_H * 0.2) / height);
-    const ox = (SCREEN_W - width * u) / 2, oy = (SCREEN_H - height * u) / 2;
+    const u = Math.min((this.w * 0.78) / width, (this.h * 0.22) / height);
+    const ox = (this.w - width * u) / 2, oy = (this.h - height * u) / 2;
     this.bootStrokes = strokes.map(s => s.map(([x, y]) => [ox + x * u, oy + y * u]));
     this.bootLen = 0;
     for (const s of this.bootStrokes) for (let i = 1; i < s.length; i++) this.bootLen += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]);
@@ -266,28 +312,21 @@ export class Scope {
   drawBoot(now) {
     const t = (now - this.bootStart) / 1000;
     const reduced = this.reduced.matches;
-    const total = reduced ? 1.2 : BOOT_TIME;
-    const cx = SCREEN_W / 2, cy = SCREEN_H / 2;
-    this.fade(reduced ? 1 : 0.2);
-    if (reduced) {
-      this.traceName(Infinity);
-    } else if (t < 0.35) {
-      this.dot(cx, cy, 1.8, ease(t / 0.35));                       // the dot appears
-    } else if (t < 1.85) {
-      const head = this.traceName(this.bootLen * ease((t - 0.35) / 1.5)); // and writes the name
-      if (head) this.dot(head[0], head[1], 2, 1);
-    } else if (t < 2.2) {
-      this.traceName(Infinity);                                     // holds it
-    }                                                               // then lets it fade
-    this.composite(VIEWS.boot, 'boot');
-    if (t > total) {
+    this.fade(reduced ? 1 : 0.25);
+    if (reduced) this.traceName(Infinity);
+    else if (t < 0.3) this.dot(this.w / 2, this.h / 2, 2 * ease(t / 0.3));
+    else if (t < 1.8) {
+      const head = this.traceName(this.bootLen * ease((t - 0.3) / 1.5));
+      if (head) this.dot(head[0], head[1], 2);
+    } else if (t < 2.15) this.traceName(Infinity);
+    if (t > (reduced ? 1.1 : BOOT_TIME)) {
       this.bootStart = null;
-      this.pg.clearRect(0, 0, SCREEN_W, SCREEN_H);
+      this.fade(1);
+      this.drawGrid();
       this.onBootDone?.();
     }
   }
 
-  /** Draw the name's strokes up to a length along the path; returns the beam head. */
   traceName(upTo) {
     const path = new Path2D();
     let left = upTo, head = null;
@@ -304,7 +343,9 @@ export class Scope {
         left -= len;
       }
     }
-    this.beam(path, 1);
+    this.beam(path);
     return head;
   }
+
+  get booting() { return this.bootStart != null; }
 }
