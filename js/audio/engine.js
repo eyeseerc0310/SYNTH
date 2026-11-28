@@ -100,7 +100,10 @@ export class Engine extends EventTarget {
     const split = ctx.createChannelSplitter(2);
     this.analyserL = ctx.createAnalyser();
     this.analyserR = ctx.createAnalyser();
-    this.analyserL.fftSize = this.analyserR.fftSize = 2048;
+    this.analyserL.fftSize = this.analyserR.fftSize = 4096; // ~85 ms of each channel
+    this.bufL = new Float32Array(4096);
+    this.bufR = new Float32Array(4096);
+    this.bufF = new Float32Array(this.analyser.frequencyBinCount);
     this.out.connect(split);
     split.connect(this.analyserL, 0);
     split.connect(this.analyserR, 1);
@@ -113,6 +116,11 @@ export class Engine extends EventTarget {
     this.clock = setInterval(() => this.tick(), 25);
     await ctx.resume();
   }
+
+  // For the scope: the latest samples of each channel, and the spectrum (dB).
+  readL() { this.analyserL.getFloatTimeDomainData(this.bufL); return this.bufL; }
+  readR() { this.analyserR.getFloatTimeDomainData(this.bufR); return this.bufR; }
+  readSpectrum() { this.analyser.getFloatFrequencyData(this.bufF); return this.bufF; }
 
   async suspend() {
     if (!this.ctx) return;

@@ -13,7 +13,7 @@ import { Presets, BUILTIN } from './presets.js';
 import { Keybed } from './ui/keybed.js';
 import { Strip } from './ui/strip.js';
 import { KnobBank } from './ui/knobs.js';
-import { ScreenUI, TABS } from './ui/screen-ui.js';
+import { ScreenUI } from './ui/screen-ui.js';
 import { ICONS } from './ui/icons.js';
 import { Scope } from './screen/scope.js';
 
@@ -35,7 +35,6 @@ presets.current = BUILTIN[0];
 const recorder = new Recorder(engine);
 const midi = new Midi({ router, engine, settings });
 
-// The arp takes over held notes (and hands them back) when it's switched.
 store.on(id => {
   if (id === 'arpOn') router.arpToggled();
   if (id === 'arpLatch') arp.latchChanged();
@@ -44,20 +43,25 @@ store.on(id => {
 // ---------- panel ----------
 document.querySelectorAll('[data-name]').forEach(el => { el.textContent = DEVICE_NAME; });
 document.querySelectorAll('[data-serial]').forEach(el => { el.textContent = SERIAL; });
-document.title = `${DEVICE_NAME} · pocket synth`;
+document.title = `${DEVICE_NAME} · synth`;
 
 const baseNote = () => KEYBED_BASE_NOTE + ui.state.octave * 12;
 const keybed = new Keybed($('keybed'), { router, baseNote, count: KEY_COUNT });
-const scope = new Scope($('scope'), { engine, settings });
+
+const lowestNote = () => {
+  let low = null;
+  for (const v of engine.voices) if (!v.dead && (low == null || (v.pitchNote ?? v.note) < low)) low = v.pitchNote ?? v.note;
+  return low == null ? null : low + 12 * store.p.osc1Oct;
+};
+const scope = new Scope({ canvas: $('scope'), grid: $('scopeGrid'), label: $('scopeMode'), engine, settings, lowestNote });
 
 const screenUI = new ScreenUI($('screenUI'), {
-  store, ui, presets, settings, midi, router, scope, recorder,
+  store, ui, presets, settings, midi, scope, recorder,
   actions: {
+    getBpm: () => store.p.bpm,
+    setBpm: v => store.set('bpm', v),
     importPresets: () => $('importFile').click(),
-    exportPresets: () => {
-      const blob = new Blob([presets.exportJSON()], { type: 'application/json' });
-      download(blob, `${DEVICE_NAME.toLowerCase()}-presets.json`);
-    },
+    exportPresets: () => download(new Blob([presets.exportJSON()], { type: 'application/json' }), `${DEVICE_NAME.toLowerCase()}-presets.json`),
   },
 });
 
@@ -71,38 +75,36 @@ const bendStrip = new Strip($('bendStrip'), { bipolar: true, spring: true, onCha
 const modStrip = new Strip($('modStrip'), { bipolar: false, spring: false, onChange: v => engine.setMod(v) });
 
 // ---------- pill buttons ----------
-const PILLS = [
-  ['power', 'POWER', ICONS.power],
-  ['octDown', 'OCT', ICONS.octDown],
-  ['octUp', 'OCT', ICONS.octUp],
-  ['hold', 'HOLD', ICONS.hold],
-  ['rec', 'REC', ICONS.rec],
-];
 const pills = {};
-for (const [id, label, icon] of PILLS) {
+function pill(group, id, label, icon, { hot = false, aria = label } = {}) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = `pill pill-${id}`;
+  b.className = `pill${hot ? ' hot' : ''}`;
   b.dataset.id = id;
-  b.setAttribute('aria-label', { power: 'Power (Shift + Power: settings)', octDown: 'Octave down', octUp: 'Octave up' }[id] ?? label);
+  b.setAttribute('aria-label', aria);
   b.innerHTML = `<span class="pill-led"></span>${icon}<span class="pill-label">${label}</span>`;
   b.addEventListener('click', e => press(id, e));
   b.addEventListener('contextmenu', e => { e.preventDefault(); learnButton(id); });
-  $('pills').appendChild(b);
+  $(group).appendChild(b);
   pills[id] = b;
+  return b;
 }
+pill('perfGroup', 'octDown', 'OCT', ICONS.octDown, { aria: 'Octave down' });
+pill('perfGroup', 'octUp', 'OCT', ICONS.octUp, { aria: 'Octave up' });
+pill('perfGroup', 'hold', 'HOLD', ICONS.hold);
+pill('perfGroup', 'arp', 'ARP', ICONS.arp, { aria: 'Arpeggiator on/off' });
+pill('transportGroup', 'rec', 'REC', ICONS.rec, { hot: true, aria: 'Record to WAV' });
 
-function press(id, e) {
+function press(id) {
   switch (id) {
-    case 'power':
-      if (e?.shiftKey) { if (!ui.state.power) powerOn(); screenUI.openSettings(); return; }
-      ui.state.power ? powerOff() : powerOn();
-      break;
+    case 'power': ui.state.power ? powerOff() : powerOn(); break;
     case 'octDown': octave(-1); break;
     case 'octUp': octave(1); break;
     case 'hold': hold(); break;
+    case 'arp': store.set('arpOn', store.p.arpOn ? 0 : 1); break;
     case 'rec': record(); break;
   }
+  renderPills();
 }
 
 function octave(step) {
@@ -128,30 +130,30 @@ async function record() {
   if (recorder.recording) {
     const blob = recorder.stop();
     if (blob) {
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-      download(blob, `${DEVICE_NAME.toLowerCase()}-${stamp}.wav`);
+      download(blob, `${DEVICE_NAME.toLowerCase()}-${stamp()}.wav`);
       screenUI.toast('Recording saved to Downloads');
     }
   } else if (await recorder.start()) {
-    screenUI.toast('Recording…', 900);
+    screenUI.toast('Recording to WAV…', 900);
   } else {
     screenUI.toast('This browser can’t record');
   }
   renderPills();
-  screenUI.refreshHead();
 }
 recorder.onLimit = () => record();
 
 function renderPills() {
-  pills.power.classList.toggle('on', ui.state.power);
   pills.octDown.classList.toggle('on', ui.state.octave < 0);
   pills.octUp.classList.toggle('on', ui.state.octave > 0);
   pills.hold.classList.toggle('on', ui.state.hold);
+  pills.arp.classList.toggle('on', store.p.arpOn === 1);
   pills.rec.classList.toggle('on', recorder.recording);
+  $('power').setAttribute('aria-checked', ui.state.power);
   const learn = midi.learn;
   for (const id in pills) pills[id].classList.toggle('learn', !!learn && learn.kind === 'button' && learn.id === id);
 }
 ui.on(renderPills);
+store.on(id => { if (id === 'arpOn' || id === '*') renderPills(); });
 
 function learnButton(id) {
   if (!midi.supported) { screenUI.toast('MIDI Learn needs Chrome or Edge'); return; }
@@ -162,6 +164,11 @@ function learnButton(id) {
 }
 
 // ---------- power ----------
+$('power').addEventListener('click', e => {
+  if (e.shiftKey) { if (!ui.state.power) powerOn(); screenUI.openView('settings'); return; }
+  press('power');
+});
+
 async function powerOn() {
   if (ui.state.power) return;
   await engine.start();
@@ -169,13 +176,10 @@ async function powerOn() {
   device.classList.remove('off');
   device.classList.add('booting');
   scope.power(true);
-  scope.boot(DEVICE_NAME, () => {
-    device.classList.remove('booting');
-    screenUI.tab(0, false);
-  });
+  scope.boot(DEVICE_NAME, () => device.classList.remove('booting'));
   engine.setMod(modStrip.value);
   await midi.init();
-  if (!midi.supported) showNote('MIDI keyboards need Chrome or Edge. Computer keyboard still works.');
+  if (!midi.supported) showNote('MIDI keyboards need Chrome or Edge. Touch and the computer keyboard still work.');
 }
 
 async function powerOff() {
@@ -189,15 +193,16 @@ async function powerOff() {
   scope.power(false);
 }
 
-// A key played while the power is off: nudge the power button.
 router.addEventListener('blocked', () => {
-  const b = pills.power;
+  const b = $('power');
   b.classList.remove('nudge');
   void b.offsetWidth;
   b.classList.add('nudge');
 });
 
 // ---------- MIDI ----------
+let midiLedAt = 0;
+const ccLast = {};
 midi.addEventListener('bend', e => { bendStrip.set(e.detail.value); engine.setBend(e.detail.value); });
 midi.addEventListener('mod', e => { modStrip.set(e.detail.value); engine.setMod(e.detail.value); });
 midi.addEventListener('sustain', e => hold(e.detail.on));
@@ -206,22 +211,18 @@ midi.addEventListener('learned', renderPills);
 midi.addEventListener('learning', renderPills);
 midi.addEventListener('mapped', e => {
   const { target, value } = e.detail;
-  if (target.kind !== 'button' || !pills[target.id]) return;
-  // buttons fire when the control crosses the middle going up
+  if (target.kind !== 'button' || !(pills[target.id] || target.id === 'power')) return;
   const was = ccLast[target.id] ?? 0;
   ccLast[target.id] = value;
   if (value >= 64 && was < 64) press(target.id);
 });
-const ccLast = {};
-let midiLedAt = 0;
 
 // ---------- settings ----------
-const applySettings = key => {
+const applySettings = () => {
   engine.bendRange = settings.get('bendRange');
   device.classList.toggle('no-letters', !settings.get('showLetters'));
-  if (key === 'perfMode') scope.resize();
 };
-settings.addEventListener('change', e => applySettings(e.detail.key));
+settings.addEventListener('change', applySettings);
 applySettings();
 
 // ---------- computer keyboard ----------
@@ -230,8 +231,8 @@ initKeyboard({
   actions: {
     undo: () => screenUI.toast(store.undo() ? 'Undone' : 'Nothing to undo', 800),
     redo: () => screenUI.toast(store.redo() ? 'Redone' : 'Nothing to redo', 800),
-    tab: i => { if (i >= 0 && i < TABS.length) screenUI.tab(i); },
-    nextTab: step => screenUI.tab((screenUI.tabIndex + step + TABS.length) % TABS.length),
+    tab: i => { if (i >= 0 && i < screenUI.tabs.length) screenUI.tab(i); },
+    nextTab: step => screenUI.tab((screenUI.tabIndex + step + screenUI.tabs.length) % screenUI.tabs.length),
     octave,
     velocity: step => ui.set('velocity', Math.max(1, Math.min(127, ui.state.velocity + step))),
     hold: () => hold(),
@@ -251,7 +252,6 @@ $('importFile').addEventListener('change', async e => {
   if (!f) return;
   try {
     const n = presets.importJSON(await f.text());
-    screenUI.renderPresets();
     screenUI.toast(n ? `Imported ${n} preset${n === 1 ? '' : 's'}` : 'No presets in that file');
   } catch {
     screenUI.toast('That isn’t a preset file');
@@ -269,20 +269,9 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// ---------- fit the device to the window ----------
-const W = 900, H = 740;
-function fit() {
-  const pad = window.innerWidth < 1000 ? 10 : 24;
-  const s = Math.min((window.innerWidth - pad * 2) / W, (window.innerHeight - pad * 2) / H, 1.5);
-  document.documentElement.style.setProperty('--s', s.toFixed(4));
-  scope.resize(s);
-  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth && window.innerWidth < 700);
-}
-window.addEventListener('resize', fit);
-fit();
-
-// iOS Safari: no pinch-zoom while playing.
+// No pinch-zoom or page scroll while playing (iOS Safari ignores user-scalable).
 document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 
 // ---------- helpers ----------
 function showNote(text) {
@@ -302,6 +291,8 @@ function download(blob, name) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+function stamp() { return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'); }
 
 renderPills();
 

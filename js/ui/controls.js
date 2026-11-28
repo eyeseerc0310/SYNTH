@@ -1,10 +1,16 @@
-// controls.js — touch-first controls for the screen.
+// controls.js — the main screen's small design system.
 //
-// Everything uses pointer events, so a finger, a pen and a mouse behave the
-// same. Drags use pointer capture, so they keep working when the finger
-// leaves the control. Controls that drag (sliders, envelope handles, lists)
-// stop the event from reaching the page, so a drag on them never turns into
-// a page swipe. Double-tap a slider to reset it.
+// One style per kind of control, used everywhere:
+//   card(label, …)   a section with a small uppercase label (optional switch on the right)
+//   hslider(…)       label · track · value; drag anywhere on the track or tap to
+//                    jump; a bubble shows the value while dragging; double-tap resets
+//   segmented(…)     a row of buttons, one selected (orange)
+//   onoff(…)         an on/off switch
+//   stepper(…)       − value +
+//   button(…)        a plain pill or icon button
+// Everything is at least 44 px tall to touch, and uses pointer events, so a
+// finger and a mouse behave the same. Drags use pointer capture and stop the
+// event from reaching the page, so a slider drag never becomes a page swipe.
 
 export const h = (tag, cls, html) => {
   const el = document.createElement(tag);
@@ -14,14 +20,13 @@ export const h = (tag, cls, html) => {
 };
 
 const clamp01 = v => Math.min(1, Math.max(0, v));
-const DOUBLE_TAP_MS = 320;
 
 /** Calls onDouble when two taps land close together in time and space. */
 export function doubleTap(onDouble) {
   let last = 0, lx = 0, ly = 0;
   return e => {
     const now = performance.now();
-    const dbl = now - last < DOUBLE_TAP_MS && Math.hypot(e.clientX - lx, e.clientY - ly) < 30;
+    const dbl = now - last < 320 && Math.hypot(e.clientX - lx, e.clientY - ly) < 30;
     last = dbl ? 0 : now;
     lx = e.clientX; ly = e.clientY;
     if (dbl) onDouble();
@@ -29,20 +34,46 @@ export function doubleTap(onDouble) {
   };
 }
 
+/** A section card. `right` is an optional element for the header (e.g. an on/off). */
+export function card(label, children = [], { right = null, cls = '' } = {}) {
+  const el = h('section', 'card ' + cls);
+  const head = h('div', 'card-head', `<span class="card-label">${label}</span>`);
+  if (right) head.appendChild(right.el ?? right);
+  el.appendChild(head);
+  for (const c of children) if (c) el.appendChild(c.el ?? c);
+  return el;
+}
+
+/** Lay children out side by side in equal columns. */
+export function cols(...children) {
+  const el = h('div', 'cols');
+  el.style.setProperty('--n', children.length);
+  for (const c of children) if (c) el.appendChild(c.el ?? c);
+  return el;
+}
+
+/** A plain row (children keep their own widths). */
+export function row(...children) {
+  const el = h('div', 'r');
+  for (const c of children) if (c) el.appendChild(c.el ?? c);
+  return el;
+}
+
 /**
- * A slider: drag anywhere on it, or tap a spot to jump there.
+ * Horizontal slider: label · track · value.
  * get() → 0..1, set(n), format() → text, reset() on double-tap.
  */
-export function slider({ label, get, set, format, reset, bipolar = false }) {
-  const el = h('div', 'ctl slider' + (bipolar ? ' bipolar' : ''));
+export function hslider({ label, get, set, format, reset, bipolar = false }) {
+  const el = h('div', 'hs' + (bipolar ? ' bipolar' : ''));
   el.dataset.control = '';
   el.innerHTML = `
-    <div class="sl-head"><span class="sl-label">${label}</span><span class="sl-value"></span></div>
-    <div class="sl-track"><span class="sl-rail"></span><span class="sl-fill"></span><span class="sl-thumb"><span class="bubble"></span></span></div>`;
-  const track = el.querySelector('.sl-track');
-  const fill = el.querySelector('.sl-fill');
-  const thumb = el.querySelector('.sl-thumb');
-  const value = el.querySelector('.sl-value');
+    <span class="hs-label">${label}</span>
+    <span class="hs-track"><i class="hs-rail"></i><i class="hs-fill"></i><i class="hs-thumb"><b class="bubble"></b></i></span>
+    <span class="hs-value"></span>`;
+  const track = el.querySelector('.hs-track');
+  const fill = el.querySelector('.hs-fill');
+  const thumb = el.querySelector('.hs-thumb');
+  const value = el.querySelector('.hs-value');
   const bubble = el.querySelector('.bubble');
   let drag = null;
   const fromX = x => {
@@ -50,8 +81,10 @@ export function slider({ label, get, set, format, reset, bipolar = false }) {
     return clamp01((x - r.left) / r.width);
   };
   const tap = doubleTap(() => { reset?.(); update(); });
+  // the track and the value are the hit area; the label is left free for swipes
+  const hit = e => !e.target.closest('.hs-label');
   el.addEventListener('pointerdown', e => {
-    if (e.button > 0) return;
+    if (e.button > 0 || !hit(e)) return;
     e.stopPropagation();
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
@@ -94,30 +127,15 @@ export function slider({ label, get, set, format, reset, bipolar = false }) {
   return { el, update };
 }
 
-/** An on/off pill. label can be a function of the state (e.g. On / Off). */
-export function toggle({ label, get, set }) {
-  const el = h('button', 'ctl toggle', '<span class="tg-dot"></span><span class="tg-label"></span>');
-  el.type = 'button';
-  const text = el.querySelector('.tg-label');
-  el.addEventListener('click', () => { set(!get()); update(); });
-  function update() {
-    const on = !!get();
-    text.textContent = typeof label === 'function' ? label(on) : label;
-    el.classList.toggle('on', on);
-    el.setAttribute('aria-pressed', on);
-  }
-  return { el, update };
-}
-
-/** A row of big buttons; one is selected. options: [{ label, icon? }] */
-export function choice({ options, get, set, cls = '' }) {
-  const el = h('div', 'ctl choice ' + cls);
+/** Segmented buttons. options: [{ label, icon?, title? }] */
+export function segmented({ options, get, set, cls = '' }) {
+  const el = h('div', 'seg ' + cls);
   el.setAttribute('role', 'radiogroup');
   const buttons = options.map((o, i) => {
-    const b = h('button', 'ch-btn', o.icon ? `${o.icon}<span class="ch-label">${o.label}</span>` : o.label);
+    const b = h('button', 'seg-btn', o.icon ? `${o.icon}<span class="sr">${o.label}</span>` : o.label);
     b.type = 'button';
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-label', o.label);
+    b.title = o.title ?? o.label;
     b.addEventListener('click', () => { set(i); update(); });
     el.appendChild(b);
     return b;
@@ -132,12 +150,54 @@ export function choice({ options, get, set, cls = '' }) {
   return { el, update };
 }
 
+/** On/off switch (a little track and knob), optionally with a text label. */
+export function onoff({ get, set, label = '', title = '' }) {
+  const el = h('button', 'sw', `${label ? `<span class="sw-label">${label}</span>` : ''}<span class="sw-track"><span class="sw-knob"></span></span>`);
+  el.type = 'button';
+  el.setAttribute('role', 'switch');
+  if (title || label) el.setAttribute('aria-label', title || label);
+  el.addEventListener('click', e => { e.stopPropagation(); set(!get()); update(); });
+  function update() {
+    const on = !!get();
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-checked', on);
+  }
+  return { el, update };
+}
+
+/** − value + */
+export function stepper({ get, set, min, max, format = String, label = '' }) {
+  const el = h('div', 'stp');
+  if (label) el.appendChild(h('span', 'stp-label', label));
+  const minus = h('button', 'stp-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', `${label} down`);
+  const val = h('span', 'stp-val');
+  const plus = h('button', 'stp-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', `${label} up`);
+  minus.addEventListener('click', () => { set(Math.max(min, get() - 1)); update(); });
+  plus.addEventListener('click', () => { set(Math.min(max, get() + 1)); update(); });
+  el.append(minus, val, plus);
+  function update() {
+    const v = get();
+    val.textContent = format(v);
+    minus.disabled = v <= min;
+    plus.disabled = v >= max;
+  }
+  return { el, update };
+}
+
+/** A pill or icon button. */
+export function button(label, onClick, cls = '') {
+  const b = h('button', 'btn ' + cls, label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
 /**
  * Drag-to-scroll for a list (finger or mouse), with a little momentum.
  * A mostly-sideways drag is handed to onSwipe instead (page change).
- * Rows get onTap / onLong(press).
+ * Rows marked [data-row] get onTap / onLong(press).
  */
-export function dragScroll(el, { onTap, onLong, onSwipe }) {
+export function dragScroll(el, { onTap, onLong, onSwipe } = {}) {
   el.dataset.control = '';
   let d = null;
   let vel = 0, raf = 0;
@@ -148,9 +208,10 @@ export function dragScroll(el, { onTap, onLong, onSwipe }) {
   };
   el.addEventListener('pointerdown', e => {
     if (e.button > 0) return;
+    // controls inside the list (sliders) handle themselves
+    if (e.target.closest('.hs')) return;
     e.stopPropagation();
     cancelAnimationFrame(raf);
-    // capture only once it's clearly a drag, so buttons inside still click
     const row = e.target.closest('[data-row]');
     d = { id: e.pointerId, x: e.clientX, y: e.clientY, top: el.scrollTop, lastY: e.clientY, lastT: performance.now(), mode: null, row };
     vel = 0;
@@ -164,6 +225,7 @@ export function dragScroll(el, { onTap, onLong, onSwipe }) {
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!d.mode && Math.hypot(dx, dy) > 8) {
       d.mode = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'swipe' : 'scroll';
+      // capture only once it's clearly a drag, so buttons inside still click
       try { el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
       clearTimeout(d.long);
       d.row?.classList.remove('pressed');

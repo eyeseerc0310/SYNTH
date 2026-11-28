@@ -156,7 +156,7 @@ export class Presets extends EventTarget {
 
   load(preset) {
     this.current = preset;
-    this.store.load(preset.params);
+    this.store.load(migrate(preset));
     this.emit();
   }
 
@@ -174,7 +174,7 @@ export class Presets extends EventTarget {
   save(name) {
     name = cleanName(name);
     if (!name) return null;
-    const preset = { name, category: 'USER', params: this.store.snapshot() };
+    const preset = { name, category: 'USER', v: 2, params: this.store.snapshot() };
     const i = this.user.findIndex(u => u.name === name);
     if (i >= 0) this.user[i] = preset; else this.user.push(preset);
     this.persist();
@@ -259,7 +259,7 @@ export class Presets extends EventTarget {
       for (const id in raw.params) if (PARAMS[id] && !PARAMS[id].ui) params[id] = clampParam(PARAMS[id], raw.params[id]);
       const name = cleanName(raw.name) || 'Imported';
       const i = this.user.findIndex(u => u.name === name);
-      const preset = { name, category: 'USER', params };
+      const preset = { name, category: 'USER', v: raw.v, params };
       if (i >= 0) this.user[i] = preset; else this.user.push(preset);
       n++;
     }
@@ -277,4 +277,14 @@ export class Presets extends EventTarget {
 }
 
 const validPreset = p => p && typeof p.name === 'string' && p.params && typeof p.params === 'object';
+
+/**
+ * Presets saved before version 2 used "delay feedback 0 = delay off".
+ * Now the delay's MIX switches it off, so translate the old meaning.
+ */
+export function migrate(preset) {
+  const params = { ...preset.params };
+  if ((preset.v ?? 1) < 2 && (params.delayFb ?? 0) < 0.001) params.delayMix = 0;
+  return params;
+}
 const cleanName = s => String(s || '').replace(/[^\w\s\-.'!&]/g, '').trim().slice(0, 16);
