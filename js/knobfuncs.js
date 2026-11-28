@@ -44,12 +44,21 @@ const amount = id => ({
   def: toNorm(PARAMS[id], PARAMS[id].def),
 });
 
+// The master volume lives outside any one track's sound; main.js connects it.
+export const master = { get: () => 0.8, set: () => {} };
+
 export const KNOB_FUNCS = {
   filter: param('cutoff', 'FILTER', 'Brightness'),
   reso: param('resonance', 'RESO', 'Resonance'),
   space: pair('SPACE', 'Space', amount('reverb'), amount('delayMix')),
   drive: pair('DRIVE', 'Warmth', amount('tape'), amount('drive')),
-  volume: param('volume', 'VOLUME', 'Volume'),
+  volume: {
+    label: 'VOLUME', name: 'Volume',
+    get: () => master.get(),
+    set: (store, n) => master.set(clamp01(n)),
+    show: () => pct(master.get()),
+    reset: () => master.set(0.8),
+  },
   attack: param('ampA', 'ATTACK', 'Fade in'),
   release: param('ampR', 'RELEASE', 'Fade out'),
   thick: param('detune', 'THICK', 'Thickness'),

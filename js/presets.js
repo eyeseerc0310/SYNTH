@@ -6,8 +6,9 @@
 
 import { PARAMS, fromNorm, isDiscrete, clampParam } from './params.js';
 import { storage } from './store.js';
+import { KITS, KIT_IDS } from './audio/drums.js';
 
-export const CATEGORIES = ['ALL', 'PAD', 'BASS', 'LEAD', 'KEYS', 'ARP', 'FX', 'USER'];
+export const CATEGORIES = ['ALL', 'PAD', 'BASS', 'LEAD', 'KEYS', 'ARP', 'FX', 'KITS', 'USER'];
 
 export const BUILTIN = [
   { name: 'Init', category: 'KEYS', params: {} },
@@ -138,7 +139,11 @@ export class Presets extends EventTarget {
   }
 
   all() {
-    return [...BUILTIN.map(p => ({ ...p, builtin: true })), ...this.user.map(p => ({ ...p, category: 'USER' }))];
+    return [
+      ...BUILTIN.map(p => ({ ...p, builtin: true })),
+      ...KIT_IDS.map(id => ({ name: KITS[id].name, category: 'KITS', kit: id, builtin: true, params: {} })),
+      ...this.user.map(p => ({ ...p, category: 'USER' })),
+    ];
   }
 
   list() {
@@ -155,8 +160,10 @@ export class Presets extends EventTarget {
   }
 
   load(preset) {
-    this.current = preset;
-    this.store.load(migrate(preset));
+    // With tracks, the session decides where a sound or kit goes.
+    if (preset.kit && this.onKit) this.onKit(preset.kit);
+    else if (this.onSound) this.onSound(preset);
+    else { this.current = preset; this.store.load(migrate(preset)); }
     this.emit();
   }
 
@@ -201,10 +208,10 @@ export class Presets extends EventTarget {
     if (!this.isUser()) return false;
     this.user = this.user.filter(p => p.name !== this.current.name);
     this.persist();
-    const l = this.list();
-    this.index = Math.min(this.index, Math.max(0, l.length - 1));
-    if (l.length) this.load(l[this.index]);
-    else { this.current = { name: 'Init', params: {} }; this.emit(); }
+    // the sound stays on the track; it just no longer has a saved name
+    this.current = { name: 'Untitled', params: this.store.snapshot(), category: 'USER' };
+    this.index = 0;
+    this.emit();
     return true;
   }
 
