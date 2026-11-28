@@ -17,7 +17,7 @@ export const FILTER_TYPES = ['LP', 'HP', 'BP'];
 export const FILTER_NODE_TYPES = ['lowpass', 'highpass', 'bandpass'];
 export const LFO_SHAPES = ['SINE', 'TRI', 'SAW', 'SQUARE', 'RANDOM'];
 export const LFO_TARGETS = ['PITCH', 'FILTER', 'AMP', 'PAN'];
-export const ARP_MODES = ['UP', 'DOWN', 'UP-DN', 'RANDOM', 'PLAYED'];
+export const ARP_MODES = ['UP', 'DOWN', 'UP-DN', 'RANDOM', 'PLAYED', 'CHORD'];
 export const VOICE_MODES = ['POLY', 'MONO', 'LEGATO'];
 // [label, length in beats]
 export const ARP_RATES = [['1/4', 1], ['1/8', 0.5], ['1/8T', 1 / 3], ['1/16', 0.25], ['1/16T', 1 / 6], ['1/32', 0.125]];
@@ -110,6 +110,7 @@ list('arpMode', 'MODE', ARP_MODES, 0);
 list('arpRate', 'RATE', ARP_RATES.map(r => r[0]), 3);
 add('arpOct', 'OCTS', 'int', 1, 4, 1, { fmt: String });
 add('arpGate', 'GATE', 'cont', 0.05, 1, 0.5);
+add('arpSwing', 'SWING', 'cont', 0, 1, 0);
 add('bpm', 'BPM', 'int', 40, 240, 110, { fmt: String });
 list('arpLatch', 'LATCH', ['OFF', 'ON'], 0);
 

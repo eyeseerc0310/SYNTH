@@ -14,6 +14,7 @@ import { Keybed } from './ui/keybed.js';
 import { Strip } from './ui/strip.js';
 import { KnobBank } from './ui/knobs.js';
 import { ScreenUI } from './ui/screen-ui.js';
+import { arpPage } from './ui/arp-page.js';
 import { ICONS } from './ui/icons.js';
 import { Scope } from './screen/scope.js';
 
@@ -36,7 +37,12 @@ const recorder = new Recorder(engine);
 const midi = new Midi({ router, engine, settings });
 
 store.on(id => {
-  if (id === 'arpOn') router.arpToggled();
+  if (id === 'arpOn') {
+    router.arpToggled();
+    // HOLD means "latch" while the arp is on, "sustain" when it is off
+    if (store.p.arpOn) { router.setHold(false); store.set('arpLatch', ui.state.hold ? 1 : 0, { history: false }); }
+    else { store.set('arpLatch', 0, { history: false }); router.setHold(ui.state.hold); }
+  }
   if (id === 'arpLatch') arp.latchChanged();
 });
 
@@ -55,8 +61,12 @@ const lowestNote = () => {
 };
 const scope = new Scope({ canvas: $('scope'), grid: $('scopeGrid'), label: $('scopeMode'), engine, settings, lowestNote });
 
+let arpUI = null;
 const screenUI = new ScreenUI($('screenUI'), {
   store, ui, presets, settings, midi, scope, recorder,
+  extraPages: {
+    before: [{ id: 'arp', label: 'Arp', build: sui => (arpUI = arpPage(sui, arp, () => engine.now)).elements }],
+  },
   actions: {
     getBpm: () => store.p.bpm,
     setBpm: v => store.set('bpm', v),
@@ -64,6 +74,8 @@ const screenUI = new ScreenUI($('screenUI'), {
     exportPresets: () => download(new Blob([presets.exportJSON()], { type: 'application/json' }), `${DEVICE_NAME.toLowerCase()}-presets.json`),
   },
 });
+
+screenUI.frameHooks = [() => arpUI?.frame()];
 
 const knobs = new KnobBank({
   el: $('knobs'), store, settings, midi,
@@ -113,9 +125,16 @@ function octave(step) {
   flash(step < 0 ? 'octDown' : 'octUp');
 }
 
+// HOLD: with the arp on it latches the arp's notes (the next chord replaces
+// them); otherwise it sustains whatever you play.
 function hold(on = !ui.state.hold) {
   ui.set('hold', on);
-  router.setHold(on);
+  if (store.p.arpOn) {
+    store.set('arpLatch', on ? 1 : 0, { history: false });
+    router.setHold(false);
+  } else {
+    router.setHold(on);
+  }
 }
 
 function flash(id) {

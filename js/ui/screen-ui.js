@@ -119,7 +119,7 @@ export class ScreenUI {
 
   addPage({ id, label, build }) {
     const page = h('section', `page page-${id}`);
-    page.append(...[].concat(build()));
+    page.append(...[].concat(build(this)));
     this.track.appendChild(page);
     const i = this.tabs.length;
     const b = button(`${ICONS[id] ?? ''}<span>${label}</span>`, () => this.tab(i), 'ms-tab');
@@ -441,7 +441,10 @@ export class ScreenUI {
   }
 
   /** Called every animation frame. */
-  frame(now) { this.onFrame?.(now); }
+  frame(now) {
+    for (const f of this.frameHooks ?? []) f(now);
+    this.onFrame?.(now);
+  }
 
   // ---------- BPM ----------
 
