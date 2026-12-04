@@ -53,10 +53,16 @@ const cur = () => tracks[app.state.track];
 
 // Save every track's sound a moment after any change (songs arrive in step 6).
 let saveT = 0;
+function saveNow(): void {
+  clearTimeout(saveT);
+  local.set('orbit.tracks', tracks.map(t => t.data()));
+}
 function saveSoon(): void {
   clearTimeout(saveT);
-  saveT = window.setTimeout(() => local.set('orbit.tracks', tracks.map(t => t.data())), 500);
+  saveT = window.setTimeout(saveNow, 500);
 }
+// leaving the page: don't lose a change made in the last half second
+window.addEventListener('pagehide', saveNow);
 for (const t of tracks) {
   t.sound.on(id => {
     saveSoon();
@@ -158,7 +164,15 @@ const screen = new Screen($('screen'), {
     renderTop();
   }),
   mini: () => app.set('tab', 'scope'),
+  ocean: () => goOcean(),
 });
+
+/** The fish: stop all music, then the link opens the ocean page. */
+function goOcean(): void {
+  saveNow();
+  screen.closeOverlay();
+  if (app.state.power) powerOff();
+}
 
 const controls: Control[] = [];
 // SOUND: the synth page or the drum page, whichever the track is

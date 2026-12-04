@@ -74,6 +74,18 @@
   cursor: pointer;
 }
 
+/* the little pixel fish (to the ocean page) */
+.fish-btn {
+  display: grid; place-items: center; flex: none;
+  width: 40px; height: var(--tap);
+  border-radius: 8px;
+  color: var(--accent);
+  transition: background var(--fast);
+}
+.fish-btn svg { width: 24px; height: 14px; transition: transform .3s steps(2); }
+.fish-btn:hover, .fish-btn:focus-visible { background: var(--s-card); outline: none; }
+.fish-btn:hover svg, .fish-btn:focus-visible svg { transform: translateX(2px); }
+
 /* ---------- pages ---------- */
 .pages { position: relative; min-height: 0; }
 .page {

@@ -2,10 +2,11 @@
 // things that appear over it (the presets panel, dialogs, toasts).
 //
 // Top bar (always visible): T1–T8 · sound name (opens presets) · BPM ·
-// bar:beat · a small live scope. Bottom: five tabs.
+// bar:beat · the fish (to the ocean page) · a small live scope. Bottom: five tabs.
 
 import { button, esc, h } from './dom';
 import { ICONS } from './icons';
+import { FISH } from './pix';
 import { app, type Tab } from '../state';
 
 export const TABS: { id: Tab; label: string }[] = [
@@ -36,7 +37,7 @@ export class Screen {
   private dialogDone: ((r: DialogResult) => void) | null = null;
   overlay: HTMLElement | null = null;
 
-  constructor(host: HTMLElement, handlers: { track(i: number): void; sound(): void; bpm(): void; mini(): void }) {
+  constructor(host: HTMLElement, handlers: { track(i: number): void; sound(): void; bpm(): void; mini(): void; ocean(): void }) {
     this.root = h('div', 'screen-ui');
     // --- top bar ---
     const top = h('div', 'topbar');
@@ -52,7 +53,13 @@ export class Screen {
     this.mini = h('canvas', 'mini-scope');
     this.mini.setAttribute('aria-label', 'Scope');
     this.mini.addEventListener('click', () => handlers.mini());
-    top.append(tracks, this.soundBtn, this.bpmBtn, this.pos, this.mini);
+    // the little fish: opens the ocean page (an ambient sound generator)
+    const fish = h('a', 'fish-btn', FISH);
+    fish.setAttribute('href', './ocean.html');
+    fish.setAttribute('aria-label', 'Ocean: ambient sounds');
+    fish.title = 'Ocean';
+    fish.addEventListener('click', () => handlers.ocean());
+    top.append(tracks, this.soundBtn, this.bpmBtn, this.pos, fish, this.mini);
     // --- pages + tabs ---
     this.pageHost = h('div', 'pages');
     const tabs = h('nav', 'tabs');
