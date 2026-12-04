@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SHALLOWS · ambient ocean</title>
+  <meta name="description" content="A shallow pixel-art sea with live, generated ambient sound: surf, slow chords and soft chimes.">
+  <meta name="theme-color" content="#0b2b33">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap">
+</head>
+<body class="ocean idle">
+  <canvas id="sea" aria-label="A shallow sea seen from above"></canvas>
+
+  <header class="o-bar">
+    <a class="px-btn" id="back" href="./" aria-label="Back to the synth"></a>
+    <span class="o-title">SHALLOWS</span>
+    <div class="o-right">
+      <button class="px-btn icon" id="pause" type="button" aria-label="Pause (space)" title="Pause (space)"></button>
+      <button class="px-btn icon" id="full" type="button" aria-label="Fullscreen (F)" title="Fullscreen (F)"></button>
+    </div>
+  </header>
+
+  <aside class="o-panel" id="panel">
+    <button class="o-panel-head" id="panel-head" type="button" aria-expanded="true" aria-controls="panel-body">
+      <span>CONTROLS</span><i class="o-chev"></i>
+    </button>
+    <div class="o-panel-body" id="panel-body"><div class="o-panel-inner" id="controls"></div></div>
+  </aside>
+
+  <div class="o-start" id="start-screen">
+    <div class="o-card">
+      <h1>SHALLOWS</h1>
+      <p>a shallow sea · surf, slow chords, soft bells</p>
+      <button class="px-btn big" id="start" type="button">START</button>
+      <p class="o-hint">SPACE pause &nbsp;·&nbsp; F fullscreen</p>
+    </div>
+  </div>
+  <div class="o-paused" aria-live="polite">PAUSED</div>
+
+  <script type="module" src="./src/ocean/main.ts"></script>
+</body>
+</html>
