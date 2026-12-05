@@ -155,7 +155,7 @@ body.leaving .l-places .l-card:not(.chosen) { opacity: 0; transition: opacity .4
 .l-ocean { position: fixed; inset: 0; z-index: 2; visibility: hidden; transform-origin: 50% 50%; }
 .l-ocean.on { visibility: visible; }
 /* its bar and panel wait until we've landed */
-.l-ocean.arriving .o-bar, .l-ocean.arriving .o-panel, .l-ocean.arriving .o-float, .l-ocean.arriving .o-edge { opacity: 0; pointer-events: none; }
+.l-ocean.arriving .o-bar, .l-ocean.arriving .o-panel, .l-ocean.arriving .o-edge { opacity: 0; pointer-events: none; }
 
 /* ---------- sound on / off ---------- */
 .l-mute {

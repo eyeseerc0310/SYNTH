@@ -39,6 +39,8 @@ export const LAYERS: Layer[] = [
 ];
 /** The layers that join up into one long bank (each new cloud tucks in beside the last). */
 const BANKED = (layer: number) => !LAYERS[layer].flat;
+/** How far past each edge of the screen the bank always reaches (pixels): further than a new cloud overlaps the last. */
+const BANK_REACH = 180;
 
 interface Scallop { u: number; up: number; r: number; ph: number }               // across the clump (0–1), its centre's height above the base, radius
 interface Clump { x: number; base: number; w: number; h: number; sc: Scallop[]; rs: number }   // x: its middle
@@ -71,18 +73,23 @@ export class Clouds {
   private lx = 1;                     // which side the light comes from (toward the sun)
 
   resize(W: number, H: number): void {
-    const first = !this.W;
+    const oldW = this.W, oldH = this.H;
     this.W = W; this.H = H;
-    // a new shape of screen: lay the clouds out afresh (their heights depend on it)
-    if (!first) this.clouds = [];
+    // a little change (a browser's bar showing or hiding): the clouds stay, at
+    // the same heights on the screen (the bank grows to fit, at its ends)
+    if (oldW && Math.abs(W / oldW - 1) < 0.2 && Math.abs(H / oldH - 1) < 0.2) {
+      for (const c of this.clouds) c.y = Math.round(c.y * H / oldH);
+      return;
+    }
+    // a new shape of screen: lay the clouds out afresh (the bank builds itself
+    // in update(), once their colours are known)
+    this.clouds = [];
     this.off = LAYERS.map(() => 0);
     LAYERS.forEach((L, li) => {
-      const n = L.count + (L.wisps ?? 0);
-      let x = -20 - this.r() * 30;
-      for (let i = 0; i < n; i++) {
+      if (BANKED(li)) return;
+      for (let i = 0; i < L.count + (L.wisps ?? 0); i++) {
         const c = this.make(li, 0, i >= L.count);
-        if (BANKED(li)) { c.x = Math.round(x); x += c.w * (0.55 + this.r() * 0.2); }
-        else c.x = Math.round(this.r() * (W + 60) - 30);
+        c.x = Math.round(this.r() * (W + 60) - 30);
         this.clouds.push(c);
       }
     });
@@ -236,7 +243,15 @@ export class Clouds {
     this.gust *= Math.exp(-dt / 1.6);
     this.wind += (this.gust - this.wind) * (1 - Math.exp(-dt / 0.35));
     LAYERS.forEach((L, li) => { this.off[li] += (L.speed * calm + this.wind * L.z) * dt; });
+    // the bank: clouds well past either end go, and each end grows as it needs
+    this.clouds = this.clouds.filter(c => {
+      if (!BANKED(c.layer) || !c.sw) return true;
+      const left = c.x + this.off[c.layer] + c.ox;
+      return left < W + BANK_REACH + 40 && left + c.sw > -BANK_REACH - 40;
+    });
+    LAYERS.forEach((_, li) => { if (BANKED(li)) this.growBank(li); });
     for (const c of this.clouds) {
+      if (BANKED(c.layer)) continue;
       const left = c.x + this.off[c.layer] + (c.sw ? c.ox : 0), right = left + (c.sw || c.w);
       if (left > W + 30) this.respawn(c, -1);
       else if (right < -80) this.respawn(c, 1);
@@ -247,16 +262,46 @@ export class Clouds {
     this.bits = this.bits.filter(p => p.life < p.max);
   }
 
-  /** A cloud that has left by one side comes back in by the other as a new one. */
+  /**
+   * The bank is one unbroken chain of clouds reaching past both edges of the
+   * screen. Where an end comes within BANK_REACH of the screen, a new cloud
+   * is tucked in beside the last, out of sight, so none ever pops into view.
+   */
+  private growBank(layer: number): void {
+    const off = this.off[layer], W = this.W;
+    for (let guard = 0; guard < 24; guard++) {
+      const kin = this.clouds.filter(o => o.layer === layer);
+      if (!kin.length) {
+        const n = this.make(layer, 0);
+        n.x = Math.round(-off - n.w / 2 + this.r() * W);
+        this.paint(n); this.clouds.push(n); continue;
+      }
+      let lo = kin[0], hi = kin[0];
+      for (const o of kin) { if (o.x < lo.x) lo = o; if (o.x + o.w > hi.x + hi.w) hi = o; }
+      if (lo.x + off + lo.ox > -BANK_REACH) {
+        const n = this.make(layer, 0);
+        n.x = Math.round(lo.x - n.w * (0.55 + this.r() * 0.2));
+        this.paint(n);
+        n.x = Math.min(n.x, Math.floor(-off - 8 - n.ox - n.sw));   // (never on screen yet)
+        this.clouds.push(n);
+      } else if (hi.x + off + hi.ox + hi.sw < W + BANK_REACH) {
+        const n = this.make(layer, 0);
+        n.x = Math.round(hi.x + hi.w - n.w * (0.25 + this.r() * 0.2));
+        this.paint(n);
+        n.x = Math.max(n.x, Math.ceil(W - off + 8 - n.ox));   // (never on screen yet)
+        this.clouds.push(n);
+      } else break;
+    }
+  }
+
+  /** A floating cloud that has left by one side comes back by the other as a new one, out of sight. */
   private respawn(c: Cloud, side: -1 | 1): void {
     const n = this.make(c.layer, 0, !!c.dashes), off = this.off[c.layer];
-    if (BANKED(c.layer)) {
-      // tuck in beside the cloud at that end of the bank, so the bank has no gaps
-      const kin = this.clouds.filter(o => o !== c && o.layer === c.layer);
-      if (side < 0) n.x = Math.min(this.W - off, ...kin.map(o => o.x)) - n.w * (0.55 + this.r() * 0.2);
-      else n.x = Math.max(-off, ...kin.map(o => o.x + o.w)) - n.w * (0.25 + this.r() * 0.2);
-    } else n.x = (side < 0 ? -n.w - 20 - this.r() * 40 : this.W + 20 + this.r() * 40) - off;
-    n.x = Math.round(n.x);
+    n.x = Math.round((side < 0 ? -n.w - 20 - this.r() * 40 : this.W + 20 + this.r() * 40) - off);
+    // wholly past the edge (by the parallax's reach and a little more), so it drifts in
+    this.paint(n);
+    const M = 8;
+    n.x = side < 0 ? Math.min(n.x, Math.floor(-off - M - n.ox - n.sw)) : Math.max(n.x, Math.ceil(this.W - off + M - n.ox));
     Object.assign(c, n);
   }
 
