@@ -27,7 +27,13 @@
 
   <header class="o-bar">
     <a class="px-btn" id="back" href="./" aria-label="Back to the synth"></a>
-    <span class="o-title">SHALLOWS</span>
+    <!-- what's on now: the scene you picked (* once you've changed it), the sleep countdown, paused -->
+    <div class="o-status" id="status">
+      <span class="o-name">SHALLOWS</span>
+      <span class="o-chip o-scene" id="st-scene" title="The scene you picked (* changed since)" hidden></span>
+      <span class="o-chip" id="st-sleep" title="Sleep timer" hidden></span>
+      <span class="o-chip o-chip-paused" id="st-paused" hidden>PAUSED</span>
+    </div>
     <div class="o-right">
       <button class="px-btn icon" id="full" type="button" aria-label="Fullscreen (F)" title="Fullscreen (F)"></button>
     </div>
@@ -54,7 +60,6 @@
   </div>
   <button class="o-edge" id="edge" type="button" aria-controls="panel" aria-label="Show the panel" title="Show the panel"><i></i></button>
 
-  <div class="o-paused" aria-hidden="true">PAUSED</div>
   <p class="o-sr" id="announce" aria-live="polite"></p>
 
   <script type="module" src="./src/ocean/main.ts"></script>
