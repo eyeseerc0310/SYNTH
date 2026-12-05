@@ -225,6 +225,23 @@ export class Scene implements Surface {
   private layout(): void {
     const r = rng(11);
     this.rocks = Array.from({ length: 4 }, () => ({ u: 0.1 + r() * 0.8, v: 0.12 + r() * 0.76, r: 0.016 + r() * 0.024 }));
+    // more rocks on the open sand (after the four the reef grows round): some
+    // alone, and a few small clusters of pebbles; none on top of another
+    const r2 = rng(12), clear = (u: number, v: number, rr: number) => this.rocks.every(k => Math.hypot(k.u - u, (k.v - v) * 0.6) > (k.r + rr) * 1.6 + 0.05);
+    for (let n = 0, tries = 0; n < 5 && tries < 200; tries++) {
+      const u = 0.05 + r2() * 0.9, v = 0.08 + r2() * 0.84, rr = 0.011 + r2() * 0.014;
+      if (clear(u, v, rr)) { this.rocks.push({ u, v, r: rr }); n++; }
+    }
+    for (let n = 0, tries = 0; n < 3 && tries < 200; tries++) {
+      const u = 0.08 + r2() * 0.84, v = 0.1 + r2() * 0.8;
+      if (!clear(u, v, 0.03)) continue;
+      const k = 2 + Math.floor(r2() * 2);
+      for (let i = 0; i < k; i++) {
+        const a = r2() * 6.283, d = 0.012 + r2() * 0.01;
+        this.rocks.push({ u: u + Math.cos(a) * d, v: v + Math.sin(a) * d * 1.6, r: 0.006 + r2() * 0.005 });
+      }
+      n++;
+    }
     this.life.layout(this.rocks);
     this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
@@ -247,10 +264,10 @@ export class Scene implements Surface {
     this.depth = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
     this.foamA = new Uint8Array(W * H);
-    // caustic texels per pixel; the lines are about a pixel wide (a texel at
-    // Medium), and with big pixels a little wider in texels so none slip between them
+    // caustic texels per pixel; the lines are a pixel or two wide (at Medium),
+    // and with big pixels a little wider in texels so none slip between them
     const cs = 240 / U;
-    this.causBase = 1.05 * Math.max(1, cs);
+    this.causBase = 1.9 * Math.max(1, cs);
     this.cu = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs));
     this.cv = Int32Array.from({ length: H }, (_, y) => Math.round(y * cs));
     this.cu2 = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs * 0.72));
@@ -672,7 +689,7 @@ export class Scene implements Surface {
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.5 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
+    const causAmt = pal.caustics * 0.8 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
     const lift = 0.12 * flash;                            // lightning lifts even the darkest water
@@ -751,7 +768,7 @@ export class Scene implements Surface {
         const a1 = LUT[rowA[fq] | q1], a2 = LUT[rowB[fq] | q2];
         // the light: gathered under the crests passing over, faint in the troughs, and fading out in deep water
         const sh = 1 - d;
-        const c = (a1 + 0.4 * a2) * (0.2 + 1.7 * fo * fo) * Math.min(1, sh * sh * 2);
+        const c = (a1 + 0.4 * a2) * (0.45 + 1.2 * fo * fo) * Math.min(1, sh * 2);
         let L = sand[j] * (1 - d * 0.5) + c * causAmt + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
         L = (L + (0.36 - L) * murk) * light + lift;
         const bay = BAYER[by | (x & 3)];

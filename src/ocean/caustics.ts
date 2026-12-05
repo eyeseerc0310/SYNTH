@@ -1,7 +1,7 @@
 // caustics.ts — the bright, wobbly net of light that sunlight makes on a sea
 // floor when the surface above it moves.
 //
-// We draw the edges of a Voronoi pattern: 144 points on a 128 × 128 tile that
+// We draw the edges of a Voronoi pattern: 64 points on a 128 × 128 tile that
 // wraps around, and a texel is on a line where it's about equally close to
 // its two nearest points. The lookup is bent by gentle waves, so the lines
 // curve.
@@ -19,8 +19,8 @@
 // pixel when drawing (sharper and brighter under a crest). Lines thicken
 // where they meet, like the bright knots of real caustics.
 
-/** Points per side of the tile (12 × 12 = 144 cells, one point each): small cells, a fine net. */
-const N = 12;
+/** Points per side of the tile (8 × 8 = 64 cells, one point each): a net of middling cells. */
+const N = 8;
 const CELL = 128 / N;
 /**
  * Morph time per step: small enough that blending two steps looks like motion
@@ -145,13 +145,13 @@ export class Caustics {
     // put and only deepen and ease, each at its own pace, so the net curls
     // in place instead of drifting.
     const T = (Math.PI * 2) / 128;
-    const g1 = 1.7 + 0.6 * Math.sin(0.9 * m), g2 = 1.7 + 0.6 * Math.sin(0.7 * m + 2);
-    const g3 = 0.9 + 0.4 * Math.sin(1.25 * m + 4), g4 = 0.9 + 0.4 * Math.sin(1.05 * m + 1);
+    const g1 = 2.4 + 0.8 * Math.sin(0.9 * m), g2 = 2.4 + 0.8 * Math.sin(0.7 * m + 2);
+    const g3 = 1.2 + 0.5 * Math.sin(1.25 * m + 4), g4 = 1.2 + 0.5 * Math.sin(1.05 * m + 1);
     for (let i = 0; i < 128; i++) {
-      this.wy[i] = g1 * Math.sin(T * 4 * i + 1.3);
-      this.wx[i] = g2 * Math.sin(T * 4 * i + 0.4);
-      this.wd[i] = g3 * Math.sin(T * 6 * i);
-      this.wa[i] = g4 * Math.sin(T * 6 * i + 2);
+      this.wy[i] = g1 * Math.sin(T * 3 * i + 1.3);
+      this.wx[i] = g2 * Math.sin(T * 3 * i + 0.4);
+      this.wd[i] = g3 * Math.sin(T * 4 * i);
+      this.wa[i] = g4 * Math.sin(T * 4 * i + 2);
     }
   }
 }
