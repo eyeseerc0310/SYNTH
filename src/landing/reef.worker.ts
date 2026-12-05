@@ -10,7 +10,7 @@ import { PALETTES } from '../ocean/palettes';
 import { Tide, breath } from '../ocean/tide';
 import type { SeaLook } from '../shared/shallows';
 
-export type ToReef = { type: 'start'; sea: SeaLook; size: number } | { type: 'fast'; on: boolean } | { type: 'pause'; on: boolean };
+export type ToReef = { type: 'start'; sea: SeaLook; w: number; h: number } | { type: 'fast'; on: boolean } | { type: 'pause'; on: boolean };
 export type FromReef = { type: 'frame'; px: Uint8ClampedArray };
 
 const sc = new Scene(), tide = new Tide();
@@ -39,13 +39,13 @@ function frame(): void {
 self.onmessage = (e: MessageEvent<ToReef>) => {
   const m = e.data;
   if (m.type === 'start') {
-    const { sea, size } = m;
+    const { sea, w, h } = m;
     f = {
       t: 0, dt: 0.1, I: sea.intensity, amt: amounts(sea.intensity, sea.mix), mixWaves: sea.mix.waves,
       phase: 0, swell: 0.5, breath: 0.5, level: 0.4, waveSpeed: sea.waveSpeed, current: sea.current,
       pal: PALETTES[sea.palette], events: [], ambient: true,
     };
-    sc.resize(size, size);
+    sc.resize(w, h);
     // let the life grow and swim in before the first picture
     sc.settle(f, 16);
     t = 16; last = performance.now();
