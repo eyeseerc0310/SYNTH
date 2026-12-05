@@ -7,12 +7,16 @@
 // lengthen, fish swim in from the edge of the screen and join their school.
 // Turn a layer down and they shrink back, or swim away.
 //
-// Positions are kept as fractions of the screen (plus offsets in scene units),
-// so a resize or a pixel-size change keeps everything in the same place.
+// Positions are kept as fractions of the screen (plus offsets in pixels at
+// the Medium pixel size), so a resize or a pixel-size change keeps everything
+// in the same place. Sizes are in pixels, the same at every pixel size, so
+// the reef stays in scale with the fish.
 
 import { smooth } from './tide';
 import { shade, type Palette, type RGB } from './palettes';
 import { POKE, type Mix } from './life';
+import { rng } from './noise';
+import { coralSprite, drawShadow, drawSprite, drawTentacles, rockSprite, rockTones, tones, type CoralKind, type Sprite } from './sprites';
 
 /** What the creatures draw onto. */
 export interface Surface {
@@ -47,9 +51,7 @@ export interface Scare { x: number; y: number; s: number }
 export interface Food { x: number; y: number; taken?: boolean; eaten?: boolean; gone?: boolean }
 
 interface Anchor { u: number; v: number; ox: number; oy: number; x: number; y: number }
-type CoralKind = 'branch' | 'brain' | 'fan' | 'table' | 'tube' | 'anemone';
-interface CoralPt { dx: number; dy: number; b: number; c: number } // b: when it appears (0–1 of growth); c: 0 base, 1 light, 2 dark, 3 tip
-interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g: number; pts: CoralPt[]; rot: number }
+interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g: number; sp: Sprite; rot: number }
 type PlantKind = 'weed' | 'grass' | 'kelp';
 interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[] }
@@ -60,6 +62,8 @@ interface Crab { home: number; x: number; y: number; dir: number; walk: number; 
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 
 const TAU = Math.PI * 2;
+/** Offsets and sizes given in scene units (fractions of about 240 pixels) are this many pixels. */
+const PX = 240;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 export class Life {
@@ -71,6 +75,7 @@ export class Life {
   details: Detail[] = [];
   private r: () => number;
   private rocks: Rock[] = [];
+  private rockSp: Sprite[] = [];
 
   constructor(rand: () => number) { this.r = rand; }
 
@@ -79,13 +84,15 @@ export class Life {
   layout(rocks: Rock[]): void {
     const r = this.r;
     this.rocks = rocks;
+    // each rock drawn once, about as wide as it was in the sand at the Medium pixel size
+    this.rockSp = rocks.map((rk, i) => rockSprite(rng(100 + i), Math.max(4, rk.r * 240), 100 + i));
     // coral: reefs around the rocks first (spreading to every rock in turn), then patches on the sand
     const kinds: CoralKind[] = ['branch', 'brain', 'fan', 'table', 'tube', 'anemone', 'branch', 'brain', 'fan', 'tube', 'branch', 'anemone'];
     const kind = (i: number) => kinds[(i * 5 + Math.floor(r() * 3)) % kinds.length];
     const spots: { u: number; v: number; ox: number; oy: number }[] = [];
     for (let ring = 0; ring < 5; ring++) {
       for (const rock of rocks) {
-        const a = r() * TAU, d = rock.r * (0.5 + ring * 0.28 + r() * 0.4);
+        const a = r() * TAU, d = rock.r * (0.9 + ring * 0.3 + r() * 0.4);
         spots.push({ u: rock.u, v: rock.v, ox: Math.cos(a) * d, oy: Math.sin(a) * d });
       }
     }
@@ -95,7 +102,7 @@ export class Life {
     }
     this.coral = spots.map((sp, i) => {
       const kd = kind(i);
-      return { kind: kd, col: Math.floor(r() * 5), order: (i + r() * 0.8) / spots.length, g: 0, rot: r() * TAU, pts: this.shape(kd), ...sp, x: 0, y: 0 };
+      return { kind: kd, col: Math.floor(r() * 5), order: (i + r() * 0.8) / spots.length, g: 0, rot: r() * TAU, sp: coralSprite(kd, rng(500 + i)), ...sp, x: 0, y: 0 };
     });
     // plants: seagrass meadows first, then seaweed by the rocks, then tall kelp
     this.plants = [];
@@ -128,85 +135,9 @@ export class Life {
     ];
   }
 
-  /** A coral head's pixels, each with the moment (0–1 of its growth) it appears. */
-  private shape(kind: CoralKind): CoralPt[] {
-    const r = this.r;
-    const pts: CoralPt[] = [];
-    const seen = new Set<string>();
-    const put = (dx: number, dy: number, b: number, c: number) => {
-      const k = `${Math.round(dx)},${Math.round(dy)}`;
-      if (seen.has(k)) return;
-      seen.add(k);
-      pts.push({ dx: Math.round(dx), dy: Math.round(dy), b: clamp01(b), c });
-    };
-    if (kind === 'branch') {
-      // staghorn: a trunk that forks, and forks again
-      const segs: [number, number, number, number, number, number][] = []; // x, y, angle, length, depth, distance so far
-      const grow = (x: number, y: number, a: number, len: number, depth: number, dist: number) => {
-        segs.push([x, y, a, len, depth, dist]);
-        const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
-        if (depth < 3) {
-          grow(ex, ey, a - 0.45 - r() * 0.3, len * (0.62 + r() * 0.15), depth + 1, dist + len);
-          grow(ex, ey, a + 0.45 + r() * 0.3, len * (0.62 + r() * 0.15), depth + 1, dist + len);
-        }
-      };
-      const a0 = r() * TAU;
-      grow(0, 0, a0, 6 + r() * 3, 0, 0);
-      grow(0, 0, a0 + Math.PI + (r() - 0.5), 4.5 + r() * 2.5, 1, 0);
-      const maxD = Math.max(...segs.map(s => s[5] + s[3]));
-      for (const [x, y, a, len, depth, dist] of segs) {
-        for (let k = 0; k <= len; k += 0.6) {
-          const px = x + Math.cos(a) * k, py = y + Math.sin(a) * k;
-          const tip = depth === 3 && k > len - 1;
-          put(px, py, (dist + k) / maxD, tip ? 3 : depth === 0 ? 2 : k / len > 0.5 ? 1 : 0);
-          if (depth < 2) put(px - Math.sin(a), py + Math.cos(a), (dist + k) / maxD, depth === 0 ? 2 : 0); // thicker near the base
-        }
-      }
-    } else if (kind === 'brain') {
-      const R = 4.5 + r() * 2.5;
-      for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++) {
-        const d = Math.hypot(dx, dy * 1.1);
-        if (d > R + Math.sin(Math.atan2(dy, dx) * 3) * 0.5) continue;
-        const maze = Math.sin(dx * 1.9 + Math.sin(dy * 1.4) * 2.2) > 0.2;
-        put(dx, dy, d / R, d > R - 1 ? 2 : maze ? 1 : 0);
-      }
-    } else if (kind === 'fan') {
-      // sea fan: ribs spreading from a base, joined by a lattice
-      const a0 = r() * TAU, n = 9, len = 10 + r() * 4;
-      for (let i = 0; i < n; i++) {
-        const a = a0 + (i / (n - 1) - 0.5) * 1.7;
-        for (let k = 0; k <= len; k += 0.6) put(Math.cos(a) * k, Math.sin(a) * k, k / len, k > len - 1 ? 3 : 0);
-      }
-      for (const rad of [3.5, 6.5, 9, len - 0.5]) {
-        for (let a = a0 - 0.85; a <= a0 + 0.85; a += 0.5 / rad) put(Math.cos(a) * rad, Math.sin(a) * rad, rad / len, 1);
-      }
-    } else if (kind === 'table') {
-      const rx = 6.5 + r() * 2.5, ry = 4.5 + r() * 2, rot = r() * TAU;
-      for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) {
-        const u = dx * Math.cos(rot) + dy * Math.sin(rot), v = -dx * Math.sin(rot) + dy * Math.cos(rot);
-        const d = Math.hypot(u / rx, v / ry);
-        if (d > 1) continue;
-        const ray = Math.abs(Math.sin(Math.atan2(v, u) * 5)) < 0.25;
-        put(dx, dy, d, d > 0.82 ? 2 : ray ? 1 : 0);
-      }
-    } else if (kind === 'tube') {
-      const n = 4 + Math.floor(r() * 4);
-      for (let i = 0; i < n; i++) {
-        const cx = (r() - 0.5) * 10, cy = (r() - 0.5) * 8, rr = 1.6 + r() * 0.8;
-        for (let a = 0; a < TAU; a += 0.4) put(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, i / n, a < Math.PI ? 1 : 0);
-        put(cx, cy, i / n + 0.05, 2);
-        put(cx + 1, cy, i / n + 0.05, 2);
-      }
-    } else {
-      // anemone: just its foot here; the tentacles are drawn live (they sway)
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) put(dx, dy, 0, dx || dy ? 0 : 2);
-    }
-    return pts;
-  }
-
   /** New size: turn every anchor into pixels, and move swimmers with the screen. */
   resize(s: Surface, sx: number, sy: number): void {
-    const place = (a: Anchor) => { a.x = a.u * s.W + a.ox * s.U; a.y = a.v * s.H + a.oy * s.U; };
+    const place = (a: Anchor) => { a.x = a.u * s.W + a.ox * PX; a.y = a.v * s.H + a.oy * PX; };
     this.coral.forEach(place);
     this.plants.forEach(place);
     this.details.forEach(place);
@@ -370,8 +301,8 @@ export class Life {
       if (on && !c.on) {
         const rock = this.rocks[c.home];
         const a = r() * TAU;
-        c.x = rock.u * W + Math.cos(a) * rock.r * s.U * 1.2;
-        c.y = rock.v * H + Math.sin(a) * rock.r * s.U * 1.2;
+        c.x = rock.u * W + Math.cos(a) * rock.r * PX * 1.2;
+        c.y = rock.v * H + Math.sin(a) * rock.r * PX * 1.2;
       }
       c.on = on;
       c.vis = ease(c.vis, on ? 1 : 0, 0.8);
@@ -386,7 +317,7 @@ export class Life {
           c.walk = 0.4 + r() * 0.9;
           const rock = this.rocks[c.home];
           const home = rock.u * W;
-          c.dir = Math.abs(c.x - home) > rock.r * s.U * 2.5 ? Math.sign(home - c.x) : r() < 0.5 ? -1 : 1;
+          c.dir = Math.abs(c.x - home) > rock.r * PX * 2.5 ? Math.sign(home - c.x) : r() < 0.5 ? -1 : 1;
         }
       }
     });
@@ -505,7 +436,11 @@ export class Life {
       for (const [ax, ay] of arms) { s.blend(d.x + ax, d.y + ay, pal.star, 0.85 * dim); s.blend(d.x + ax / 2, d.y + ay / 2, pal.star, dim); }
     }
     this.drawPlants(s, f, 'grass');
+    const cols = rockTones(pal);
+    this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1));
     this.drawCoral(s, f);
+    // the rocks on top: the coral grows up around them
+    this.rocks.forEach((rk, i) => drawSprite(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, cols));
     this.drawPlants(s, f, 'weed');
     this.drawPlants(s, f, 'kelp');
     for (const c of this.crabs) {
@@ -520,35 +455,21 @@ export class Life {
     }
   }
 
+  /**
+   * The coral: each head lit from the top-left in four shades, grown as far
+   * as it has got (the newest growth pale), with a short shadow; every
+   * shadow goes down first so none falls on a neighbour. At night the tips
+   * glow softly, a little more when the music is louder.
+   */
   private drawCoral(s: Surface, f: LifeFrame): void {
-    const pal = f.pal;
-    const bio = pal.bio;
+    const pal = f.pal, glowK = 0.12 * pal.bio * (0.5 + f.level);
+    for (const c of this.coral) if (c.g >= 0.01) drawShadow(s, c.sp, c.x, c.y, c.g);
+    const T = pal.coral.map(c => tones(c, pal.bio));
     for (const c of this.coral) {
       if (c.g < 0.01) continue;
-      const base = pal.coral[c.col];
-      const cols = [base, shade(base, 0.3), shade(base, -0.35), shade(base, 0.55)];
-      const dim = 1 - s.depthAt(c.x, c.y) * 0.45;
-      for (const p of c.pts) if (p.b <= c.g) s.darken(c.x + p.dx + 1, c.y + p.dy + 1, 0.72); // its shadow
-      for (const p of c.pts) {
-        if (p.b > c.g) continue;
-        const fresh = c.g - p.b < 0.08 && c.g < 1; // the newest growth is pale
-        s.blend(c.x + p.dx, c.y + p.dy, fresh ? cols[3] : cols[p.c], 0.95 * dim);
-        if (p.c === 3 && bio > 0.2) s.add(c.x + p.dx, c.y + p.dy, pal.glow, 0.35 * bio * (0.4 + f.level));
-      }
-      if (c.kind === 'anemone') {
-        // tentacles wave in the water
-        const n = 11, len = 5 * c.g;
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * TAU + c.rot + Math.sin(f.t * 1.3 + i) * 0.3 + f.gustX * 0.4;
-          for (let k = 1; k <= len; k++) {
-            const bend = Math.sin(f.t * 1.8 + i * 0.7 - k * 0.6) * 0.25;
-            const x = c.x + Math.cos(a + bend) * (1 + k), y = c.y + Math.sin(a + bend) * (1 + k);
-            const tip = k > len - 1;
-            s.blend(x, y, tip ? cols[3] : cols[k % 2 ? 0 : 1], 0.9 * dim);
-            if (tip && bio > 0.2) s.add(x, y, pal.glow, 0.4 * bio * (0.4 + f.level));
-          }
-        }
-      }
+      const cols = T[c.col];
+      drawSprite(s, c.sp, c.x, c.y, c.g, cols, 1, pal.glow, glowK);
+      if (c.kind === 'anemone') drawTentacles(s, c.x, c.y, c.g, f.t, c.rot, f.gustX, cols, 1, pal.glow, glowK);
     }
   }
 

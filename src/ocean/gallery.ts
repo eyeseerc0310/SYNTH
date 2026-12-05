@@ -66,8 +66,7 @@ const KINDS: Kind[] = ['branch', 'brain', 'fan', 'table', 'tube', 'anemone'];
 const COL: Record<Kind, number> = { branch: 0, brain: 3, fan: 2, table: 1, tube: 4, anemone: 0 };
 const life = new Life(rng(5));
 life.layout([{ u: 0.5, v: 0.5, r: 0.03 }]);
-const shapeOf = (kind: Kind) => (life as unknown as { shape(kind: string): unknown[] }).shape(kind);
-const oldShapes = Object.fromEntries(KINDS.map(k => [k, shapeOf(k)])) as Record<Kind, unknown[]>;
+(life as unknown as { rocks: unknown[] }).rocks = []; // no rocks unless asked
 const noMix = Object.fromEntries(LAYERS.map(L => [L, 0])) as Mix;
 const frameFor = (pal: Palette, t: number): LifeFrame => ({
   t, dt: 0, I: 0.5, amt: noMix, pal, level: 0.25, flowX: 4, flowY: -9, gustX: 0, gustY: 0, sway: 0.35, waveSpeed: 0.4,
@@ -77,11 +76,6 @@ function clearLife(): void {
   life.coral = []; life.plants = []; life.details = []; life.turtles = [];
   for (const c of life.crabs) { c.vis = 0; c.on = false; }
   for (const sc of life.schools) sc.fish = [];
-}
-function oldCoral(p: Plate, pal: Palette, kind: Kind, x: number, y: number, t = 0): void {
-  clearLife();
-  life.coral = [{ kind, col: COL[kind], order: 0, g: 1, rot: 0.4, pts: oldShapes[kind], u: 0, v: 0, ox: 0, oy: 0, x, y } as Bare as never];
-  life.drawFloor(p, frameFor(pal, t));
 }
 function oldPlant(p: Plate, pal: Palette, kind: 'grass' | 'weed' | 'kelp', blades: Blade[], x: number, y: number, t: number): void {
   clearLife();
@@ -131,11 +125,12 @@ const NEW: Record<Kind, Sprite> = {
 const rocks = [rockSprite(rng(41), 9, 41), rockSprite(rng(43), 6, 43)];
 const swayAt = (t: number): Sway => ({ t, om: 0.7 + 1.3 * 0.4, sway: 0.35, flowA: Math.atan2(-9, 4), flowK: Math.min(1, Math.hypot(4, -9) / 20), gustX: 0, gustY: 0 });
 
+/** A coral head, drawn as the scene draws it (at a moderate loudness). */
 function coral(p: Plate, pal: Palette, kind: Kind, x: number, y: number, g: number, t = 0): void {
-  const s = NEW[kind], cols = tones(pal.coral[COL[kind]], pal.bio);
+  const s = NEW[kind], cols = tones(pal.coral[COL[kind]], pal.bio), glowK = 0.12 * pal.bio * 0.75;
   drawShadow(p, s, x, y, g);
-  drawSprite(p, s, x, y, g, cols, 1, pal.glow, 0.1 * pal.bio);
-  if (kind === 'anemone') drawTentacles(p, x, y, g, t, 0.4, 0, cols, 1, pal.glow, 0.1 * pal.bio);
+  drawSprite(p, s, x, y, g, cols, 1, pal.glow, glowK);
+  if (kind === 'anemone') drawTentacles(p, x, y, g, t, 0.4, 0, cols, 1, pal.glow, glowK);
 }
 function rock(p: Plate, pal: Palette, s: Sprite, x: number, y: number): void {
   drawShadow(p, s, x, y, 1);
@@ -147,18 +142,18 @@ function rock(p: Plate, pal: Palette, s: Sprite, x: number, y: number): void {
 interface Subject { name: string; note: string; w: number; h: number; draw(p: Plate, pal: Palette, t: number): void; moves?: boolean }
 const SUBJECTS: Subject[] = [
   {
-    name: 'Coral: the six kinds', note: 'Top: now. Bottom: new. Branching, brain, sea fan, table, tube, anemone; each lit from the top-left in four shades, with a short shadow (the table stands off the sand, so its shadow falls further).', w: 150, h: 62, moves: true,
+    name: 'Coral: the six kinds', note: 'Branching, brain, sea fan, table, tube, anemone; each lit from the top-left in four shades, with a short shadow (the table stands off the sand, so its shadow falls further).', w: 150, h: 36, moves: true,
     draw(p, pal, t) {
       fish(p, pal, 4, 4);
-      KINDS.forEach((k, i) => { oldCoral(p, pal, k, 13 + i * 25, 18, t); coral(p, pal, k, 13 + i * 25, 46, 1, t); });
+      KINDS.forEach((k, i) => coral(p, pal, k, 13 + i * 25, 20, 1, t));
     },
   },
   {
-    name: 'Coral: growing', note: 'New: each kind from a bud to full size (growth 0.1, 0.3, 0.5, 0.75, 1), spreading from the base with an uneven edge. The newest growth is pale.', w: 134, h: 140, moves: true,
+    name: 'Coral: growing', note: 'Each kind from a bud to full size (growth 0.1, 0.3, 0.5, 0.75, 1), spreading from the base with an uneven edge. The newest growth is pale.', w: 134, h: 140, moves: true,
     draw(p, pal, t) { fish(p, pal, 4, 4); KINDS.forEach((k, j) => [0.1, 0.3, 0.5, 0.75, 1].forEach((g, i) => coral(p, pal, k, 14 + i * 26, 16 + j * 22, g, t))); },
   },
   {
-    name: 'Rocks', note: 'New: irregular outline, lit top-left edge, shaded far side, mottling, cracks, a contact shadow. (Now: rocks are dark patches in the sand; see the screenshots.)', w: 54, h: 34,
+    name: 'Rocks', note: 'Irregular outline, lit top-left edge, shaded far side, mottling, cracks, a contact shadow.', w: 54, h: 34,
     draw(p, pal) { fish(p, pal, 4, 4); rock(p, pal, rocks[0], 17, 20); rock(p, pal, rocks[1], 41, 21); },
   },
   {

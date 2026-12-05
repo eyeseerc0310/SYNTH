@@ -221,7 +221,7 @@ export class Scene implements Surface {
     this.buildSeabed();
   }
 
-  /** The sand: soft noise, ripples, grains, a few rocks; and how deep it is. */
+  /** The sand: soft noise, ripples, grains; and how deep it is (shallower over the rocks). */
   private buildSeabed(): void {
     const { W, H } = this;
     const S = 1 / this.U; // work in scene units so every pixel size shows the same place
@@ -235,12 +235,7 @@ export class Scene implements Surface {
         let d = 0.2 + (fbm(u * 2.2, v * 2.2, 3, 3) - 0.5) * 1.3 + u * 0.2 + v * 0.16;
         for (const r of this.rocks) {
           const dx = u - r.u * W * S, dy = v - r.v * H * S;
-          const dist = Math.hypot(dx, dy) / r.r + (fbm(u * 30, v * 30, 4, 2) - 0.5) * 0.6;
-          if (dist < 1) { // rock: lumpy, lit from the top-left
-            const lit = Math.max(-1, Math.min(1, -(dx + dy) / r.r));
-            s = 0.3 + fbm(u * 60, v * 60, 6, 2) * 0.28 + lit * 0.09 + (1 - dist) * 0.06 + grain * 0.06;
-          }
-          else if (dist < 1.3 && dx + dy > 0) s *= 0.8; // its shadow on the sand
+          const dist = Math.hypot(dx, dy) / r.r;
           if (dist < 2) d -= 0.12 * (2 - dist) / 2; // rocks are shallow
         }
         this.sand[y * W + x] = s;
@@ -739,8 +734,9 @@ export class Scene implements Surface {
   blend(x: number, y: number, c: RGB, a: number): void {
     x = Math.floor(x); y = Math.floor(y);
     if (x < 0 || y < 0 || x >= this.W || y >= this.H || !(a > 0)) return;
-    if (a > 1) a = 1;
-    const i = y * this.W + x, d = this.px[i];
+    const i = y * this.W + x;
+    if (a >= 1) { this.px[i] = (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0; return; }
+    const d = this.px[i];
     const r = d & 255, g = (d >> 8) & 255, b = (d >> 16) & 255;
     this.px[i] = (0xff000000 | ((b + (c[2] - b) * a) << 16) | ((g + (c[1] - g) * a) << 8) | (r + (c[0] - r) * a)) >>> 0;
   }

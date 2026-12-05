@@ -45,6 +45,19 @@ export interface Sprite {
   tone: Uint8Array;       // per pixel: a shade (0–3), TIP, GROOVE, or EMPTY
   birth: Float32Array;    // per pixel: the growth (0–1) at which it appears
   lift: number;           // how far its shadow falls (it stands this tall): 1–3
+  // worked out when first drawn: the pixels it covers, and its shadow at the last growth drawn
+  cells?: Int32Array;
+  shadow?: { g: number; k: number; at: Int32Array; dark: Float32Array };
+}
+
+/** The pixels a sprite covers (as grid indices), worked out once. */
+function cellsOf(s: Sprite): Int32Array {
+  if (!s.cells) {
+    const out: number[] = [];
+    for (let k = 0; k < s.tone.length; k++) if (s.tone[k] !== EMPTY) out.push(k);
+    s.cells = Int32Array.from(out);
+  }
+  return s.cells;
 }
 
 /**
@@ -75,20 +88,34 @@ function bud(sp: Sprite): void {
   if (sp.tone[k] !== EMPTY) sp.birth[k] = 0;
 }
 
-/** Its shadow on the sand: down and to the right, softer further out. Draw every shadow before any sprite. */
+/**
+ * Its shadow on the sand: down and to the right, softer further out. Draw
+ * every shadow before any sprite. (Worked out again only when the growth
+ * has moved on a step; a grown sprite's shadow is worked out once.)
+ */
 export function drawShadow(p: Paint, s: Sprite, x: number, y: number, g: number, k = 1): void {
   const { w, h, cx, cy, birth, lift } = s;
-  const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy;
-  const on = (i: number, j: number) => i >= 0 && j >= 0 && i < w && j < h && birth[j * w + i] <= g;
-  for (let j = 0; j < h + lift; j++) {
-    for (let i = 0; i < w + lift; i++) {
-      if (on(i, j)) continue;
-      // straight down-right of the sprite: darker the closer; to the side: a soft edge
-      let d = 0;
-      for (let q = 1; q <= lift && !d; q++) if (on(i - q, j - q)) d = lift > 2 ? 0.4 : 0.34 - (q - 1) * 0.06;
-      if (!d && (on(i - 1, j) || on(i, j - 1))) d = 0.14;
-      if (d) p.darken(x0 + i, y0 + j, 1 - d * k);
+  g = g >= 1 ? 1 : Math.round(g * 30) / 30; // while it grows, the shadow keeps up in small steps
+  let sh = s.shadow;
+  if (!sh || sh.g !== g || sh.k !== k) {
+    const on = (i: number, j: number) => i >= 0 && j >= 0 && i < w && j < h && birth[j * w + i] <= g;
+    const at: number[] = [], dark: number[] = [];
+    for (let j = 0; j < h + lift; j++) {
+      for (let i = 0; i < w + lift; i++) {
+        if (on(i, j)) continue;
+        // straight down-right of the sprite: darker the closer; to the side: a soft edge
+        let d = 0;
+        for (let q = 1; q <= lift && !d; q++) if (on(i - q, j - q)) d = lift > 2 ? 0.4 : 0.34 - (q - 1) * 0.06;
+        if (!d && (on(i - 1, j) || on(i, j - 1))) d = 0.14;
+        if (d) { at.push(j * (w + lift) + i); dark.push(1 - d * k); }
+      }
     }
+    sh = s.shadow = { g, k, at: Int32Array.from(at), dark: Float32Array.from(dark) };
+  }
+  const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy, W2 = w + lift;
+  for (let n = 0; n < sh.at.length; n++) {
+    const a = sh.at[n], j = (a / W2) | 0;
+    p.darken(x0 + a - j * W2, y0 + j, sh.dark[n]);
   }
 }
 
@@ -97,16 +124,15 @@ export function drawShadow(p: Paint, s: Sprite, x: number, y: number, g: number,
  * is pale. At night (glow > 0) the tips glow softly.
  */
 export function drawSprite(p: Paint, s: Sprite, x: number, y: number, g: number, cols: RGB[], a = 1, glow?: RGB, glowK = 0): void {
-  const { w, h, cx, cy, tone, birth } = s;
+  const { w, cx, cy, tone, birth } = s;
   const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy;
-  for (let j = 0, k = 0; j < h; j++) {
-    for (let i = 0; i < w; i++, k++) {
-      const b = birth[k];
-      if (b > g) continue;
-      const t = tone[k];
-      p.blend(x0 + i, y0 + j, g < 1 && g - b < 0.05 ? cols[TIP] : cols[t], a);
-      if (t === TIP && glow && glowK > 0) p.add(x0 + i, y0 + j, glow, glowK);
-    }
+  const cells = cellsOf(s), glows = !!glow && glowK > 0;
+  for (let n = 0; n < cells.length; n++) {
+    const k = cells[n], b = birth[k];
+    if (b > g) continue;
+    const t = tone[k], j = (k / w) | 0, i = k - j * w;
+    p.blend(x0 + i, y0 + j, g < 1 && g - b < 0.05 ? cols[TIP] : cols[t], a);
+    if (t === TIP && glows) p.add(x0 + i, y0 + j, glow!, glowK);
   }
 }
 
@@ -235,9 +261,13 @@ export function tableCoral(r: () => number, R: number, seed: number): Sprite {
       if (d > 1) continue;
       const k = j * sp.w + i;
       const facing = (px * LX + py * LY) / (Math.hypot(px, py) || 1);
-      let t = Math.abs(Math.sin(a * 6 + ph)) < 0.28 && d > 0.2 ? 2 : d < 0.45 && Math.abs(Math.sin(a * 6 + ph + 1.6)) < 0.3 ? 0 : 1;
-      if (d > 0.8) t = facing > 0.2 ? 0 : facing < -0.3 ? 3 : t;
-      if (d > 0.88 && hash(i, j, seed + 3) > 0.55) t = TIP;
+      // the top: fine branchlets radiating from the middle, light ridges with darker gaps between
+      const rib = Math.sin(a * 9 + ph + d * 2.2);
+      let t = d < 0.18 ? 1 : rib > 0.45 ? 0 : rib < -0.35 ? 2 : 1;
+      // the rim: lit toward the light, the far edge in shade (its underside shows), pale growing tips all round
+      if (d > 0.78 && facing < -0.25) t = 3;
+      else if (d > 0.82 && facing > 0.3) t = 0;
+      if (d > 0.9 && hash(i, j, seed + 3) > 0.45) t = TIP;
       sp.tone[k] = t;
       sp.birth[k] = Math.min(1, d * 0.9 + hash(i, j, seed + 1) * 0.1);
     }
@@ -317,6 +347,21 @@ export function drawTentacles(p: Paint, x: number, y: number, g: number, t: numb
   for (const [px, py, c] of pts) {
     p.blend(px, py, cols[c], a);
     if (c === TIP && glow && glowK > 0) p.add(px, py, glow, glowK);
+  }
+}
+
+export type CoralKind = 'branch' | 'brain' | 'fan' | 'table' | 'tube' | 'anemone';
+
+/** A coral head of a kind, its size and shape varying a little from head to head. */
+export function coralSprite(kind: CoralKind, r: () => number): Sprite {
+  const seed = Math.floor(r() * 1e6);
+  switch (kind) {
+    case 'branch': return branchCoral(r, seed);
+    case 'brain': return brainCoral(r, 5 + r() * 1.6, seed);
+    case 'fan': return fanCoral(r, 10 + r() * 2.5, seed);
+    case 'table': return tableCoral(r, 6.5 + r() * 1.6, seed);
+    case 'tube': return tubeCoral(r, 3.5 + r() * 1.2, seed);
+    default: return anemoneDisc();
   }
 }
 
