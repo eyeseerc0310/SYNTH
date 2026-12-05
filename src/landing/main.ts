@@ -3,7 +3,13 @@
 //
 // OPENING. The screen starts black; the sky fades in over about two seconds
 // with the clouds and birds already moving. The title, ECOSYNTH, fades in over
-// the sky, stays a moment, and fades out again (the places to go come next).
+// the sky, stays a moment, and fades out again; then the places to go fade
+// in, one card after the other (places.ts). Coming back in the same visit,
+// the cards come straight away.
+//
+// THE CARDS. SHALLOWS shows its sea live (preview.ts), as you left it; pointed
+// at or focused, the card lifts and its sea quickens. The place still to come
+// shows drifting fog (fog.ts) and only wobbles when pressed.
 //
 // TOUCH. Moving the mouse (or tilting a phone) shifts the cloud depths a
 // little against each other. Birds veer away from the cursor. A click or
@@ -21,6 +27,9 @@ import { Sky, lookAt, sunAt, type SkyLook } from './sky';
 import { Clouds } from './clouds';
 import { Birds } from './birds';
 import { SkySound } from './sound';
+import { buildCards } from './places';
+import { ReefPreview } from './preview';
+import { Fog } from './fog';
 
 // The synth that used to live here kept its settings under "orbit.*": clear them out once.
 try {
@@ -149,10 +158,42 @@ showMute();
 
 // ---------- the opening ----------
 // draw a first frame, then fade the sky in; the title follows, then leaves
-const title = $('title');
+const title = $('title'), places = $('places');
 requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add('lit')));
-setTimeout(() => title.classList.add('in'), 1300);
-setTimeout(() => title.classList.add('out'), 4800);
+const showCards = () => { places.classList.add('in'); places.inert = false; };
+let seen = false;
+try { seen = sessionStorage.getItem('ecosynth.seen') === '1'; sessionStorage.setItem('ecosynth.seen', '1'); } catch { /* storage blocked */ }
+if (seen) { title.hidden = true; setTimeout(showCards, 900); }
+else {
+  setTimeout(() => title.classList.add('in'), 1300);
+  setTimeout(() => title.classList.add('out'), 4800);
+  setTimeout(() => { showCards(); }, 5700);
+  setTimeout(() => { title.hidden = true; }, 6600);
+}
+
+// ---------- the cards ----------
+const pictures: { tick(dt: number): void }[] = [];
+let reef: ReefPreview | null = null;
+for (const { place, card, canvas } of buildCards(places)) {
+  if (place.picture === 'reef') {
+    const p = (reef = new ReefPreview(canvas));
+    const quick = (on: boolean) => () => { p.fast = on; };
+    card.addEventListener('pointerenter', quick(true));
+    card.addEventListener('pointerleave', quick(false));
+    card.addEventListener('focus', quick(true));
+    card.addEventListener('blur', quick(false));
+  } else pictures.push(new Fog(canvas));
+  card.addEventListener('click', () => {
+    if (place.href) { go(place.href); return; }
+    // not open yet: a little wobble (begun afresh on each press)
+    card.classList.remove('wobble');
+    void card.offsetWidth;
+    card.classList.add('wobble');
+  });
+  card.addEventListener('animationend', e => { if (e.animationName === 'l-wobble') card.classList.remove('wobble'); });
+}
+/** Go to a place. (For now an ordinary page change; the dive comes next.) */
+function go(href: string): void { location.href = href; }
 
 // ---------- the frame ----------
 let t = 0, last = performance.now(), lookT = 0;
@@ -171,6 +212,7 @@ function draw(dt: number): void {
   lean.x += (tx - lean.x) * k; lean.y += (ty - lean.y) * k;
   const ox = -lean.x * PAR, oy = -lean.y * PAR * 0.6;
 
+  for (const p of pictures) p.tick(dt);
   clouds.update(dt, t, calm);
   birds.update(dt, t, cursor);
   sky.step(t, lk, sun);
@@ -203,7 +245,7 @@ function frame(now: number): void {
 }
 draw(0);
 requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { sound.hidden(document.hidden); last = performance.now(); });
+document.addEventListener('visibilitychange', () => { sound.hidden(document.hidden); reef?.pause(document.hidden); last = performance.now(); });
 
 // for testing from the browser console
-Object.assign(window, { sky: { sky, clouds, birds, sound, get W() { return W; }, get H() { return H; }, draw } });
+Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, reef, get W() { return W; }, get H() { return H; }, draw } });

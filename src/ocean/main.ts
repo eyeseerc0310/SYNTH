@@ -22,6 +22,7 @@ import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
 import { PW, PH, paintPreviews, type Look } from './previews';
 import { pix } from '../shared/pix';
+import { CYCLE, REEF, SETTINGS_KEY, cyclePalette } from '../shared/shallows';
 
 // ---------- settings ----------
 type PixelSize = 'chunky' | 'medium' | 'fine';
@@ -55,9 +56,8 @@ const DEFAULTS: Settings = {
   sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
   scene: '', sceneSig: '', version: 3,
 };
-const CYCLE = 3;
 const SLEEPS = [0, 15, 30, 60, 90];
-const KEY = 'ocean.settings.v2';
+const KEY = SETTINGS_KEY;
 
 function load(): Settings {
   const s: Settings = { ...DEFAULTS, mix: { ...DEFAULT_MIX } };
@@ -156,7 +156,7 @@ showStatus();
 interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
 const PRESETS: Record<string, Preset | (() => Preset)> = {
   Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, melody: 45, chimes: 50, fish: 80, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0 } },
-  Reef: { intensity: 64, palette: 0, key: 2, pace: 55, mix: { waves: 55, music: 60, melody: 50, chimes: 60, fish: 100, coral: 100, plants: 70, jelly: 45, whale: 25, rain: 0 } },
+  Reef: { ...REEF, mix: { ...REEF.mix } },
   Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, melody: 35, chimes: 65, fish: 45, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0 } },
   Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, melody: 20, chimes: 45, fish: 35, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100 } },
   Shuffle: () => {
@@ -796,7 +796,7 @@ let pal = PALETTES[s.palette === CYCLE ? 0 : s.palette];
 let last = performance.now();
 
 /** Cycle: day → dusk → night → dusk → day…, three minutes each. */
-const paletteNow = () => (s.palette === CYCLE ? [0, 1, 2, 1][Math.floor(Date.now() / 180_000) % 4] : s.palette);
+const paletteNow = () => (s.palette === CYCLE ? cyclePalette() : s.palette);
 
 // The controls take their colours from the sea: as the palette glides, so do
 // they. Only what changed is written (most frames, nothing).
