@@ -325,6 +325,7 @@ const floatBar = $('float');
 const miniSlot = $('mini-panel');
 const sheetMQ = matchMedia('(max-width: 699px), (orientation: portrait) and (max-width: 1100px)');
 let mode: 'sheet' | 'side' = 'side';
+let clean = false;   // H: the clean screen (see below); only Play, Intensity and Volume come back when you move
 
 function sheetHeights(): Record<Sheet, number> {
   const H = window.innerHeight;
@@ -334,18 +335,18 @@ function sheetHeights(): Record<Sheet, number> {
 }
 function layout(): void {
   mode = sheetMQ.matches ? 'sheet' : 'side';
-  const away = mode === 'side' && !s.sideOpen;
+  const away = mode === 'side' && (!s.sideOpen || clean);
   body.classList.toggle('sheet', mode === 'sheet');
   body.classList.toggle('side', mode === 'side');
-  body.classList.toggle('side-open', mode === 'side' && s.sideOpen);
+  body.classList.toggle('side-open', mode === 'side' && s.sideOpen && !clean);
   body.classList.toggle('side-away', away);
   panel.classList.toggle('away', away);
   panel.inert = away;
   floatBar.inert = !away;
   edge.inert = !away;
   if (mode === 'sheet') {
-    panel.style.height = `${sheetHeights()[s.sheet]}px`;
-    panelBody.inert = s.sheet === 'peek';
+    panel.style.height = `${sheetHeights()[clean ? 'peek' : s.sheet]}px`;
+    panelBody.inert = clean || s.sheet === 'peek';
     grab.setAttribute('aria-expanded', String(s.sheet !== 'peek'));
     grab.setAttribute('aria-label', s.sheet === 'full' ? 'Fewer controls' : 'More controls');
   } else {
@@ -380,7 +381,9 @@ function setSide(open: boolean): void {
 // the sheet's handle: tap to go up a step (from the top, back down), drag to any height
 let drag: { id: number; y0: number; h0: number; y: number; t: number; v: number; moved: boolean } | null = null;
 let draggedAt = -1e9;
+const unClean = () => { if (clean) { s.sheet = 'peek'; setClean(false); } };
 grab.addEventListener('pointerdown', e => {
+  unClean();
   if (mode !== 'sheet' || (e.pointerType === 'mouse' && e.button !== 0)) return;
   drag = { id: e.pointerId, y0: e.clientY, h0: panel.getBoundingClientRect().height, y: e.clientY, t: e.timeStamp, v: 0, moved: false };
   try { grab.setPointerCapture(e.pointerId); } catch { /* already gone */ }
@@ -416,10 +419,12 @@ const letGo = (e: PointerEvent) => {
 grab.addEventListener('pointerup', letGo);
 grab.addEventListener('pointercancel', letGo);
 grab.addEventListener('click', () => {
+  unClean();
   if (performance.now() - draggedAt < 300) return;
   setSheet(s.sheet === 'peek' ? 'half' : s.sheet === 'half' ? 'full' : 'peek');
 });
 grab.addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') unClean();
   const i = SHEETS.indexOf(s.sheet);
   const j = e.key === 'ArrowUp' ? Math.min(2, i + 1) : e.key === 'ArrowDown' ? Math.max(0, i - 1) : -1;
   if (j < 0) return;
@@ -433,6 +438,7 @@ const autoHides = () => mode === 'side' && s.sideOpen && !s.pinned;
 pinBtn.addEventListener('click', () => { s.pinned = !s.pinned; layout(); save(); });
 $('hide').addEventListener('click', () => setSide(false));
 const bringBack = (e: MouseEvent) => {
+  setClean(false);
   setSide(true);
   if (e.detail === 0) pinBtn.focus();   // from the keyboard: carry on inside the panel
 };
@@ -618,7 +624,25 @@ let quietT = 0;
 function wake(): void {
   body.classList.remove('quiet');
   clearTimeout(quietT);
-  if (isFull()) quietT = window.setTimeout(() => body.classList.add('quiet'), 4000);
+  if (isFull() || clean) quietT = window.setTimeout(() => body.classList.add('quiet'), clean ? 3000 : 4000);
+}
+
+// ---------- clean screen (H) ----------
+// Everything steps aside, even the status. A move, a tap or a key brings back
+// just the small things (the top bar, and Play, Intensity and Volume), which
+// fade again after a few quiet seconds. H again, or opening the panel, ends it.
+function setClean(on: boolean): void {
+  if (clean === on) return;
+  clean = on;
+  body.classList.toggle('clean', on);
+  layout();
+  announce(on ? 'Controls hidden. Press H to bring them back.' : 'Controls back');
+  if (on) {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && a.closest('[inert]')) a.blur();
+    clearTimeout(quietT);
+    body.classList.add('quiet');
+  } else wake();
 }
 window.addEventListener('pointermove', wake, { passive: true });
 window.addEventListener('pointerdown', wake, { passive: true });
@@ -637,6 +661,8 @@ window.addEventListener('keydown', e => {
     if (!e.repeat) togglePause();
   } else if (e.code === 'KeyF' && !e.repeat && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
     toggleFull();
+  } else if (e.code === 'KeyH' && !e.repeat && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
+    setClean(!clean);
   } else if (e.key === 'Escape' && panel.contains(document.activeElement)) {
     // Escape from inside the controls puts them away
     if (mode === 'sheet' && s.sheet !== 'peek') { setSheet('peek'); grab.focus(); }
