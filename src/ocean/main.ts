@@ -16,7 +16,7 @@ import { OceanAudio, type OceanParams } from './audio';
 import { Tide, breath, swellPeriod } from './tide';
 import { EVENT_LAYER, LAYERS, LAYER_NAMES, amounts, type Layer, type Mix } from './life';
 import { KEYS } from './music';
-import { PALETTES, glide } from './palettes';
+import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
 import { pix } from '../ui/pix';
@@ -400,6 +400,25 @@ let last = performance.now();
 /** Cycle: day → dusk → night → dusk → day…, three minutes each. */
 const paletteNow = () => (s.palette === CYCLE ? [0, 1, 2, 1][Math.floor(Date.now() / 180_000) % 4] : s.palette);
 
+// The controls take their colours from the sea: as the palette glides, so do
+// they. Only what changed is written (most frames, nothing).
+const UI_VARS: [keyof Palette, string][] = [
+  ['uiLine', '--o-line'], ['uiText', '--o-text'], ['uiDim', '--o-dim'], ['uiAcc', '--o-acc'],
+  ['uiInk', '--o-ink'], ['uiFill', '--o-fill'], ['uiFillDim', '--o-fill-dim'],
+];
+const uiShown: Record<string, string> = {};
+const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+const rgb = (c: RGB) => `${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}`;
+function uiColours(p: Palette): void {
+  const root = document.documentElement.style;
+  const put = (name: string, v: string) => { if (uiShown[name] !== v) { uiShown[name] = v; root.setProperty(name, v); } };
+  const bg = rgb(p.uiBg);
+  put('--o-bg', bg);
+  for (const [key, name] of UI_VARS) put(name, `rgb(${rgb(p[key] as RGB)})`);
+  if (themeMeta && themeMeta.content !== `rgb(${bg})`) themeMeta.content = `rgb(${bg})`;
+}
+uiColours(pal);
+
 function draw(dt: number): void {
   const tide = audio.tide;
   const k = (tc: number) => 1 - Math.exp(-dt / tc);
@@ -418,6 +437,7 @@ function draw(dt: number): void {
   for (const L of LAYERS) mixS[L] += (s.mix[L] / 100 - mixS[L]) * k(0.8);
   amt = amounts(iS, mixS);
   pal = glide(pal, PALETTES[paletteNow()], k(s.palette === CYCLE ? 15 : 0.8));
+  uiColours(pal);
   const target = audio.level();
   lvl += (target - lvl) * k(target > lvl ? 0.08 : 0.5);
   // what the sound just did: the picture acts it out, the panel's lights blink
