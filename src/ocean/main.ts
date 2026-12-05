@@ -23,7 +23,7 @@ import { KEYS } from './music';
 import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
-import { PW, PH, paintPreviews, type Look } from './previews';
+import { paintPreviews, type Look } from './previews';
 import { pix } from '../shared/pix';
 import { CYCLE, REEF, SETTINGS_KEY, cyclePalette } from '../shared/shallows';
 import { OCEAN_HTML } from './markup';
@@ -63,7 +63,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     intensity: number; volume: number;   // 0–100
     mix: Mix;                            // each layer 0–100
     muted: Layer[];                      // layers you've silenced (their sliders keep their place)
-    solo: Layer[];                       // if any: only these are heard
     key: number;                         // index into KEYS
     pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
     palette: number;                     // index into PALETTES; 3 = cycle through them
@@ -80,7 +79,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
   const DEFAULTS: Settings = {
-    intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [], solo: [],
+    intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
     key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
     palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
     sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
@@ -100,7 +99,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
       const layers = (v: unknown) => (Array.isArray(v) ? LAYERS.filter(L => v.includes(L)) : []);
       s.muted = layers(saved.muted);
-      s.solo = layers(saved.solo).filter(L => !s.muted.includes(L));
       s.key = num(saved.key, 0, KEYS.length - 1);
       s.palette = num(saved.palette, 0, CYCLE);
       if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
@@ -120,9 +118,9 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const s = load();
   let saveT = 0;
   const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
-  /** A layer is heard unless it's muted, or other layers are soloed. */
-  const heard = (L: Layer) => !s.muted.includes(L) && (!s.solo.length || s.solo.includes(L));
-  /** What each layer is really set to, after mute and solo (0–1). */
+  /** A layer is heard unless it's muted. */
+  const heard = (L: Layer) => !s.muted.includes(L);
+  /** What each layer is really set to, after mute (0–1). */
   const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, heard(L) ? s.mix[L] / 100 : 0])) as Mix;
   const params = (): OceanParams => ({
     intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
@@ -149,12 +147,44 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     full: pix(['XX...XX', 'X.....X', '.......', '.......', '.......', 'X.....X', 'XX...XX']),
     unfull: pix(['.X...X.', 'XX...XX', '.......', '.......', '.......', 'XX...XX', '.X...X.']),
     vol: pix(['...X...', '..XX.X.', 'XXXX..X', 'XXXX..X', 'XXXX..X', '..XX.X.', '...X...']),
+    mute: pix(['...X...', '..XX...', 'XXXXX.X', 'XXXX.X.', 'XXXXX.X', '..XX...', '...X...']),
+    bars: pix(['....XX..', '....XX..', 'XX..XX..', 'XX..XX.X', 'XX..XX.X', 'XX.XXX.X', 'XX.XXX.X']),
     pin: pix(['.XXXXX.', '..XXX..', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...']),
     hide: pix(['XX..X..', '.XX..X.', '..XX..X', '.XX..X.', 'XX..X..']),
   };
   $('back').innerHTML = `${ICON.back}<span>BACK</span>`;
   $('pin').innerHTML = ICON.pin;
   $('hide').innerHTML = ICON.hide;
+  $('panel').querySelector('.o-side-title')!.insertAdjacentHTML('beforebegin', `<i class="o-side-icon">${ICON.bars}</i>`);
+  // leafy sprigs on three of the panel's corners (just for looks)
+  {
+    const SPRIG = [
+      '......HL..........',
+      '....HLLG...HL.....',
+      '...LLGGD..LLGD....',
+      '..LGGDD.SSGGD.....',
+      '..GGD.SS..DD..HL..',
+      '...D.SS.......LGG.',
+      '....SS.....SSSGGD.',
+      '...SS.....S...DD..',
+      '..LS.HL..S........',
+      '.HLS.LGG..........',
+      'LLGSGGD...........',
+      'LGGS.D............',
+      '.GDS..............',
+      '..DS..............',
+      '...S..............',
+      '.HSS..............',
+      'LLGD..............',
+      'LGGD..............',
+      '.DD...............',
+    ];
+    const GREEN = { H: 'fill="#d7f59a"', L: 'fill="#8fd06a"', G: 'fill="#4f9a4a"', D: 'fill="#2d6438"', S: 'fill="#3d5a2e"' };
+    const flipX = (r: string[]) => r.map(l => [...l].reverse().join(''));
+    const flipY = (r: string[]) => [...r].reverse();
+    const corners: [string, string[]][] = [['tl', SPRIG], ['bl', flipY(SPRIG)], ['br', flipX(flipY(SPRIG))]];
+    $('panel').insertAdjacentHTML('beforeend', corners.map(([c, r]) => `<i class="o-sprig ${c}" aria-hidden="true">${pix(r, GREEN)}</i>`).join(''));
+  }
 
   // ---------- the panel ----------
   const controls = $('controls');
@@ -186,7 +216,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     // a preset brings its own colours, unless you've chosen to cycle through them
     Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
     s.muted = [];   // a preset is the whole scene: everything in it is heard
-    s.solo = [];
     s.scene = name;
     s.sceneSig = sceneSig();
     refreshAll();
@@ -212,8 +241,16 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   presetRow.className = 'o-presets';
   const tiles: [string, HTMLButtonElement][] = [];
   const jobs = new Map<string, HTMLCanvasElement[]>();
-  for (const name of Object.keys(PRESETS)) {
-    const { b, pic } = tile(name, PW, PH);
+  // the panel shows four of them (Storm is one of the ways to start; Shuffle is kept for later)
+  /** A thin line between sections, a small diamond at each end. */
+  const rule = () => { const r = document.createElement('div'); r.className = 'o-rule'; r.setAttribute('aria-hidden', 'true'); return r; };
+  controls.appendChild(rule());
+  const presetHead = document.createElement('h2');
+  presetHead.className = 'o-head';
+  presetHead.textContent = 'Presets';
+  controls.appendChild(presetHead);
+  for (const name of ['Lagoon', 'Reef', 'Night', 'Clear']) {
+    const { b, pic } = tile(name, 72, 54);
     b.title = name === 'Clear' ? 'Clear: everything at zero, just sand and rocks. Then add things back.'
       : name === 'Shuffle' ? 'Shuffle: a new sea, picked at random' : `${name}: set every layer at once`;
     b.addEventListener('click', () => applyPreset(name));
@@ -237,17 +274,13 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     b.title = `Start in ${name}`;
     b.addEventListener('click', () => { applyPreset(name); start(); });
     moods.appendChild(b);
-    if (pic) jobs.get(name)?.push(pic);
+    if (pic) jobs.set(name, [...(jobs.get(name) ?? []), pic]);
   }
   paintPreviews([...jobs].map(([name, into]) => ({ look: lookOf(name)!, into })));
 
-  // Play, Intensity and Volume: always to hand. There are two of these rows,
-  // one at the top of the panel and one in the floating bar (shown while the
-  // side panel is away); both show the same settings.
-  const STAGES = ['CALM', 'SWELL', 'GLOW', 'STORM'];
-  const STAGE_MID = [10, 35, 65, 90];   // where each stage's name sits along the bar
-  const stageAt = (v: number) => (v < 20 ? 0 : v < 50 ? 1 : v < 80 ? 2 : 3);
-  const stageOf = (v: number) => STAGES[stageAt(v)];
+  // Play, Intensity and Volume: always to hand, at the top of the panel.
+  // The speaker mutes (the volume goes to nothing) and unmutes (back to where it was).
+  let unmuteTo = 80;
   interface Mini { el: HTMLElement; play: HTMLButtonElement; refresh(): void }
   const minis: Mini[] = [];
   const refreshMinis = () => minis.forEach(m => m.refresh());
@@ -255,18 +288,24 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     const el = document.createElement('div');
     el.className = 'o-mini';
     el.innerHTML = `<span class="o-mini-top" aria-hidden="true"><span class="o-label">Intensity</span><span class="o-val"></span></span>
-      <button class="px-btn icon o-play" type="button"></button><span class="o-vol"><i>${ICON.vol}</i></span>
-      <span class="o-stages" aria-hidden="true">${STAGES.map((n, i) => `<i style="left:calc(7px + ${STAGE_MID[i] / 100} * (100% - 14px))">${n.toLowerCase()}</i>`).join('')}</span>`;
-    const inten = slider({ label: 'Intensity', bare: true, master: true, ticks: [20, 50, 80], show: v => `${v} · ${stageOf(v)}`,
+      <button class="px-btn icon o-play" type="button"></button><span class="o-vol"><button class="o-spk" type="button"></button></span>`;
+    const inten = slider({ label: 'Intensity', bare: true, master: true,
       get: () => s.intensity, set: v => { s.intensity = v; changed(); refreshMinis(); } });
     const vol = slider({ label: 'Volume', bare: true, get: () => s.volume, set: v => { s.volume = v; changed(); refreshMinis(); } });
     inten.el.classList.add('o-int');
     el.querySelector('.o-play')!.after(inten.el);
     el.querySelector('.o-vol')!.appendChild(vol.el);
     const val = el.querySelector('.o-mini-top .o-val')!;
-    const names = [...el.querySelectorAll('.o-stages i')];
     const play = el.querySelector<HTMLButtonElement>('.o-play')!;
     play.addEventListener('click', () => togglePause());
+    const spk = el.querySelector<HTMLButtonElement>('.o-spk')!;
+    spk.addEventListener('click', () => {
+      if (s.volume > 0) { unmuteTo = s.volume; s.volume = 0; } else s.volume = unmuteTo || 80;
+      changed();
+      refreshMinis();
+      announce(s.volume ? 'Sound on' : 'Muted');
+    });
+    let spkOff: boolean | null = null;
     slot.appendChild(el);
     const m: Mini = {
       el, play,
@@ -275,7 +314,14 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
         vol.refresh();
         const v = String(s.intensity);
         if (val.textContent !== v) val.textContent = v;
-        names.forEach((n, i) => n.classList.toggle('on', i === stageAt(s.intensity)));
+        const off = s.volume === 0;
+        if (off !== spkOff) {
+          spkOff = off;
+          spk.innerHTML = off ? ICON.mute : ICON.vol;
+          spk.setAttribute('aria-label', off ? 'Unmute' : 'Mute');
+          spk.title = off ? 'Unmute' : 'Mute';
+          spk.setAttribute('aria-pressed', String(off));
+        }
       },
     };
     minis.push(m);
@@ -285,28 +331,23 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   makeMini($('mini-panel')).play.id = 'pause';
 
-  const TAB_ICON = {
-    mix: pix(['.X..X..X.', '.X..X.XXX', 'XXX.X..X.', '.X..X..X.', '.X.XXX.X.', '.X..X..X.', '.X..X..X.']),   // faders
-    sound: pix(['..XXXXX', '..X...X', '..X...X', '..X...X', 'XXX.XXX', 'XXX.XXX']),                            // two notes
-    look: pix(['..XXXXX..', '.X..X..X.', 'X..XXX..X', '.X..X..X.', '..XXXXX..']),                                // an eye
-  };
-  const tabBar = tabs<Tab>([{ value: 'mix', text: 'Mix', icon: TAB_ICON.mix }, { value: 'sound', text: 'Sound', icon: TAB_ICON.sound }, { value: 'look', text: 'Look', icon: TAB_ICON.look }], () => s.tab, v => { s.tab = v; save(); });
+  const tabBar = tabs<Tab>([{ value: 'mix', text: 'Layers' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], () => s.tab, v => { s.tab = v; save(); });
+  controls.appendChild(rule());
   controls.appendChild(tabBar.bar);
   for (const pane of Object.values(tabBar.panes)) controls.appendChild(pane);
   refreshers.push(tabBar.refresh);
 
-  // MIX: one slider per layer, each with a light that blinks when the layer plays
+  // LAYERS: one slider per layer, each with a light that blinks when the layer plays
   const LED: Record<Layer, string> = {
     waves: '#9fe3ff', music: '#c9a7ff', melody: '#ffd27a', chimes: '#fff3b0', fish: '#ff9a5a',
     coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff',
   };
-  // Each row: its light (tap to mute: the light goes hollow), the name, the
-  // slider, and S (solo: hear only the soloed layers). A muted or soloed-out
-  // layer fades away in sound and picture alike; its slider keeps its place.
-  // A layer is one of normal, muted or soloed.
+  // Each row: its light (tap to mute: the light goes hollow), the name and the
+  // slider. A muted layer fades away in sound and picture alike; its slider
+  // keeps its place.
   const layerSliders = {} as Record<Layer, Slider>;
   const toggle = (list: Layer[], L: Layer) => (list.includes(L) ? list.filter(x => x !== L) : [...list, L]);
-  const rowOf = {} as Record<Layer, { row: HTMLElement; mute: HTMLButtonElement; solo: HTMLButtonElement }>;
+  const rowOf = {} as Record<Layer, { row: HTMLElement; mute: HTMLButtonElement }>;
   for (const L of LAYERS) {
     const name = LAYER_NAMES[L];
     const sl = add(tabBar.panes.mix, slider({ label: name, compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
@@ -320,22 +361,13 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     mute.title = `Mute ${name}`;
     mute.appendChild(row.querySelector('.o-led')!);
     row.prepend(mute);
-    const solo = document.createElement('button');
-    solo.type = 'button';
-    solo.className = 'o-solo';
-    solo.textContent = 'S';
-    solo.setAttribute('aria-label', `Solo ${name}`);
-    solo.title = `Solo ${name}: hear only this`;
-    row.appendChild(solo);
-    mute.addEventListener('click', () => { s.muted = toggle(s.muted, L); s.solo = s.solo.filter(x => x !== L); showLayers(); changed(); });
-    solo.addEventListener('click', () => { s.solo = toggle(s.solo, L); s.muted = s.muted.filter(x => x !== L); showLayers(); changed(); });
-    rowOf[L] = { row, mute, solo };
+    mute.addEventListener('click', () => { s.muted = toggle(s.muted, L); showLayers(); changed(); });
+    rowOf[L] = { row, mute };
   }
   function showLayers(): void {
     for (const L of LAYERS) {
-      const { row, mute, solo } = rowOf[L];
+      const { row, mute } = rowOf[L];
       mute.setAttribute('aria-pressed', String(s.muted.includes(L)));
-      solo.setAttribute('aria-pressed', String(s.solo.includes(L)));
       row.classList.toggle('dim', !heard(L));
     }
   }
@@ -343,7 +375,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   showLayers();
   const mixHint = document.createElement('p');
   mixHint.className = 'o-hint-row';
-  mixHint.textContent = 'Bright part = what you hear now; Intensity brings each layer in. Tap a light to mute a layer, S to hear it on its own.';
+  mixHint.textContent = 'Bright part = what you hear now; Intensity brings each layer in. Tap a square to mute that layer.';
   tabBar.panes.mix.appendChild(mixHint);
 
   // SOUND
