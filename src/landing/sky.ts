@@ -1,10 +1,11 @@
 // sky.ts — the sky behind everything: its colours through the day (following
 // the visitor's clock), the sun (or moon) and its glow, faint rays of light,
 // and stars at night. The colours come in a few keyframes and glide between
-// them; everything is ordered-dithered to a few levels per channel so it
-// reads as pixel art, like SHALLOWS.
+// them. Like pixel-art skies it is drawn in flat bands, top to horizon, with
+// a thin checker seam where one band meets the next; the sun's glow is a
+// few flat rings the same way.
 
-import { BAYER, hash } from '../ocean/noise';
+import { hash } from '../ocean/noise';
 
 export type RGB = [number, number, number];
 
@@ -28,9 +29,9 @@ const KEYS: [number, SkyLook][] = [
   [0, NIGHT],
   [4.5, NIGHT],
   [6, look('#34477e', '#8a7cae', '#f1a98a', '#ffd6a6', 0.6, ['#ffdcc8', '#dcaab2', '#9e82a0', '#6c6488'], '#2a2238', 0.15, 0.4)],
-  [8, look('#5b9cd4', '#90c3e6', '#dcedf0', '#fff6d8', 0.5, ['#ffffff', '#e8eef4', '#bfcde0', '#98abc4'], '#26304a', 0, 0.55)],
-  [13, look('#4c91d2', '#86bfea', '#cbe7f2', '#fffbe8', 0.42, ['#ffffff', '#eef3f8', '#c6d4e2', '#a0b3ca'], '#243048', 0, 0.45)],
-  [16.5, look('#5590cc', '#9cc2e0', '#e8e4cc', '#fff4c4', 0.55, ['#fffaf0', '#f0e8de', '#c8c4cc', '#9ea4ba'], '#262c40', 0, 0.6)],
+  [8, look('#5596da', '#8fc0ee', '#d6eaf4', '#fff6d8', 0.5, ['#fbfcff', '#e2ecf8', '#bfd0ea', '#94a6c6'], '#26304a', 0, 0.55)],
+  [13, look('#3d82d6', '#7fb6f2', '#bfdcf6', '#fffbe8', 0.42, ['#f6f9ff', '#dde9fb', '#b9cdee', '#8e9fc4'], '#243048', 0, 0.45)],
+  [16.5, look('#1f52aa', '#3a8ed6', '#9cd2ec', '#fff4c4', 0.5, ['#fff3c8', '#fad2a8', '#e2a6b6', '#a68abe'], '#1c2440', 0, 0.55)],
   [18.2, look('#5a86c2', '#e2ae7c', '#ffd08a', '#fff0b4', 0.85, ['#fff0c8', '#f2c48e', '#c98f78', '#8c6c7a'], '#2c2030', 0, 0.85)],
   [19.6, look('#2a3a76', '#8a5a8a', '#f08e68', '#ffb070', 0.55, ['#f8b294', '#ba7890', '#70547e', '#4a3c66'], '#1a1428', 0.3, 0.3)],
   [21, NIGHT],
@@ -67,9 +68,6 @@ export function sunAt(hour: number): { x: number; y: number; up: number; moon: b
   return { x: 0.85 - 0.7 * n, y: 0.5 - 0.32 * Math.sin(Math.PI * Math.min(1, n)), up: 0, moon: true };
 }
 
-/** Quantise a channel to 18 levels with an ordered dither (the pixel-art gradient). */
-const STEP = 255 / 17;
-const q = (v: number, b: number) => { const s = Math.floor(v / STEP + b) * STEP; return s < 0 ? 0 : s > 255 ? 255 : s | 0; };
 const pack = (r: number, g: number, b: number) => (0xff000000 | (b << 16) | (g << 8) | r) | 0;
 
 /**
@@ -110,27 +108,31 @@ export class Sky {
     const { W, H, lk, sun, next } = this;
     const sx = sun.x * W, sy = sun.y * H, R = Math.max(W, H);
     const glowR = (0.18 + 0.45 * lk.glow) * R, rays = lk.rays * (sun.moon ? 0 : 0.5 + 0.5 * sun.up), rot = this.t * 0.01;
-    const discR = sun.moon ? 3.2 : 5.2;
+    const discR = sun.moon ? 3.2 : 5.2, glowA = sun.moon ? 0.15 : 0.55 * lk.glow + 0.15;
+    const NB = Math.max(8, Math.round(H / 11));   // bands down the sky, each about 11 pixels tall
     for (let y = y0; y < y1; y++) {
-      const v = y / (H - 1);
-      // top → middle → low over the height (the low colour near the horizon)
-      const base = v < 0.55 ? mixC(lk.top, lk.mid, smooth(v / 0.55)) : mixC(lk.mid, lk.low, smooth((v - 0.55) / 0.45));
       for (let x = 0; x < W; x++) {
+        const chk = (x + y) & 1;
+        // which band: the lower edge of each band is a checker seam into the next
+        const bv = (y / (H - 1)) * NB, bi = Math.floor(bv) + (bv - Math.floor(bv) > 0.82 && chk ? 1 : 0);
+        const v = Math.min(1, (bi + 0.5) / NB);
+        const base = v < 0.55 ? mixC(lk.top, lk.mid, smooth(v / 0.55)) : mixC(lk.mid, lk.low, smooth((v - 0.55) / 0.45));
+        // the glow round the sun and faint rays fanning out from it, in flat rings
         const dx = x - sx, dy = y - sy, d = Math.sqrt(dx * dx + dy * dy);
-        let r = base[0], g = base[1], b = base[2];
-        // the glow round the sun, and faint rays fanning out from it
-        let k = Math.exp(-(d * d) / (glowR * glowR)) * (sun.moon ? 0.25 : 0.55 * lk.glow + 0.15);
+        let k = Math.exp(-(d * d) / (glowR * glowR)) * glowA;
         if (rays > 0 && d > discR) {
           const a = Math.atan2(dy, dx);
           const band = Math.max(0, Math.sin(a * 9 + rot) * Math.sin(a * 4 - rot * 1.3 + 1));
           k += band * band * rays * 0.16 * Math.exp(-d / (0.55 * R));
         }
-        // the disc itself
+        const kv = k / 0.07, ki = Math.floor(kv) + (kv - Math.floor(kv) > 0.75 && !chk ? 1 : 0);
+        k = ki * 0.07;
+        // the disc itself, with a ring of light round it
         if (d < discR) k = 1;
-        else if (d < discR + 1.2) k = Math.max(k, 0.75);
+        else if (d < discR + 1.2) k = Math.max(k, 0.7);
+        let r = base[0], g = base[1], b = base[2];
         if (k > 0) { r += (lk.sun[0] - r) * k; g += (lk.sun[1] - g) * k; b += (lk.sun[2] - b) * k; }
-        const bay = BAYER[((y & 3) << 2) | (x & 3)];
-        next[y * W + x] = pack(q(r, bay), q(g, bay), q(b, bay));
+        next[y * W + x] = pack(r | 0, g | 0, b | 0);
       }
     }
   }

@@ -11,8 +11,9 @@
 // blows the clouds along. The first click, tap or key press starts the sound.
 //
 // Two canvases, both low-resolution and scaled up crisp: the sky with the far
-// and middle clouds and the birds behind the page's content, and the nearest
-// clouds in front of it (they never take clicks).
+// and middle clouds, the bank of cloud along the bottom and the birds behind
+// the page's content, and the nearest clouds in front of it (they never take
+// clicks).
 
 import './landing.css';
 import { pix } from '../shared/pix';
@@ -179,12 +180,13 @@ function draw(dt: number): void {
   clouds.draw(px, 0, ox, oy);
   birds.draw(px, false, lk.bird, lk.mid, ox, oy);
   clouds.draw(px, 1, ox, oy);
+  clouds.draw(px, 2, ox, oy);
   clouds.drawPuffs(px);
   birds.draw(px, true, lk.bird, lk.mid, ox, oy);
   gb.putImageData(img, 0, 0);
 
   pxF.fill(0);
-  clouds.draw(pxF, 2, ox, oy);
+  clouds.draw(pxF, 3, ox, oy);
   gf.putImageData(imgF, 0, 0);
 
   const b = birds.any();
