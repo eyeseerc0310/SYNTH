@@ -47,7 +47,7 @@ export interface Sprite {
   lift: number;           // how far its shadow falls (it stands this tall): 1–3
   // worked out when first drawn: the pixels it covers, and its shadow at the last growth drawn
   cells?: Int32Array;
-  shadow?: { g: number; k: number; at: Int32Array; dark: Float32Array };
+  shadow?: { g: number; k: number; o: number; at: Int32Array; dark: Float32Array };
 }
 
 /** The pixels a sprite covers (as grid indices), worked out once. */
@@ -89,30 +89,39 @@ function bud(sp: Sprite): void {
 }
 
 /**
- * Its shadow on the sand: down and to the right, softer further out. Draw
- * every shadow before any sprite. (Worked out again only when the growth
- * has moved on a step; a grown sprite's shadow is worked out once.)
+ * Its shadow on the sand: down and to the right, softer further out; and,
+ * by `o` (0–1: in daylight, against the bright sand), a darker pixel all
+ * round its edge, lighter on the lit top-left side. Draw every shadow before
+ * any sprite. (Worked out again only when the growth has moved on a step, or
+ * the light has changed by a step; a grown sprite's shadow is worked out once.)
  */
-export function drawShadow(p: Paint, s: Sprite, x: number, y: number, g: number, k = 1): void {
+export function drawShadow(p: Paint, s: Sprite, x: number, y: number, g: number, k = 1, o = 0): void {
   const { w, h, cx, cy, birth, lift } = s;
   g = g >= 1 ? 1 : Math.round(g * 30) / 30; // while it grows, the shadow keeps up in small steps
+  o = Math.round(o * 10) / 10;
+  const W2 = w + lift + 1; // the shadow's grid: one pixel more on the left and at the top, for the edge
   let sh = s.shadow;
-  if (!sh || sh.g !== g || sh.k !== k) {
+  if (!sh || sh.g !== g || sh.k !== k || sh.o !== o) {
     const on = (i: number, j: number) => i >= 0 && j >= 0 && i < w && j < h && birth[j * w + i] <= g;
     const at: number[] = [], dark: number[] = [];
-    for (let j = 0; j < h + lift; j++) {
-      for (let i = 0; i < w + lift; i++) {
+    for (let j = -1; j < h + lift; j++) {
+      for (let i = -1; i < w + lift; i++) {
         if (on(i, j)) continue;
         // straight down-right of the sprite: darker the closer; to the side: a soft edge
         let d = 0;
         for (let q = 1; q <= lift && !d; q++) if (on(i - q, j - q)) d = lift > 2 ? 0.4 : 0.34 - (q - 1) * 0.06;
         if (!d && (on(i - 1, j) || on(i, j - 1))) d = 0.14;
-        if (d) { at.push(j * (w + lift) + i); dark.push(1 - d * k); }
+        // the edge: below and right of the sprite at least this dark, above and left a little less
+        if (o > 0) {
+          if (on(i - 1, j) || on(i, j - 1)) d = Math.max(d, 0.32 * o);
+          else if (on(i + 1, j) || on(i, j + 1)) d = Math.max(d, 0.2 * o);
+        }
+        if (d) { at.push((j + 1) * W2 + i + 1); dark.push(1 - d * k); }
       }
     }
-    sh = s.shadow = { g, k, at: Int32Array.from(at), dark: Float32Array.from(dark) };
+    sh = s.shadow = { g, k, o, at: Int32Array.from(at), dark: Float32Array.from(dark) };
   }
-  const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy, W2 = w + lift;
+  const x0 = Math.round(x) - cx - 1, y0 = Math.round(y) - cy - 1;
   for (let n = 0; n < sh.at.length; n++) {
     const a = sh.at[n], j = (a / W2) | 0;
     p.darken(x0 + a - j * W2, y0 + j, sh.dark[n]);
