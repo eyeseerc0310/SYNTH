@@ -1,48 +1,78 @@
 // main.ts (ocean) — wires the page together: the settings panel, the Start
-// button, pause and fullscreen, and the frame loop that keeps the picture in
-// step with the sound.
+// button, pause and fullscreen, the sleep timer, and the frame loop that keeps
+// the picture in step with the sound.
 //
 // CLOCKS. The picture runs on "scene time". Before Start it simply follows
 // the screen's clock. Once the sound runs, scene time follows the audio clock
 // (audio time + offset), because that's what the sound is scheduled on: the
 // swell you hear and the swell you see come from the same function of the
-// same time. Pausing eases the picture's speed down to a stop; resuming picks
-// the audio clock up from wherever the picture stopped.
+// same time, and every event the sound queues (a school turning, a bubble, a
+// lightning flash) is acted out at its moment. Pausing eases the picture's
+// speed down to a stop; resuming picks the audio clock up from wherever the
+// picture stopped.
 
 import '../styles/ocean.css';
-import { OceanAudio, Tide, breath, swellPeriod, type OceanParams } from './audio';
+import { OceanAudio, type OceanParams } from './audio';
+import { Tide, breath, swellPeriod } from './tide';
+import { EVENT_LAYER, LAYERS, LAYER_NAMES, amounts, type Layer, type Mix } from './life';
+import { KEYS } from './music';
 import { PALETTES, glide } from './palettes';
-import { Scene } from './scene';
+import { Scene, type Frame } from './scene';
+import { choice, slider, tabs, type Slider } from './ui';
 import { pix } from '../ui/pix';
 
 // ---------- settings ----------
 type PixelSize = 'chunky' | 'medium' | 'fine';
+type Tab = 'mix' | 'sound' | 'look';
 interface Settings {
-  intensity: number; noiseVol: number; noiseTone: number; musicVol: number;
-  chimeFreq: number; waveSpeed: number; reverb: number;  // all 0–100
-  palette: number;   // index into PALETTES
+  intensity: number; volume: number;   // 0–100
+  mix: Mix;                            // each layer 0–100
+  key: number;                         // index into KEYS
+  pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
+  palette: number;                     // index into PALETTES; 3 = cycle through them
   pixel: PixelSize;
+  waveSpeed: number; current: number;  // 0–100
+  sleep: number;                       // minutes, 0 = off
   panelOpen: boolean;
+  tab: Tab;
 }
+const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
 const DEFAULTS: Settings = {
-  intensity: 55, noiseVol: 70, noiseTone: 40, musicVol: 70, chimeFreq: 50, waveSpeed: 40, reverb: 60,
-  palette: 0, pixel: 'medium', panelOpen: window.innerWidth >= 700,
+  intensity: 55, volume: 80, mix: { ...DEFAULT_MIX },
+  key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
+  palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
+  sleep: 0, panelOpen: window.innerWidth >= 700, tab: 'mix',
 };
-const KEY = 'ocean.settings';
+const CYCLE = 3;
+const SLEEPS = [0, 15, 30, 60, 90];
+const KEY = 'ocean.settings.v2';
+
 function load(): Settings {
+  const s: Settings = { ...DEFAULTS, mix: { ...DEFAULT_MIX } };
   try {
-    const s = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } as Settings;
-    s.palette = Math.min(PALETTES.length - 1, Math.max(0, Math.round(Number(s.palette)) || 0));
-    if (!['chunky', 'medium', 'fine'].includes(s.pixel)) s.pixel = 'medium';
-    return s;
-  } catch { return { ...DEFAULTS }; }
+    // the first version's settings carry over where they still mean the same thing
+    const old = JSON.parse(localStorage.getItem('ocean.settings') ?? '{}');
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { intensity: old.intensity, noiseTone: old.noiseTone, reverb: old.reverb, waveSpeed: old.waveSpeed, palette: old.palette, pixel: old.pixel, panelOpen: old.panelOpen };
+    const num = (v: unknown, d: number, max = 100) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : d);
+    for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed', 'current'] as const) s[k] = num(saved[k], DEFAULTS[k]);
+    for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
+    s.key = num(saved.key, 0, KEYS.length - 1);
+    s.palette = num(saved.palette, 0, CYCLE);
+    if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
+    if (SLEEPS.includes(saved.sleep)) s.sleep = saved.sleep;
+    if (typeof saved.panelOpen === 'boolean') s.panelOpen = saved.panelOpen;
+    if (['mix', 'sound', 'look'].includes(saved.tab)) s.tab = saved.tab;
+  } catch { /* private mode, or nothing saved yet */ }
+  return s;
 }
 const s = load();
 let saveT = 0;
 const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
+const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, s.mix[L] / 100])) as Mix;
 const params = (): OceanParams => ({
-  intensity: s.intensity / 100, noiseVol: s.noiseVol / 100, noiseTone: s.noiseTone / 100,
-  musicVol: s.musicVol / 100, chimeFreq: s.chimeFreq / 100, waveSpeed: s.waveSpeed / 100, reverb: s.reverb / 100,
+  intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
+  noiseTone: s.noiseTone / 100, reverb: s.reverb / 100, echo: s.echo / 100,
+  waveSpeed: s.waveSpeed / 100, key: s.key, pace: s.pace / 100,
 });
 
 // ---------- the pieces ----------
@@ -53,6 +83,8 @@ const scene = new Scene();
 const audio = new OceanAudio(params());
 audio.set(params());
 const body = document.body;
+/** Something changed: the sound glides to it, and it's remembered. */
+const changed = () => { audio.set(params()); save(); };
 
 // pixel icons
 const ICON = {
@@ -67,71 +99,84 @@ $('back').innerHTML = `${ICON.back}<span>SYNTH</span>`;
 document.querySelector('.o-chev')!.innerHTML = ICON.chev;
 
 // ---------- the panel ----------
-const STAGES = ['CALM', 'SWELL', 'GLOW', 'STORM'];
-const stageOf = (v: number) => STAGES[v < 20 ? 0 : v < 50 ? 1 : v < 80 ? 2 : 3];
-type SliderKey = 'intensity' | 'noiseVol' | 'noiseTone' | 'musicVol' | 'chimeFreq' | 'waveSpeed' | 'reverb';
-const SLIDERS: { key: SliderKey; label: string; ends?: [string, string] }[] = [
-  { key: 'intensity', label: 'Intensity' },
-  { key: 'noiseVol', label: 'Noise volume' },
-  { key: 'noiseTone', label: 'Noise tone', ends: ['dark', 'bright'] },
-  { key: 'musicVol', label: 'Music volume' },
-  { key: 'chimeFreq', label: 'Chimes', ends: ['rare', 'often'] },
-  { key: 'waveSpeed', label: 'Wave speed', ends: ['slow', 'fast'] },
-  { key: 'reverb', label: 'Reverb' },
-];
 const controls = $('controls');
 const refreshers: (() => void)[] = [];
+const add = <C extends { el: HTMLElement; refresh(): void }>(parent: HTMLElement, c: C): C => { parent.appendChild(c.el); refreshers.push(c.refresh); return c; };
+const refreshAll = () => refreshers.forEach(f => f());
 
-for (const d of SLIDERS) {
-  const row = document.createElement('label');
-  row.className = `o-row${d.key === 'intensity' ? ' master' : ''}`;
-  row.innerHTML = `<span class="o-label">${d.label}</span><output></output>
-    <input class="o-range" type="range" min="0" max="100" step="1">
-    ${d.ends ? `<span class="o-ends"><i>${d.ends[0]}</i><i>${d.ends[1]}</i></span>` : ''}`;
-  const input = row.querySelector('input')!;
-  const out = row.querySelector('output')!;
-  const show = () => {
-    const v = s[d.key];
-    input.value = String(v);
-    input.style.setProperty('--v', `${v}%`);
-    out.textContent = d.key === 'intensity' ? `${v} · ${stageOf(v)}` : String(v);
-  };
-  input.addEventListener('input', () => {
-    s[d.key] = Number(input.value);
-    show();
-    audio.set(params());   // the sound glides to the new value
-    save();
+// presets: a whole scene at once
+interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
+const PRESETS: Record<string, Preset | (() => Preset)> = {
+  Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, melody: 45, chimes: 50, fish: 80, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0 } },
+  Reef: { intensity: 64, palette: 0, key: 2, pace: 55, mix: { waves: 55, music: 60, melody: 50, chimes: 60, fish: 100, coral: 100, plants: 70, jelly: 45, whale: 25, rain: 0 } },
+  Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, melody: 35, chimes: 65, fish: 45, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0 } },
+  Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, melody: 20, chimes: 45, fish: 35, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100 } },
+  Shuffle: () => {
+    const r = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
+    const m = Object.fromEntries(LAYERS.map(L => [L, Math.random() < 0.15 ? 0 : r(25, 100)])) as Mix;
+    m.rain = Math.random() < 0.6 ? 0 : r(30, 90);
+    return { intensity: r(35, 85), palette: r(0, 2), key: r(0, KEYS.length - 1), pace: r(20, 80), mix: m };
+  },
+  Clear: () => ({ intensity: s.intensity, palette: s.palette, key: s.key, pace: s.pace, mix: Object.fromEntries(LAYERS.map(L => [L, 0])) as Mix }),
+};
+const presetRow = document.createElement('div');
+presetRow.className = 'o-presets';
+for (const [name, p] of Object.entries(PRESETS)) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = name;
+  b.title = name === 'Clear' ? 'Everything at zero: just sand and rocks. Then add things back.' : `${name}: set every layer at once`;
+  b.addEventListener('click', () => {
+    const v = typeof p === 'function' ? p() : p;
+    Object.assign(s, { intensity: v.intensity, palette: v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+    refreshAll();
+    changed();
   });
-  refreshers.push(show);
-  controls.appendChild(row);
+  presetRow.appendChild(b);
 }
+controls.appendChild(presetRow);
 
-function choice<T extends string | number>(label: string, options: { value: T; text: string }[], get: () => T, set: (v: T) => void): void {
-  const row = document.createElement('div');
-  row.className = 'o-row';
-  row.innerHTML = `<span class="o-label">${label}</span><div class="o-seg" role="radiogroup" aria-label="${label}"></div>`;
-  const seg = row.querySelector('.o-seg')!;
-  const buttons = options.map(o => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = o.text;
-    b.setAttribute('role', 'radio');
-    b.addEventListener('click', () => { set(o.value); save(); refresh(); });
-    seg.appendChild(b);
-    return b;
-  });
-  const refresh = () => buttons.forEach((b, i) => {
-    const on = options[i].value === get();
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', String(on));
-  });
-  refreshers.push(refresh);
-  controls.appendChild(row);
+// the two that are always there
+const STAGES = ['CALM', 'SWELL', 'GLOW', 'STORM'];
+const stageOf = (v: number) => STAGES[v < 20 ? 0 : v < 50 ? 1 : v < 80 ? 2 : 3];
+add(controls, slider({ label: 'Intensity', master: true, get: () => s.intensity, set: v => { s.intensity = v; changed(); }, show: v => `${v} · ${stageOf(v)}` }));
+add(controls, slider({ label: 'Volume', compact: true, get: () => s.volume, set: v => { s.volume = v; changed(); } }));
+
+const tabBar = tabs<Tab>([{ value: 'mix', text: 'Mix' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], () => s.tab, v => { s.tab = v; save(); });
+controls.appendChild(tabBar.bar);
+for (const pane of Object.values(tabBar.panes)) controls.appendChild(pane);
+refreshers.push(tabBar.refresh);
+
+// MIX: one slider per layer, each with a light that blinks when the layer plays
+const LED: Record<Layer, string> = {
+  waves: '#9fe3ff', music: '#c9a7ff', melody: '#ffd27a', chimes: '#fff3b0', fish: '#ff9a5a',
+  coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff',
+};
+const layerSliders = {} as Record<Layer, Slider>;
+for (const L of LAYERS) {
+  layerSliders[L] = add(tabBar.panes.mix, slider({ label: LAYER_NAMES[L], compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
 }
-choice('Palette', PALETTES.map((p, i) => ({ value: i, text: p.name })), () => s.palette, v => { s.palette = v; });
-choice<PixelSize>('Pixel size', [{ value: 'chunky', text: 'Chunky' }, { value: 'medium', text: 'Medium' }, { value: 'fine', text: 'Fine' }],
-  () => s.pixel, v => { if (v !== s.pixel) { s.pixel = v; fit(true); } });
-refreshers.forEach(f => f());
+const mixHint = document.createElement('p');
+mixHint.className = 'o-hint-row';
+mixHint.textContent = 'Bright part = what you hear now. Intensity brings each layer in.';
+tabBar.panes.mix.appendChild(mixHint);
+
+// SOUND
+const sound = tabBar.panes.sound;
+add(sound, choice('Key', KEYS.map((k, i) => ({ value: i, text: k.name })), () => s.key, v => { s.key = v; changed(); }));
+add(sound, slider({ label: 'Chord pace', ends: ['slow', 'quick'], get: () => s.pace, set: v => { s.pace = v; changed(); } }));
+add(sound, slider({ label: 'Noise tone', ends: ['dark', 'bright'], get: () => s.noiseTone, set: v => { s.noiseTone = v; changed(); } }));
+add(sound, slider({ label: 'Reverb', get: () => s.reverb, set: v => { s.reverb = v; changed(); } }));
+add(sound, slider({ label: 'Echo', get: () => s.echo, set: v => { s.echo = v; changed(); } }));
+const sleepRow = add(sound, choice('Sleep', SLEEPS.map(m => ({ value: m, text: m ? String(m) : 'Off' })), () => s.sleep, v => { s.sleep = v; armSleep(); save(); }));
+
+// LOOK
+const look = tabBar.panes.look;
+add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: CYCLE, text: 'Cycle' }], () => s.palette, v => { s.palette = v; save(); }));
+add(look, choice<PixelSize>('Pixel size', [{ value: 'chunky', text: 'Chunky' }, { value: 'medium', text: 'Medium' }, { value: 'fine', text: 'Fine' }],
+  () => s.pixel, v => { if (v !== s.pixel) { s.pixel = v; fit(true); save(); } }));
+add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
+add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
 
 const panel = $('panel');
 const head = $('panel-head');
@@ -187,6 +232,7 @@ async function start(): Promise<void> {
   body.classList.remove('idle');
   startScreen.classList.add('gone');
   setTimeout(() => { startScreen.hidden = true; }, 1300);
+  armSleep();
   await audio.start(vt);
   showPause();
 }
@@ -223,6 +269,35 @@ back.addEventListener('click', e => {
 });
 // Coming back with the browser's back button: stay quiet until asked.
 window.addEventListener('pagehide', () => { if (audio.running) { paused = true; audio.pause(); showPause(); } });
+
+// ---------- sleep timer: the sound fades over the last few minutes, then pauses ----------
+// A plain timer (not the frame loop), so it keeps counting with the screen off.
+let sleepEnd = 0;
+let fadeNow = 1;
+function armSleep(): void {
+  sleepEnd = s.sleep && started ? Date.now() + s.sleep * 60_000 : 0;
+  sleepTick();
+}
+function setFade(f: number): void {
+  if (Math.abs(f - fadeNow) < 0.005) return;
+  fadeNow = f;
+  audio.setFade(f);
+}
+function sleepTick(): void {
+  if (!sleepEnd) { setFade(1); sleepRow.note(''); return; }
+  const left = (sleepEnd - Date.now()) / 1000;
+  setFade(Math.min(1, Math.max(0, left / Math.min(180, s.sleep * 15))));
+  sleepRow.note(left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '');
+  if (left <= 0) {
+    sleepEnd = 0;
+    s.sleep = 0;
+    sleepRow.refresh();
+    save();
+    if (!paused) togglePause();
+    setTimeout(() => setFade(1), 600); // full volume again next time you press play
+  }
+}
+setInterval(sleepTick, 1000);
 
 // ---------- fullscreen ----------
 type FsDoc = Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
@@ -280,10 +355,15 @@ let vt = performance.now() / 1000;   // scene time
 let speed = 1;                       // the picture's speed (eases to 0 when paused)
 let iS = s.intensity / 100;          // intensity, eased
 let wsS = s.waveSpeed / 100;
+let curS = s.current / 100;
+const mixS = mix01();                // the layer sliders, eased
+let amt = amounts(iS, mixS);
 let lvl = 0;                         // loudness, eased
-let pal = PALETTES[s.palette];
+let pal = PALETTES[s.palette === CYCLE ? 0 : s.palette];
 let last = performance.now();
-let prevT = vt;
+
+/** Cycle: day → dusk → night → dusk → day…, three minutes each. */
+const paletteNow = () => (s.palette === CYCLE ? [0, 1, 2, 1][Math.floor(Date.now() / 180_000) % 4] : s.palette);
 
 function draw(dt: number): void {
   const tide = audio.tide;
@@ -299,15 +379,20 @@ function draw(dt: number): void {
   }
   iS += (s.intensity / 100 - iS) * k(1.5);
   wsS += (s.waveSpeed / 100 - wsS) * k(1);
-  pal = glide(pal, PALETTES[s.palette], k(0.8));
+  curS += (s.current / 100 - curS) * k(1.5);
+  for (const L of LAYERS) mixS[L] += (s.mix[L] / 100 - mixS[L]) * k(0.8);
+  amt = amounts(iS, mixS);
+  pal = glide(pal, PALETTES[paletteNow()], k(s.palette === CYCLE ? 15 : 0.8));
   const target = audio.level();
   lvl += (target - lvl) * k(target > lvl ? 0.08 : 0.5);
-  const chimes = audio.ctx ? audio.takeChimes(vt).filter(c => vt - c.t < 1) : [];
-  const chord = audio.chordTimes.some(t => t > prevT && t <= vt);
-  prevT = vt;
-  const f = {
-    t: vt, dt: dt * speed, I: iS, phase: tide.phase(vt), swell: tide.swell(vt), breath: breath(vt),
-    level: lvl, waveSpeed: wsS, pal, chimes, chord,
+  // what the sound just did: the picture acts it out, the panel's lights blink
+  const events = audio.ctx ? audio.takeEvents(vt) : [];
+  for (const e of events) layerSliders[EVENT_LAYER[e.type]].pulse(e.vel);
+  for (const L of LAYERS) layerSliders[L].reach(amt[L]);
+  const f: Frame = {
+    t: vt, dt: dt * speed, I: iS, amt, mixWaves: mixS.waves,
+    phase: tide.phase(vt), swell: tide.swell(vt), breath: breath(vt),
+    level: lvl, waveSpeed: wsS, current: curS, pal, events, ambient: !audio.ctx,
   };
   scene.update(f);
   scene.render(f);
@@ -330,4 +415,10 @@ fit();
 requestAnimationFrame(frame);
 
 // for testing from the browser console
-Object.assign(window, { ocean: { audio, scene, settings: s, start, togglePause, fit, Scene, Tide, PALETTES, breath, swellPeriod, get vt() { return vt; }, get level() { return lvl; } } });
+Object.assign(window, {
+  ocean: {
+    audio, scene, settings: s, start, togglePause, fit, refreshAll, changed, Scene, Tide, PALETTES, breath, swellPeriod, amounts,
+    get vt() { return vt; }, get level() { return lvl; }, get amt() { return amt; }, get paused() { return paused; },
+    sleepIn(sec: number) { s.sleep = 15; sleepRow.refresh(); sleepEnd = Date.now() + sec * 1000; sleepTick(); },
+  },
+});

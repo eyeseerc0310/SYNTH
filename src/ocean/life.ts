@@ -1,0 +1,56 @@
+// life.ts — the ten layers of the sea. Each layer is one sound AND the things
+// you see that belong to it (turn up Fish: more fish arrive, and you hear them
+// pluck little notes as the schools turn). Each layer's own slider says how
+// much of it there is; 0 means none at all. The master Intensity says how far
+// into the sea we are: it brings every layer in, some sooner than others.
+//
+//   0      just sand and rocks (and the quietest lapping water)
+//   20–50  plants sprout, fish arrive, the chords come in, foam lines
+//   50–80  coral, jellyfish, chimes, the melody, a whale far off
+//   80–100 storm: big swells, rain and thunder
+
+import { smooth } from './tide';
+
+export const LAYERS = ['waves', 'music', 'melody', 'chimes', 'fish', 'coral', 'plants', 'jelly', 'whale', 'rain'] as const;
+export type Layer = (typeof LAYERS)[number];
+export type Mix = Record<Layer, number>;
+
+export const LAYER_NAMES: Record<Layer, string> = {
+  waves: 'Waves', music: 'Chords', melody: 'Melody', chimes: 'Chimes', fish: 'Fish',
+  coral: 'Coral', plants: 'Plants', jelly: 'Jellyfish', whale: 'Whales', rain: 'Rain',
+};
+
+/** How much of each layer is present (0–1) at intensity I with the layer sliders `mix` (0–1). */
+export function amounts(I: number, mix: Mix): Mix {
+  return {
+    waves: mix.waves * (0.18 + 0.82 * I),
+    music: mix.music * smooth(0.04, 0.4, I),
+    melody: mix.melody * smooth(0.12, 0.5, I),
+    chimes: mix.chimes * smooth(0.08, 0.45, I),
+    fish: mix.fish * smooth(0.02, 0.55, I),
+    coral: mix.coral * smooth(0.02, 0.6, I),
+    plants: mix.plants * smooth(0.01, 0.5, I),
+    jelly: mix.jelly * smooth(0.2, 0.65, I),
+    whale: mix.whale * smooth(0.3, 0.8, I),
+    rain: mix.rain * smooth(0.45, 0.95, I),
+  };
+}
+
+export const zeroMix = (): Mix => ({ waves: 0, music: 0, melody: 0, chimes: 0, fish: 0, coral: 0, plants: 0, jelly: 0, whale: 0, rain: 0 });
+
+/** Things that happen, decided by the sound and shown by the picture. */
+export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'whale' | 'thunder';
+export interface OceanEvent {
+  t: number;        // scene time
+  type: EventType;
+  note: number;     // MIDI note (0 if none)
+  vel: number;      // 0–1
+  pan: number;      // −1 left … 1 right
+  idx: number;      // which school / jellyfish / coral (or 0)
+}
+
+/** Which layer each event belongs to (the panel's little lights). */
+export const EVENT_LAYER: Record<EventType, Layer> = {
+  wave: 'waves', chord: 'music', melody: 'melody', chime: 'chimes', pluck: 'fish',
+  bloop: 'coral', gust: 'plants', jelly: 'jelly', whale: 'whale', thunder: 'rain',
+};
