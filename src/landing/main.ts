@@ -272,7 +272,7 @@ host.className = 'l-ocean';
 host.inert = true;
 front.before(host);
 /** SHALLOWS' bar and panel stay out of sight until we've landed, then fade in. */
-const OCEAN_UI = '.o-bar, .o-panel, .o-float, .o-edge';
+const OCEAN_UI = '.o-bar, .o-panel, .o-edge';
 
 async function dive(card: HTMLElement, byKey: boolean, fromHistory = false): Promise<void> {
   if (mode !== 'sky') return;

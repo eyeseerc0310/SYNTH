@@ -47,23 +47,6 @@ body.quiet { cursor: none; }
   transition: opacity .8s var(--o-ease);
 }
 .o-bar > * { pointer-events: auto; }
-/* the status: on glass, so it reads over bright sand */
-.o-status {
-  display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 0 12px;
-  font-size: 16px; letter-spacing: 1px; white-space: nowrap;
-  color: var(--o-text);
-  background: var(--o-glass);
-  border: 2px solid var(--o-line);
-  box-shadow: 0 4px 0 var(--o-shadow);
-  pointer-events: none;
-  transition: opacity .8s var(--o-ease);
-}
-.o-name { letter-spacing: 2px; }
-.o-chip { display: inline-flex; align-items: center; gap: 6px; }
-.o-chip[hidden] { display: none; }
-.o-chip svg { display: block; fill: currentColor; }
-.o-scene { color: var(--o-dim); }
-.o-chip-paused { color: var(--o-acc); }
 .o-right { display: flex; gap: 10px; margin-left: auto; }
 
 /* ---------- the panel: a sheet on phones, a side panel when there's room ---------- */
@@ -123,22 +106,9 @@ body.side .o-side-head {
 .o-bar { transition: opacity .8s var(--o-ease), padding .6s var(--o-ease); }
 body.side-open .o-bar { padding-right: calc(384px + env(safe-area-inset-right)); }
 
-/* while the side panel is away: a floating bar, and a tab on the edge */
-.o-float, .o-edge { visibility: hidden; opacity: 0; pointer-events: none; }
-body.side-away .o-float, body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; transform: none; }
-.o-float {
-  position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
-  width: min(480px, calc(100vw - 24px));
-  display: flex; align-items: center; gap: 8px;
-  padding: 4px 10px 2px;
-  border: 2px solid var(--o-line);
-  background: var(--o-glass);
-  box-shadow: 4px 4px 0 var(--o-shadow);
-  transform: translateY(16px);
-  transition: opacity .5s var(--o-ease), transform .5s var(--o-ease), visibility 0s linear .5s;
-}
-body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--o-ease) .25s, transform .5s var(--o-ease) .25s, visibility 0s linear 0s; }
-.o-float .o-mini-slot { flex: 1; min-width: 0; }
+/* while the side panel is away: a tab on the edge brings it back */
+.o-edge { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .5s var(--o-ease), visibility 0s linear .5s; }
+body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .5s var(--o-ease) .25s, visibility 0s linear 0s; }
 .o-edge {
   position: fixed; right: 0; top: 50%;
   width: 18px; height: 96px; margin-top: -48px; padding: 0;
@@ -368,21 +338,16 @@ body.side .o-presets .o-tile { width: auto; }
 .o-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* before Start, only the sea and the start card; the controls fade in after */
-body.idle .o-right, body.idle .o-panel, body.idle .o-float, body.idle .o-edge { opacity: 0; pointer-events: none; visibility: hidden; }
+body.idle .o-right, body.idle .o-panel, body.idle .o-edge { opacity: 0; pointer-events: none; visibility: hidden; }
 .o-right { transition: opacity .8s var(--o-ease); }
 
 /* fullscreen: the controls step aside while nobody's touching anything */
-body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel, body.quiet .o-float, body.quiet .o-edge { opacity: 0; pointer-events: none; }
+body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel, body.quiet .o-edge { opacity: 0; pointer-events: none; }
 
-/* phones: the name and the back button's word give way to the chips */
+/* phones: the back button is just its arrow */
 @media (max-width: 520px) {
-  .o-name { display: none; }
-  .o-status.empty { opacity: 0; }
   #back { width: 44px; padding: 0; }
   #back span { display: none; }
-  .o-status { gap: 10px; padding: 0 8px; }
-  /* very narrow and everything showing: the scene's name waits */
-  .o-status:has(#st-sleep:not([hidden])):has(#st-paused:not([hidden])) .o-scene { display: none; }
   .o-card h1 { font-size: 24px; letter-spacing: 3px; }
   .o-card { padding: 22px 20px 18px; }
 }

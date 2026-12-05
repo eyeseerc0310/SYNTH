@@ -119,7 +119,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   const s = load();
   let saveT = 0;
-  const save = () => { showStatus(); clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
+  const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
   /** A layer is heard unless it's muted, or other layers are soloed. */
   const heard = (L: Layer) => !s.muted.includes(L) && (!s.solo.length || s.solo.includes(L));
   /** What each layer is really set to, after mute and solo (0–1). */
@@ -151,13 +151,10 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     vol: pix(['...X...', '..XX.X.', 'XXXX..X', 'XXXX..X', 'XXXX..X', '..XX.X.', '...X...']),
     pin: pix(['.XXXXX.', '..XXX..', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...']),
     hide: pix(['XX..X..', '.XX..X.', '..XX..X', '.XX..X.', 'XX..X..']),
-    panel: pix(['XXXXXXX', 'X...X.X', 'X...X.X', 'X...X.X', 'X...X.X', 'XXXXXXX']),
-    moon: pix(['..XXX..', '.XX....', 'XX.....', 'XX.....', 'XX.....', '.XX....', '..XXX..']),
   };
   $('back').innerHTML = `${ICON.back}<span>BACK</span>`;
   $('pin').innerHTML = ICON.pin;
   $('hide').innerHTML = ICON.hide;
-  $('open').innerHTML = ICON.panel;
 
   // ---------- the panel ----------
   const controls = $('controls');
@@ -165,22 +162,8 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const add = <C extends { el: HTMLElement; refresh(): void }>(parent: HTMLElement, c: C): C => { parent.appendChild(c.el); refreshers.push(c.refresh); return c; };
   const refreshAll = () => refreshers.forEach(f => f());
 
-  // ---------- the status along the top ----------
-  // The scene you picked (with * once you've changed it since), the sleep
-  // countdown, and PAUSED. Not a live region: the countdown would be read out
-  // every second (pausing and the timer are announced once instead).
+  // the scene you picked, and what it set (to tell when you've changed it since)
   const sceneSig = () => JSON.stringify([s.intensity, s.palette, s.key, s.pace, LAYERS.map(L => s.mix[L])]);
-  const statusEl = $('status');
-  const stScene = $('st-scene'), stSleep = $('st-sleep'), stPaused = $('st-paused');
-  function chip(el: HTMLElement, html: string): void {
-    if (el.innerHTML !== html) el.innerHTML = html;
-    el.hidden = !html;
-  }
-  function showStatus(): void {
-    chip(stScene, s.scene ? s.scene.toUpperCase() + (sceneSig() === s.sceneSig ? '' : '*') : '');
-    statusEl.classList.toggle('empty', stScene.hidden && stSleep.hidden && stPaused.hidden);
-  }
-  showStatus();
 
   // presets: a whole scene at once
   interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
@@ -301,7 +284,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     return m;
   }
   makeMini($('mini-panel')).play.id = 'pause';
-  makeMini($('mini-float'));
 
   const TAB_ICON = {
     mix: pix(['.X..X..X.', '.X..X.XXX', 'XXX.X..X.', '.X..X..X.', '.X.XXX.X.', '.X..X..X.', '.X..X..X.']),   // faders
@@ -390,16 +372,14 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // Narrow, or a tablet held upright: a sheet along the bottom with three
   // heights (peek: just Play, Intensity and Volume; half; full), pulled by its
   // handle. Otherwise a side panel, which either stays out (pinned) or slides
-  // away three seconds after the mouse leaves it; while it's away a floating
-  // bar keeps Play, Intensity and Volume, and a tab on the edge brings it back.
+  // away three seconds after the mouse leaves it; while it's away a tab on the
+  // edge brings it back (nothing else floats over the sea).
   // Whatever is out of sight is also out of the Tab order (inert).
   const panel = $('panel');
   const panelBody = $('panel-body');
   const grab = $<HTMLButtonElement>('grab');
   const pinBtn = $('pin');
-  const openBtn = $('open');
   const edge = $('edge');
-  const floatBar = $('float');
   const miniSlot = $('mini-panel');
   const sheetMQ = matchMedia('(max-width: 699px), (orientation: portrait) and (max-width: 1100px)');
   let mode: 'sheet' | 'side' = 'side';
@@ -420,7 +400,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     body.classList.toggle('side-away', away);
     panel.classList.toggle('away', away);
     panel.inert = away;
-    floatBar.inert = !away;
     edge.inert = !away;
     if (mode === 'sheet') {
       panel.style.height = `${sheetHeights()[clean ? 'peek' : s.sheet]}px`;
@@ -453,7 +432,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     s.sideOpen = open;
     layout();
     save();
-    if (!open) rescueFocus(openBtn);
+    if (!open) rescueFocus(edge);
   }
 
   // the sheet's handle: tap to go up a step (from the top, back down), drag to any height
@@ -520,7 +499,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     setSide(true);
     if (e.detail === 0) pinBtn.focus();   // from the keyboard: carry on inside the panel
   };
-  openBtn.addEventListener('click', bringBack);
   edge.addEventListener('click', bringBack);
   let edgeT = 0;
   edge.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') edgeT = window.setTimeout(() => setSide(true), 250); });
@@ -613,8 +591,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   function showPause(): void {
     body.classList.toggle('paused', paused);
-    stPaused.hidden = !paused;
-    showStatus();
     for (const { play } of minis) {
       play.innerHTML = paused ? ICON.play : ICON.pause;
       play.setAttribute('aria-label', paused ? 'Play (space)' : 'Pause (space)');
@@ -715,13 +691,11 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     audio.setFade(f);
   }
   function sleepTick(): void {
-    if (!sleepEnd) { setFade(1); sleepRow.note(''); chip(stSleep, ''); showStatus(); return; }
+    if (!sleepEnd) { setFade(1); sleepRow.note(''); return; }
     const left = (sleepEnd - Date.now()) / 1000;
     setFade(Math.min(1, Math.max(0, left / Math.min(180, s.sleep * 15))));
     const clock = left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '';
     sleepRow.note(clock);
-    chip(stSleep, clock && `${ICON.moon}${clock}`);
-    showStatus();
     if (left <= 0) {
       sleepEnd = 0;
       s.sleep = 0;
@@ -771,9 +745,9 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
 
   // ---------- clean screen (H) ----------
-  // Everything steps aside, even the status. A move, a tap or a key brings back
-  // just the small things (the top bar, and Play, Intensity and Volume), which
-  // fade again after a few quiet seconds. H again, or opening the panel, ends it.
+  // Everything steps aside. A move, a tap or a key brings back just the small
+  // things (the top bar, the edge tab, and on a phone the sheet's Play,
+  // Intensity and Volume), which fade again after a few quiet seconds. H again, or opening the panel, ends it.
   function setClean(on: boolean): void {
     if (clean === on) return;
     clean = on;
@@ -809,7 +783,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     } else if (e.key === 'Escape' && panel.contains(document.activeElement)) {
       // Escape from inside the controls puts them away
       if (mode === 'sheet' && s.sheet !== 'peek') { setSheet('peek'); grab.focus(); }
-      else if (mode === 'side' && s.sideOpen) { setSide(false); openBtn.focus(); }
+      else if (mode === 'side' && s.sideOpen) { setSide(false); edge.focus(); }
     }
   });
   // A button clicked with a mouse or finger lets go of the focus afterwards,
