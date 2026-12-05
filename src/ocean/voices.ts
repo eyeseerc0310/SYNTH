@@ -160,6 +160,10 @@ export function drop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number
   if (first) out.done(first);   // the note itself lasts longest
 }
 
+/** A crab's claw: a tiny, dry wooden click. */
+export const claw = (ctx: AC, dest: AudioNode, t: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, rnd(1300, 1800), [[1, 1, 0.012], [2.3, 0.35, 0.006]], vel, pan, 0.002);
+
 /** Food landing on the water: a few tiny, soft ticks, like a pinch of flakes. */
 export function sprinkle(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, n: number, pink: AudioBuffer): void {
   const out = outlet(ctx, dest, vel, pan);
