@@ -43,6 +43,8 @@ export interface LifeFrame {
 }
 
 export interface Scare { x: number; y: number; s: number }
+/** Food on the water (flakes you dropped): the fish come for it. taken: a fish is going for it; eaten / gone: off the water. */
+export interface Food { x: number; y: number; taken?: boolean; eaten?: boolean; gone?: boolean }
 
 interface Anchor { u: number; v: number; ox: number; oy: number; x: number; y: number }
 type CoralKind = 'branch' | 'brain' | 'fan' | 'table' | 'tube' | 'anemone';
@@ -51,7 +53,7 @@ interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g:
 type PlantKind = 'weed' | 'grass' | 'kelp';
 interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[] }
-interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number }
+interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
 interface Turtle { x: number; y: number; a: number; ph: number; out: boolean }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
@@ -229,6 +231,32 @@ export class Life {
     f.flash = Math.max(f.flash, 0.5 + vel * 0.5);
   }
 
+  /**
+   * A fish goes for a flake: of the flakes near (x, y) that nobody's after,
+   * the one with a free fish closest to it. That fish flashes and darts to
+   * it, and takes it when it gets there (the flake is then marked eaten).
+   * False if there's no flake or no fish.
+   */
+  eat(food: Food[], x: number, y: number): boolean {
+    let bd = Infinity, who = null as Fish | null, what = null as Food | null;
+    for (const near of [70, Infinity]) {
+      for (const q of food) {
+        if (q.taken || q.gone || Math.hypot(q.x - x, q.y - y) > near) continue;
+        for (const sc of this.schools) for (const p of sc.fish) {
+          if (p.out || p.prey) continue;
+          const d = (p.x - q.x) ** 2 + (p.y - q.y) ** 2;
+          if (d < bd) { bd = d; who = p; what = q; }
+        }
+      }
+      if (who) break;
+    }
+    if (!who || !what) return false;
+    who.flash = Math.max(who.flash, 0.8);
+    who.prey = what;
+    what.taken = true;
+    return true;
+  }
+
   /** Where a grown coral head is (bubbles rise from it), or null. */
   coralSpot(idx: number): { x: number; y: number } | null {
     const grown = this.coral.filter(c => c.g > 0.3);
@@ -247,7 +275,7 @@ export class Life {
 
   // ---------- moving ----------
 
-  update(f: LifeFrame, s: Surface, scares: Scare[]): void {
+  update(f: LifeFrame, s: Surface, scares: Scare[], food: Food[] = []): void {
     const dt = Math.min(0.1, f.dt);
     const { W, H } = s;
     const r = this.r;
@@ -275,7 +303,7 @@ export class Life {
         for (const p of here) { const d = Math.min(p.x, W - p.x, p.y, H - p.y); if (d < bd) { bd = d; best = p; } }
         best.out = true;
       }
-      this.moveSchool(sc, f, W, H, scares, dt);
+      this.moveSchool(sc, f, W, H, scares, food, dt);
     }
 
     // a sea turtle (or two) when the fish layer is high
@@ -356,17 +384,25 @@ export class Life {
   }
 
   /** Boids (simplified): steer toward the school's goal, its middle and its heading; keep a little apart. */
-  private moveSchool(sc: School, f: LifeFrame, W: number, H: number, scares: Scare[], dt: number): void {
+  private moveSchool(sc: School, f: LifeFrame, W: number, H: number, scares: Scare[], food: Food[], dt: number): void {
     const k = sc.kind;
     const t = f.t;
     sc.ox *= Math.exp(-dt / 8);
     sc.oy *= Math.exp(-dt / 8);
     sc.dart *= Math.exp(-dt * 1.2);
-    const tx = W * (0.5 + 0.33 * Math.sin(t * (0.05 + 0.02 * k) + sc.seed)) + sc.ox;
-    const ty = H * (0.5 + 0.3 * Math.sin(t * (0.043 + 0.017 * k) + sc.seed * 2)) + sc.oy;
+    let tx = W * (0.5 + 0.33 * Math.sin(t * (0.05 + 0.02 * k) + sc.seed)) + sc.ox;
+    let ty = H * (0.5 + 0.3 * Math.sin(t * (0.043 + 0.017 * k) + sc.seed * 2)) + sc.oy;
     let mx = 0, my = 0, mvx = 0, mvy = 0, n = 0;
     for (const p of sc.fish) if (!p.out) { mx += p.x; my += p.y; mvx += p.vx; mvy += p.vy; n++; }
     if (n) { mx /= n; my /= n; mvx /= n; mvy /= n; }
+    // food in the water: the school hurries to the flake nearest it
+    if (n && food.length) {
+      let best = food[0], bd = Infinity;
+      for (const q of food) { const d = (q.x - mx) ** 2 + (q.y - my) ** 2; if (d < bd) { bd = d; best = q; } }
+      tx += (best.x - tx) * 0.85;
+      ty += (best.y - ty) * 0.85;
+      sc.dart = Math.max(sc.dart, 0.6);
+    }
     const sep = [7, 9, 4.5][k], sep2 = sep * sep;
     const [vmax, vmin] = [[16 + 10 * f.I, 4], [11 + 6 * f.I, 3], [24 + 10 * f.I, 8]][k];
     const tight = [0.3, 0.25, 0.5][k];
@@ -392,6 +428,17 @@ export class Life {
       }
       ax += f.flowX * 0.3;
       ay += f.flowY * 0.3;
+      // …each fish noses in to a flake close by, and one that's going for a flake darts to it and takes it
+      let lunge = 0;
+      if (p.prey && (p.prey.gone || p.out)) p.prey = null;
+      if (p.prey) {
+        const q = p.prey, dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+        if (d < 2.5) { q.eaten = q.gone = true; p.prey = null; }
+        else { ax += (dx / d) * 220; ay += (dy / d) * 220; lunge = 1; }
+      } else if (!p.out) for (const q of food) {
+        const dx = q.x - p.x, dy = q.y - p.y;
+        if (dx * dx + dy * dy < 900) { ax += dx * 1.2; ay += dy * 1.2; break; }
+      }
       let fright = 0;
       for (const s of scares) {
         const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy) || 1;
@@ -399,7 +446,7 @@ export class Life {
       }
       p.vx += ax * dt;
       p.vy += ay * dt;
-      const sp = Math.hypot(p.vx, p.vy), max = vmax * (1 + sc.dart * 0.8) + 60 * fright + (p.out ? 15 : 0);
+      const sp = Math.hypot(p.vx, p.vy), max = vmax * (1 + sc.dart * 0.8) + 60 * fright + 50 * lunge + (p.out ? 15 : 0);
       if (sp > max) { p.vx *= max / sp; p.vy *= max / sp; }
       else if (sp < vmin && sp > 0) { p.vx *= vmin / sp; p.vy *= vmin / sp; }
       p.vx *= 1 - 0.4 * dt;

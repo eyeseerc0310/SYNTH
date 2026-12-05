@@ -69,6 +69,8 @@ export class OceanAudio {
   private bus = {} as Record<Layer, GainNode>;
   private touchBus!: GainNode;      // your touches on the water
   private touches: number[] = [];   // when, lately (quick taps come out softer)
+  private feeding: { u: number; v: number; next: number } | null = null; // a finger held on the water
+  private nibbles: { at: number; u: number; v: number }[] = [];          // fish on their way to the food
   private stirV: { src: AudioBufferSourceNode; bp: BiquadFilterNode; g: GainNode; p: StereoPannerNode; last: number; sent: number } | null = null;
   private wetReturn!: GainNode;
   private echoOut!: GainNode;
@@ -274,6 +276,7 @@ export class OceanAudio {
     const now = ctx.currentTime;
     if (this.stirV && now - this.stirV.last > 2) this.stirEnd(); // a lost finger
     const end = now + (document.hidden ? 4 : 0.6);
+    this.feedTick(now, end);
     const p = this.p, a = this.amt, I = p.intensity;
 
     // 1) the surf bed and the pads' breathing follow the swell, a point every 0.1 s
@@ -628,6 +631,55 @@ export class OceanAudio {
     s.g.gain.setTargetAtTime(0, now, 0.3);
     s.src.stop(now + 2.5);
     s.src.onended = () => s.p.disconnect();
+  }
+
+  /**
+   * A finger held still on the water at (u, v): a pinch of food lands there
+   * every half second or so (a few soft ticks), and the fish come up for it.
+   * Call again as the finger moves.
+   */
+  feed(u: number, v: number): void {
+    if (!this.ctx || this.paused) return;
+    if (this.feeding) { this.feeding.u = u; this.feeding.v = v; return; }
+    this.feeding = { u, v, next: this.ctx.currentTime + 0.02 };
+    this.feedTick(this.ctx.currentTime, this.ctx.currentTime + 0.1);
+  }
+
+  /** The finger lifts: no more food (the fish still eat what's there). */
+  feedEnd(): void { this.feeding = null; }
+
+  private feedTick(now: number, end: number): void {
+    const fd = this.feeding;
+    if (fd && !this.paused) {
+      if (fd.next < now) fd.next = now + 0.01; // never a backlog
+      while (fd.next < end) {
+        this.sprinkle(fd.next, fd.u, fd.v);
+        fd.next += rnd(0.4, 0.7);
+      }
+    }
+    if (!this.nibbles.some(n => n.at < end)) return;
+    const due = this.nibbles.filter(n => n.at < end);
+    this.nibbles = this.nibbles.filter(n => n.at >= end);
+    for (const n of due) if (this.amt.fish > 0.05 && n.at > now - 0.1) this.nibble(Math.max(n.at, now + 0.01), n.u, n.v);
+  }
+
+  /** A pinch of food: two to four flakes; each may be eaten a few seconds later (more fish, more eaten). */
+  private sprinkle(t: number, u: number, v: number): void {
+    const n = 2 + Math.floor(Math.random() * 3);
+    const pan = Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4));
+    V.sprinkle(this.ctx!, this.touchBus, t, 0.35, pan, n, this.buf.pink);
+    this.emit('feed', t, 0, 0.35, pan, n, u, v);
+    for (let i = 0; i < n; i++) if (Math.random() < 0.35 + 0.6 * this.amt.fish) this.nibbles.push({ at: t + rnd(2, 6), u, v });
+    if (this.nibbles.length > 40) this.nibbles.splice(0, this.nibbles.length - 40);
+  }
+
+  /** A fish takes a flake: a high little "tk-tk" from the key, on the fish's own channel. */
+  private nibble(t: number, u: number, v: number): void {
+    const note = pick(scaleNotes(this.key, 79, 96));
+    const vel = rnd(0.3, 0.5);
+    const pan = Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4));
+    V.nibble(this.ctx!, this.bus.fish, t, hz(note), vel, pan);
+    this.emit('nibble', t, note, vel, pan, 0, u, v);
   }
 
   /** Events whose moment has come (in scene time); stale ones are dropped. */

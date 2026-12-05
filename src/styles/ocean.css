@@ -40,6 +40,7 @@ body.ocean {
 #sea, .o-ghost {
   position: fixed; left: 0; top: 0;
   touch-action: none; /* a drag on the sea stirs it */
+  -webkit-touch-callout: none; /* and a long press feeds the fish */
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   transition: filter 1.2s var(--o-ease);

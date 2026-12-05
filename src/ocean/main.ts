@@ -593,25 +593,44 @@ function showPause(): void {
 $('start').addEventListener('click', () => start());
 // Touching the water: a soft note from the key (higher up the screen, higher
 // the note) and a ring where you touched. Drag and you stir it: a whoosh that
-// follows your finger, and the water moves with it. Taps on the controls
-// never get here.
-const strokes = new Map<number, { x0: number; y0: number; x: number; y: number; t: number; far: boolean }>();
+// follows your finger, and the water moves with it. Hold still and you feed
+// the fish: food sprinkles from your finger and they come to eat. Taps on
+// the controls never get here.
+const strokes = new Map<number, { x0: number; y0: number; x: number; y: number; t: number; far: boolean; hold: number; feeding: boolean }>();
+const onSea = (x: number, y: number): [number, number] => {
+  const r = canvas.getBoundingClientRect();
+  return [(x - r.left) / r.width, (y - r.top) / r.height];
+};
 canvas.addEventListener('pointerdown', e => {
   if (!started || paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  const r = canvas.getBoundingClientRect();
-  audio.touch((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-  strokes.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, far: false });
+  audio.touch(...onSea(e.clientX, e.clientY));
+  const s = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, far: false, hold: 0, feeding: false };
+  s.hold = window.setTimeout(() => {
+    if (strokes.get(e.pointerId) !== s || s.far || paused) return;
+    s.feeding = true;
+    audio.feed(...onSea(s.x, s.y));
+  }, 450);
+  strokes.set(e.pointerId, s);
   canvas.setPointerCapture(e.pointerId); // keep stirring when a mouse wanders over the panel
 });
-const letGoOfWater = (e: PointerEvent) => { if (strokes.delete(e.pointerId) && !strokes.size) audio.stirEnd(); };
+const letGoOfWater = (e: PointerEvent) => {
+  const s = strokes.get(e.pointerId);
+  if (!s) return;
+  clearTimeout(s.hold);
+  if (s.feeding) audio.feedEnd();
+  strokes.delete(e.pointerId);
+  if (!strokes.size) audio.stirEnd();
+};
 canvas.addEventListener('pointermove', e => {
   const s = strokes.get(e.pointerId);
   if (!s) return;
   if (paused) { letGoOfWater(e); return; }
+  if (s.feeding) { s.x = e.clientX; s.y = e.clientY; audio.feed(...onSea(s.x, s.y)); return; } // the food follows your finger
   const dt = (e.timeStamp - s.t) / 1000;
   if (dt < 0.03) return; // plenty often
   if (!s.far && Math.hypot(e.clientX - s.x0, e.clientY - s.y0) < 10) return; // still just a touch
   s.far = true;
+  clearTimeout(s.hold);
   const r = canvas.getBoundingClientRect(), side = Math.min(r.width, r.height);
   audio.stir((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height,
     (e.clientX - s.x) / side / Math.min(dt, 0.2), (e.clientY - s.y) / side / Math.min(dt, 0.2));
@@ -620,6 +639,7 @@ canvas.addEventListener('pointermove', e => {
 canvas.addEventListener('pointerup', letGoOfWater);
 canvas.addEventListener('pointercancel', letGoOfWater);
 canvas.addEventListener('lostpointercapture', letGoOfWater);
+canvas.addEventListener('contextmenu', e => { if (strokes.size) e.preventDefault(); }); // a long press feeds; no menu
 canvas.addEventListener('click', () => { if (!started) start(); });
 showPause();
 

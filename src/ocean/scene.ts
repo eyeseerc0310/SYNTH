@@ -23,7 +23,7 @@ import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
 import type { Mix, OceanEvent } from './life';
 import { Caustics } from './caustics';
-import { Life, swayOf, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
+import { Life, swayOf, type Food, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
 export interface Frame {
   t: number;          // scene time, seconds
@@ -96,6 +96,8 @@ interface Ring { x: number; y: number; life: number; max: number; r: number; a: 
 interface Stir { x: number; y: number; vx: number; vy: number; s: number }
 /** A fleck of foam (or, at night, light) left in your finger's wake. */
 interface Wake { x: number; y: number; vx: number; vy: number; life: number; max: number; a: number; glow: boolean }
+/** A flake of food you dropped: it floats, drifts, soaks and sinks (fades). */
+interface Flake extends Food { vx: number; vy: number; life: number; max: number; ph: number }
 interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
 
 const JELLY = 8;
@@ -134,6 +136,7 @@ export class Scene implements Surface {
   private scares: Scare[] = [];
   private stirs: Stir[] = [];
   private wakes: Wake[] = [];
+  private flakes: Flake[] = [];
   private lastStir: { x: number; y: number; t: number; ring: number } | null = null;
   private rocks: Rock[] = [];
   private giant: Giant | null = null;
@@ -201,7 +204,7 @@ export class Scene implements Surface {
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
     for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
-    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes]) { o.x *= sx; o.y *= sy; }
+    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes, ...this.flakes]) { o.x *= sx; o.y *= sy; }
     if (this.lastStir) { this.lastStir.x *= sx; this.lastStir.y *= sy; }
     if (this.giant) { const g = this.giant; g.x0 *= sx; g.x1 *= sx; g.y0 *= sy; g.y1 *= sy; g.size *= Math.sqrt(sx * sy); }
     const first = !this.W;
@@ -353,7 +356,18 @@ export class Scene implements Surface {
     });
 
     // coral, plants, fish, turtles, crabs
-    this.life.update(this.lifeFrame(f), this, this.scares);
+    // food: flakes drift with the water, then soak and sink
+    for (const k of this.flakes) {
+      k.life += dt;
+      k.vx = ease(k.vx, this.flowX * 0.5 + g.x * 8, 1.2);
+      k.vy = ease(k.vy, this.flowY * 0.5 + g.y * 8, 1.2);
+      carry(k, 8);
+      k.x += k.vx * dt; k.y += k.vy * dt;
+    }
+    for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
+    this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
+    for (const k of this.flakes) if (k.eaten) this.rings.push({ x: k.x, y: k.y, life: 0, max: 0.6, r: 2.5, a: 0.3, glow: f.pal.bio > 0.5 });
+    this.flakes = this.flakes.filter(k => !k.gone);
 
     // jellyfish: as many as the layer asks; they drift, and push off when they contract (with the pads)
     const nJ = a.jelly > 0.03 ? Math.ceil(a.jelly * JELLY) : 0;
@@ -495,6 +509,19 @@ export class Scene implements Surface {
         } else this.lastStir = { x: sx, y: sy, t: f.t, ring: last.ring };
         break;
       }
+      case 'feed': { // a pinch of food lands where your finger is: a few flakes and a tiny ring
+        const fx = (e.x ?? 0.5) * W, fy = (e.y ?? 0.5) * H;
+        for (let i = 0; i < e.idx; i++) {
+          const a = r() * Math.PI * 2, sp = 3 + r() * 6;
+          this.flakes.push({ x: fx + Math.cos(a) * 2, y: fy + Math.sin(a) * 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 10 + r() * 5, ph: r() * 6 });
+        }
+        for (const k of this.flakes.slice(0, Math.max(0, this.flakes.length - 80))) k.gone = true; // too many: the oldest sink
+        this.rings.push({ x: fx, y: fy, life: 0, max: 0.9, r: 3, a: 0.25, glow: f.pal.bio > 0.5 });
+        break;
+      }
+      case 'nibble': // a fish flashes and darts for a flake (it's taken with a tiny ripple when the fish gets there)
+        this.life.eat(this.flakes, (e.x ?? 0.5) * W, (e.y ?? 0.5) * H);
+        break;
       case 'gust':
         this.gust.tx = e.pan * e.vel;
         this.gust.ty = (r() - 0.5) * 0.5 * e.vel;
@@ -824,6 +851,12 @@ export class Scene implements Surface {
         if (g.glow) this.add(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.glow, a);
         else this.blend(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.foam, a);
       }
+    }
+    // food floating on the water (with a faint shadow), fading as it soaks
+    for (const k of this.flakes) {
+      const a = Math.min(1, k.life * 4) * Math.min(1, (k.max - k.life) / 3) * (0.8 + 0.2 * Math.sin(k.life * 3 + k.ph));
+      this.blend(k.x + 1, k.y + 1, pal.ramp[2], a * 0.3);
+      this.blend(k.x, k.y, pal.star, a * 0.9);
     }
     // your finger's wake: flecks of foam, or of light at night
     for (const w of this.wakes) {
