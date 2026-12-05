@@ -448,7 +448,7 @@ export class OceanAudio {
    * fish on a kalimba, the blue ones on a marimba, the silver ones on glass.
    * (Schools join as the Fish layer grows, so more fish = more voices.)
    */
-  private pluckRun(t: number, school: number, near: number): void {
+  private pluckRun(t: number, school: number, near: number, side?: number): void {
     const a = this.amt.fish;
     if (a < 0.02) return;
     const open = [0, ...(a > 0.3 ? [1] : []), ...(a > 0.55 ? [2] : [])];
@@ -458,7 +458,7 @@ export class OceanAudio {
     let i = near ? notes.findIndex(n => n >= near - 12) : Math.floor(Math.random() * notes.length);
     if (i < 0) i = Math.floor(Math.random() * notes.length);
     const dir = Math.random() < 0.5 ? -1 : 1;
-    const pan = rnd(-0.6, 0.6);
+    const pan = side ?? rnd(-0.6, 0.6);
     let at = t;
     for (let k = 0, n = 2 + Math.floor(Math.random() * (2 + a * 3)); k < n; k++) {
       i = Math.max(0, Math.min(notes.length - 1, i + dir * (Math.random() < 0.75 ? 1 : 2)));
@@ -690,8 +690,8 @@ export class OceanAudio {
         ev(t, note, 0.5);
         break;
       }
-      case POKE.fish: // the school plays its run (and turns); the fish nearest dart off
-        this.pluckRun(t, who, 0);
+      case POKE.fish: // the school plays its run (and turns), from where you touched; the fish nearest dart off
+        this.pluckRun(t, who, 0, pan);
         ev(t, 0, 0.6);
         break;
       case POKE.giant: {

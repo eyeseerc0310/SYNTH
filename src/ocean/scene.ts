@@ -494,7 +494,8 @@ export class Scene implements Surface {
     // time: every few minutes just above RAY_WAVES, more often as they rise.
     // Turned up from below, the first comes within a minute or so; turned
     // down, it fades into the deep. (The whales come with their songs.)
-    if (this.nextRay < 0) this.nextRay = f.t + 25 + r() * 60;
+    // (the ray's times are truly random: different every visit)
+    if (this.nextRay < 0) this.nextRay = f.t + 25 + Math.random() * 60;
     const rayOn = a.waves > RAY_WAVES, more = Math.min(1, Math.max(0, (a.waves - RAY_WAVES) / (1 - RAY_WAVES)));
     if (!this.giant && rayOn && f.t > this.nextRay) this.startGiant('ray', f.t);
     if (this.giant) {
@@ -504,9 +505,9 @@ export class Scene implements Surface {
     this.now = f.t;
     if (this.giant && (f.t > this.giant.t0 + this.giant.dur || this.giant.vis < 0.02)) {
       this.giant = null;
-      this.nextRay = f.t + (60 + r() * 120) * (1.3 - 0.5 * more);
+      this.nextRay = f.t + (60 + Math.random() * 120) * (1.3 - 0.5 * more);
     }
-    if (!rayOn && this.nextRay < f.t + 20) this.nextRay = f.t + 20 + r() * 40;
+    if (!rayOn && this.nextRay < f.t + 20) this.nextRay = f.t + 20 + Math.random() * 40;
   }
 
   private lifeFrame(f: Frame): LifeFrame {

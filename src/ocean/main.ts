@@ -599,7 +599,8 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   $('start').addEventListener('click', () => start());
   // Touching the water: a soft note from the key (higher up the screen, higher
-  // the note) and a ring where you touched. Drag and you stir it: a whoosh that
+  // the note) and a ring where you touched, wherever it is (on a fish too: a
+  // creature under your finger answers in its own voice as well). Drag and you stir it: a whoosh that
   // follows your finger, and the water moves with it. Hold still and you feed
   // the fish: food sprinkles from your finger and they come to eat. Taps on
   // the controls never get here.
@@ -610,11 +611,11 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   };
   canvas.addEventListener('pointerdown', e => {
     if (!started || paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    // a creature under your finger answers in its own voice; open water plays a drop
+    // the water always answers (a drop, a ring); a creature under your finger too, in its own voice
     const [u, v] = onSea(e.clientX, e.clientY);
     const hit = scene.hit(u, v, 14 / (canvas.getBoundingClientRect().width / scene.W));
+    audio.touch(u, v);
     if (hit) audio.poke(hit.kind, hit.who, hit.x / scene.W, hit.y / scene.H);
-    else audio.touch(u, v);
     const s = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, far: false, hold: 0, feeding: false };
     s.hold = window.setTimeout(() => {
       if (strokes.get(e.pointerId) !== s || s.far || paused) return;
