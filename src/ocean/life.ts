@@ -17,7 +17,7 @@ export type Mix = Record<Layer, number>;
 
 export const LAYER_NAMES: Record<Layer, string> = {
   waves: 'Waves', music: 'Chords', melody: 'Melody', chimes: 'Chimes', fish: 'Fish',
-  coral: 'Coral', plants: 'Plants', jelly: 'Jellyfish', whale: 'Whales', rain: 'Rain',
+  coral: 'Coral', plants: 'Plants', jelly: 'Jellies', whale: 'Whales', rain: 'Rain',
 };
 
 /** How much of each layer is present (0–1) at intensity I with the layer sliders `mix` (0–1). */

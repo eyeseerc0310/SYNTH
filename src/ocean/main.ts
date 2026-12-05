@@ -199,7 +199,12 @@ function makeMini(slot: HTMLElement): Mini {
 makeMini($('mini-panel')).play.id = 'pause';
 makeMini($('mini-float'));
 
-const tabBar = tabs<Tab>([{ value: 'mix', text: 'Mix' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], () => s.tab, v => { s.tab = v; save(); });
+const TAB_ICON = {
+  mix: pix(['.X..X..X.', '.X..X.XXX', 'XXX.X..X.', '.X..X..X.', '.X.XXX.X.', '.X..X..X.', '.X..X..X.']),   // faders
+  sound: pix(['..XXXXX', '..X...X', '..X...X', '..X...X', 'XXX.XXX', 'XXX.XXX']),                            // two notes
+  look: pix(['..XXXXX..', '.X..X..X.', 'X..XXX..X', '.X..X..X.', '..XXXXX..']),                                // an eye
+};
+const tabBar = tabs<Tab>([{ value: 'mix', text: 'Mix', icon: TAB_ICON.mix }, { value: 'sound', text: 'Sound', icon: TAB_ICON.sound }, { value: 'look', text: 'Look', icon: TAB_ICON.look }], () => s.tab, v => { s.tab = v; save(); });
 controls.appendChild(tabBar.bar);
 for (const pane of Object.values(tabBar.panes)) controls.appendChild(pane);
 refreshers.push(tabBar.refresh);
