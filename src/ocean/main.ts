@@ -30,6 +30,8 @@ const SHEETS: Sheet[] = ['peek', 'half', 'full'];
 interface Settings {
   intensity: number; volume: number;   // 0–100
   mix: Mix;                            // each layer 0–100
+  muted: Layer[];                      // layers you've silenced (their sliders keep their place)
+  solo: Layer[];                       // if any: only these are heard
   key: number;                         // index into KEYS
   pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
   palette: number;                     // index into PALETTES; 3 = cycle through them
@@ -46,7 +48,7 @@ interface Settings {
 }
 const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
 const DEFAULTS: Settings = {
-  intensity: 55, volume: 80, mix: { ...DEFAULT_MIX },
+  intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [], solo: [],
   key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
   palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
   sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
@@ -65,6 +67,9 @@ function load(): Settings {
     const num = (v: unknown, d: number, max = 100) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : d);
     for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed', 'current'] as const) s[k] = num(saved[k], DEFAULTS[k]);
     for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
+    const layers = (v: unknown) => (Array.isArray(v) ? LAYERS.filter(L => v.includes(L)) : []);
+    s.muted = layers(saved.muted);
+    s.solo = layers(saved.solo).filter(L => !s.muted.includes(L));
     s.key = num(saved.key, 0, KEYS.length - 1);
     s.palette = num(saved.palette, 0, CYCLE);
     if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
@@ -84,7 +89,10 @@ function load(): Settings {
 const s = load();
 let saveT = 0;
 const save = () => { showStatus(); clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
-const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, s.mix[L] / 100])) as Mix;
+/** A layer is heard unless it's muted, or other layers are soloed. */
+const heard = (L: Layer) => !s.muted.includes(L) && (!s.solo.length || s.solo.includes(L));
+/** What each layer is really set to, after mute and solo (0–1). */
+const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, heard(L) ? s.mix[L] / 100 : 0])) as Mix;
 const params = (): OceanParams => ({
   intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
   noiseTone: s.noiseTone / 100, reverb: s.reverb / 100, echo: s.echo / 100,
@@ -163,6 +171,8 @@ function applyPreset(name: string): void {
   const v = typeof p === 'function' ? p() : p;
   // a preset brings its own colours, unless you've chosen to cycle through them
   Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+  s.muted = [];   // a preset is the whole scene: everything in it is heard
+  s.solo = [];
   s.scene = name;
   s.sceneSig = sceneSig();
   refreshAll();
@@ -277,13 +287,50 @@ const LED: Record<Layer, string> = {
   waves: '#9fe3ff', music: '#c9a7ff', melody: '#ffd27a', chimes: '#fff3b0', fish: '#ff9a5a',
   coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff',
 };
+// Each row: its light (tap to mute: the light goes hollow), the name, the
+// slider, and S (solo: hear only the soloed layers). A muted or soloed-out
+// layer fades away in sound and picture alike; its slider keeps its place.
+// A layer is one of normal, muted or soloed.
 const layerSliders = {} as Record<Layer, Slider>;
+const toggle = (list: Layer[], L: Layer) => (list.includes(L) ? list.filter(x => x !== L) : [...list, L]);
+const rowOf = {} as Record<Layer, { row: HTMLElement; mute: HTMLButtonElement; solo: HTMLButtonElement }>;
 for (const L of LAYERS) {
-  layerSliders[L] = add(tabBar.panes.mix, slider({ label: LAYER_NAMES[L], compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
+  const name = LAYER_NAMES[L];
+  const sl = add(tabBar.panes.mix, slider({ label: name, compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
+  layerSliders[L] = sl;
+  const row = sl.el;
+  row.classList.add('lrow');
+  const mute = document.createElement('button');
+  mute.type = 'button';
+  mute.className = 'o-mute';
+  mute.setAttribute('aria-label', `Mute ${name}`);
+  mute.title = `Mute ${name}`;
+  mute.appendChild(row.querySelector('.o-led')!);
+  row.prepend(mute);
+  const solo = document.createElement('button');
+  solo.type = 'button';
+  solo.className = 'o-solo';
+  solo.textContent = 'S';
+  solo.setAttribute('aria-label', `Solo ${name}`);
+  solo.title = `Solo ${name}: hear only this`;
+  row.appendChild(solo);
+  mute.addEventListener('click', () => { s.muted = toggle(s.muted, L); s.solo = s.solo.filter(x => x !== L); showLayers(); changed(); });
+  solo.addEventListener('click', () => { s.solo = toggle(s.solo, L); s.muted = s.muted.filter(x => x !== L); showLayers(); changed(); });
+  rowOf[L] = { row, mute, solo };
 }
+function showLayers(): void {
+  for (const L of LAYERS) {
+    const { row, mute, solo } = rowOf[L];
+    mute.setAttribute('aria-pressed', String(s.muted.includes(L)));
+    solo.setAttribute('aria-pressed', String(s.solo.includes(L)));
+    row.classList.toggle('dim', !heard(L));
+  }
+}
+refreshers.push(showLayers);
+showLayers();
 const mixHint = document.createElement('p');
 mixHint.className = 'o-hint-row';
-mixHint.textContent = 'Bright part = what you hear now. Intensity brings each layer in.';
+mixHint.textContent = 'Bright part = what you hear now; Intensity brings each layer in. Tap a light to mute a layer, S to hear it on its own.';
 tabBar.panes.mix.appendChild(mixHint);
 
 // SOUND
@@ -731,7 +778,8 @@ function draw(dt: number): void {
   iS += (s.intensity / 100 - iS) * k(1.5);
   wsS += (s.waveSpeed / 100 - wsS) * k(1);
   curS += (s.current / 100 - curS) * k(1.5);
-  for (const L of LAYERS) mixS[L] += (s.mix[L] / 100 - mixS[L]) * k(0.8);
+  const mixTo = mix01();
+  for (const L of LAYERS) mixS[L] += (mixTo[L] - mixS[L]) * k(0.8);
   amt = amounts(iS, mixS);
   pal = glide(pal, PALETTES[paletteNow()], k(s.palette === CYCLE ? 15 : 0.8));
   uiColours(pal);

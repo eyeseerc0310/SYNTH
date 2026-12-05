@@ -260,6 +260,30 @@ body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--
 .o-slider:focus-visible .o-track { border-color: var(--o-acc); }
 .master .o-slider, .o-slider.master { --fill: var(--o-acc); }
 
+/* MIX rows: light (mute) · name · slider · S (solo) */
+.o-row.lrow { grid-template-columns: 44px 76px minmax(0, 1fr) 44px; column-gap: 4px; }
+.o-row.lrow .o-mute { grid-column: 1; }
+.o-row.lrow .o-label { grid-column: 2; }
+.o-row.lrow .o-slider { grid-column: 3; }
+.o-row.lrow .o-val { display: none; }   /* (screen readers get the value from the slider) */
+.o-row.lrow .o-solo { grid-column: 4; }
+.o-mute, .o-solo {
+  width: 44px; height: 44px; padding: 0;
+  display: grid; place-items: center;
+  border: 2px solid transparent; border-radius: 0;
+  background: none; color: var(--o-dim);
+  font: 16px/1 var(--o-px);
+  cursor: pointer;
+  transition: border-color .3s var(--o-ease), color .3s var(--o-ease);
+}
+.o-mute .o-led { margin: 0; width: 10px; height: 10px; vertical-align: 0; transition: background .3s var(--o-ease), box-shadow .3s var(--o-ease), outline-color .3s var(--o-ease); }
+.o-mute[aria-pressed="true"] .o-led { background: none; box-shadow: none; outline: 2px solid var(--o-dim); outline-offset: -2px; opacity: 1; }
+.o-solo:hover, .o-mute:hover { color: var(--o-text); }
+.o-solo[aria-pressed="true"] { border-color: var(--o-acc); color: var(--o-acc); }
+.o-mute:focus-visible, .o-solo:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
+.lrow .o-label, .lrow .o-slider { transition: opacity .5s var(--o-ease); }
+.lrow.dim .o-label, .lrow.dim .o-slider { opacity: .38; }
+
 /* each layer's light: dim at rest (brighter the more of it there is), a blink when it plays */
 .o-led {
   display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 2px;
