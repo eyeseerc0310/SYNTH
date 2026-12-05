@@ -592,12 +592,34 @@ function showPause(): void {
 }
 $('start').addEventListener('click', () => start());
 // Touching the water: a soft note from the key (higher up the screen, higher
-// the note) and a ring where you touched. Taps on the controls never get here.
+// the note) and a ring where you touched. Drag and you stir it: a whoosh that
+// follows your finger, and the water moves with it. Taps on the controls
+// never get here.
+const strokes = new Map<number, { x0: number; y0: number; x: number; y: number; t: number; far: boolean }>();
 canvas.addEventListener('pointerdown', e => {
   if (!started || paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
   const r = canvas.getBoundingClientRect();
   audio.touch((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  strokes.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, far: false });
+  canvas.setPointerCapture(e.pointerId); // keep stirring when a mouse wanders over the panel
 });
+const letGoOfWater = (e: PointerEvent) => { if (strokes.delete(e.pointerId) && !strokes.size) audio.stirEnd(); };
+canvas.addEventListener('pointermove', e => {
+  const s = strokes.get(e.pointerId);
+  if (!s) return;
+  if (paused) { letGoOfWater(e); return; }
+  const dt = (e.timeStamp - s.t) / 1000;
+  if (dt < 0.03) return; // plenty often
+  if (!s.far && Math.hypot(e.clientX - s.x0, e.clientY - s.y0) < 10) return; // still just a touch
+  s.far = true;
+  const r = canvas.getBoundingClientRect(), side = Math.min(r.width, r.height);
+  audio.stir((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height,
+    (e.clientX - s.x) / side / Math.min(dt, 0.2), (e.clientY - s.y) / side / Math.min(dt, 0.2));
+  s.x = e.clientX; s.y = e.clientY; s.t = e.timeStamp;
+});
+canvas.addEventListener('pointerup', letGoOfWater);
+canvas.addEventListener('pointercancel', letGoOfWater);
+canvas.addEventListener('lostpointercapture', letGoOfWater);
 canvas.addEventListener('click', () => { if (!started) start(); });
 showPause();
 

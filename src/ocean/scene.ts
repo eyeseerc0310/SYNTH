@@ -92,6 +92,10 @@ interface Spark { x: number; y: number; life: number; max: number; b: number }
 interface Speck { x: number; y: number; vx: number; vy: number; a: number; vis: number }
 /** A ring on the water: a raindrop, a melody note, a singing bowl. */
 interface Ring { x: number; y: number; life: number; max: number; r: number; a: number; glow: boolean }
+/** Where you stirred the water: it moves along with your finger for a moment. */
+interface Stir { x: number; y: number; vx: number; vy: number; s: number }
+/** A fleck of foam (or, at night, light) left in your finger's wake. */
+interface Wake { x: number; y: number; vx: number; vy: number; life: number; max: number; a: number; glow: boolean }
 interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
 
 const JELLY = 8;
@@ -128,6 +132,9 @@ export class Scene implements Surface {
   private specks: Speck[] = [];
   private rings: Ring[] = [];
   private scares: Scare[] = [];
+  private stirs: Stir[] = [];
+  private wakes: Wake[] = [];
+  private lastStir: { x: number; y: number; t: number; ring: number } | null = null;
   private rocks: Rock[] = [];
   private giant: Giant | null = null;
   private nextRay = 40;
@@ -194,7 +201,8 @@ export class Scene implements Surface {
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
     for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
-    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares]) { o.x *= sx; o.y *= sy; }
+    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes]) { o.x *= sx; o.y *= sy; }
+    if (this.lastStir) { this.lastStir.x *= sx; this.lastStir.y *= sy; }
     if (this.giant) { const g = this.giant; g.x0 *= sx; g.x1 *= sx; g.y0 *= sy; g.y1 *= sy; g.size *= Math.sqrt(sx * sy); }
     const first = !this.W;
     this.W = W;
@@ -320,6 +328,18 @@ export class Scene implements Surface {
 
     for (const s of this.scares) s.s *= Math.exp(-dt * 1.6);
     this.scares = this.scares.filter(s => s.s > 0.04);
+    // where you stirred, the water carries things along with your finger for a moment
+    for (const s of this.stirs) s.s *= Math.exp(-dt * 2.5);
+    this.stirs = this.stirs.filter(s => s.s > 0.03);
+    const carry = (o: { x: number; y: number; vx: number; vy: number }, k: number) => {
+      for (const s of this.stirs) {
+        const dx = o.x - s.x, dy = o.y - s.y, d2 = dx * dx + dy * dy;
+        if (d2 >= 1600) continue;
+        const w = Math.min(1, s.s * (1 - Math.sqrt(d2) / 40) * k * dt);
+        o.vx += (s.vx - o.vx) * w;
+        o.vy += (s.vy - o.vy) * w;
+      }
+    };
 
     // specks: drifting bits in the water (none in a still sea)
     const nSpecks = Math.min(this.specks.length, Math.round(62 * I * (0.4 + 0.6 * f.mixWaves) * Math.min(1.4, area)));
@@ -327,6 +347,7 @@ export class Scene implements Surface {
       p.vis = ease(p.vis, i < nSpecks ? 1 : 0, 2);
       p.vx = ease(p.vx, this.flowX * 0.6 + g.x * 14 + Math.sin(f.t * 0.3 + i) * 1.5, 1.5);
       p.vy = ease(p.vy, this.flowY * 0.6 + g.y * 14 + Math.cos(f.t * 0.27 + i * 1.7) * 1.5, 1.5);
+      carry(p, 8);
       p.x = (p.x + p.vx * dt + W) % W;
       p.y = (p.y + p.vy * dt + H) % H;
     });
@@ -346,6 +367,7 @@ export class Scene implements Surface {
       const thrust = Math.max(0, dBreath) * 5 + j.kick * 6;
       j.vx += (Math.cos(j.ang) * thrust + this.flowX * 0.25 + g.x * 4 - j.vx * 0.6) * dt;
       j.vy += (Math.sin(j.ang) * thrust + this.flowY * 0.25 + g.y * 4 - j.vy * 0.6) * dt;
+      carry(j, 1.5);
       j.x += j.vx * dt; j.y += j.vy * dt;
       const m = j.r + 12;
       if (j.x < -m) j.x += W + 2 * m; else if (j.x > W + m) j.x -= W + 2 * m;
@@ -357,6 +379,7 @@ export class Scene implements Surface {
       b.life += dt;
       b.vx = ease(b.vx, this.flowX * 0.8 + g.x * 10 + Math.sin(b.life * 3 + b.max) * 2, 0.8);
       b.vy = ease(b.vy, this.flowY * 0.8 + g.y * 10 - 1, 0.8);
+      carry(b, 8);
       b.x += b.vx * dt; b.y += b.vy * dt;
     }
     this.bubbles = this.bubbles.filter(b => b.life < b.max + 0.15).slice(-120);
@@ -384,6 +407,8 @@ export class Scene implements Surface {
     }
     for (const ring of this.rings) ring.life += dt;
     this.rings = this.rings.filter(ring => ring.life < ring.max);
+    for (const w of this.wakes) { w.life += dt; w.vx *= Math.exp(-dt * 2); w.vy *= Math.exp(-dt * 2); w.x += w.vx * dt; w.y += w.vy * dt; }
+    this.wakes = this.wakes.filter(w => w.life < w.max).slice(-400);
 
     // a manta ray glides by now and then between the whales' songs
     if (!this.giant && a.whale > 0.15 && f.t > this.nextRay) this.startGiant('ray', f.t);
@@ -443,6 +468,31 @@ export class Scene implements Surface {
         const tx = (e.x ?? 0.5) * W, ty = (e.y ?? 0.5) * H;
         this.rings.push({ x: tx, y: ty, life: 0, max: 2.6, r: 12 + e.vel * 10, a: 0.3 + e.vel * 0.35, glow: f.pal.bio > 0.5 });
         this.scares.push({ x: tx, y: ty, s: 0.35 + e.vel * 0.4 });
+        break;
+      }
+      case 'stir': { // you stirred the water: it swirls along with your finger, the plants lean that way, foam trails behind and the fish keep clear
+        const sx = (e.x ?? 0.5) * W, sy = (e.y ?? 0.5) * H, dx = e.dx ?? 0, dy = e.dy ?? 0;
+        const v = 25 + e.vel * 45; // px a second
+        this.stirs.push({ x: sx, y: sy, vx: dx * v, vy: dy * v, s: 0.4 + e.vel * 0.6 });
+        this.scares.push({ x: sx, y: sy, s: 0.1 + e.vel * 0.25 });
+        this.gust.tx += (dx * e.vel * 0.7 - this.gust.tx) * 0.25;
+        this.gust.ty += (dy * e.vel * 0.35 - this.gust.ty) * 0.25;
+        // the wake: flecks all along the stroke since the last one, spreading a little to each side
+        const glow = f.pal.bio > 0.5, last = this.lastStir;
+        const fx = last && f.t - last.t < 0.25 ? last.x : sx, fy = last && f.t - last.t < 0.25 ? last.y : sy;
+        const n = Math.min(24, 1 + Math.round(Math.hypot(sx - fx, sy - fy) / 1.5));
+        for (let i = 0; i < n; i++) {
+          const k = (i + r()) / n, side = (r() < 0.5 ? -1 : 1) * (2 + r() * 6);
+          this.wakes.push({
+            x: fx + (sx - fx) * k, y: fy + (sy - fy) * k,
+            vx: dx * v * 0.25 - dy * side, vy: dy * v * 0.25 + dx * side,
+            life: 0, max: 0.9 + r() * 1.3, a: 0.3 + e.vel * 0.4, glow,
+          });
+        }
+        if (!last || f.t - last.ring > 0.3) { // and now and then a small ring
+          this.rings.push({ x: sx, y: sy, life: 0, max: 1.4, r: 4 + e.vel * 4, a: 0.2 + e.vel * 0.2, glow });
+          this.lastStir = { x: sx, y: sy, t: f.t, ring: f.t };
+        } else this.lastStir = { x: sx, y: sy, t: f.t, ring: last.ring };
         break;
       }
       case 'gust':
@@ -774,6 +824,13 @@ export class Scene implements Surface {
         if (g.glow) this.add(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.glow, a);
         else this.blend(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.foam, a);
       }
+    }
+    // your finger's wake: flecks of foam, or of light at night
+    for (const w of this.wakes) {
+      const k = w.life / w.max, a = w.a * (1 - k) * Math.min(1, w.life * 10);
+      if (w.glow) { this.add(w.x, w.y, pal.glow, a); continue; }
+      this.blend(w.x + 1, w.y + 1, pal.ramp[3], a * 0.35); // its shadow on the sand, so it shows on pale water too
+      this.blend(w.x, w.y, pal.foam, a);
     }
     // sparkles: flickering points of light
     for (const s of this.sparks) {
