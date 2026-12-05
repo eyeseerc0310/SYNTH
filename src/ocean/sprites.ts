@@ -426,11 +426,58 @@ export function rockSprite(r: () => number, R: number, seed: number): Sprite {
 
 // ---------- kelp ----------
 
-export interface Strand { dx: number; dy: number; len: number; ph: number; ang: number }
 /** How the water moves the plants this frame. */
 export interface Sway { t: number; om: number; sway: number; flowA: number; flowK: number; gustX: number; gustY: number }
 
 const mixRGB = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+
+// ---------- swaying in segments ----------
+//
+// A strand is walked a pixel at a time from its base. Each segment bends a
+// little off the strand's lean by an angle that follows a sine running up the
+// strand (so a ripple travels along it). The sine is stepped by rotation, and
+// the bend's cos/sin come from short series (the bend stays under ~1.2 rad),
+// so a segment costs no trig calls.
+
+/** How far along the ripple each segment is. */
+const RIP = 0.38, RC = Math.cos(RIP), RS = Math.sin(RIP);
+/** Shades of one colour from the water's colour at the base (u 0) to itself (u 1), in LUT steps. */
+const LUT = 15;
+
+/** The lean of a strand as a unit vector: its own way, with the current and with any gust. */
+function leanOf(b: Blade, f: Sway, lean: number, out: number[]): void {
+  const dx = Math.cos(b.ang) * (1 - lean) + Math.cos(f.flowA) * lean * (0.4 + f.flowK) + f.gustX;
+  const dy = Math.sin(b.ang) * (1 - lean) + Math.sin(f.flowA) * lean * (0.4 + f.flowK) + f.gustY;
+  const m = Math.hypot(dx, dy) || 1;
+  out[0] = dx / m; out[1] = dy / m;
+}
+
+/**
+ * Walks one strand: calls seg(x, y, cx, cy, k, u) at each of its len segments,
+ * (cx, cy) the segment's direction, u 0 at the base … 1 at the tip.
+ */
+function walk(x: number, y: number, len: number, lx: number, ly: number, amp: number, ph: number,
+  seg: (x: number, y: number, cx: number, cy: number, k: number, u: number) => void): void {
+  let s = Math.sin(ph), c = Math.cos(ph);
+  for (let k = 0; k < len; k++) {
+    const u = (k + 1) / len;
+    const e = amp * s * (0.3 + u), e2 = e * e;
+    const ce = 1 - e2 * (0.5 - e2 * (1 / 24 - e2 / 720)), se = e * (1 - e2 * (1 / 6 - e2 / 120));
+    const cx = lx * ce - ly * se, cy = ly * ce + lx * se;
+    x += cx * 1.1; y += cy * 1.1;
+    seg(x, y, cx, cy, k, u);
+    const s2 = s * RC - c * RS; c = c * RC + s * RS; s = s2;
+  }
+}
+
+/** A colour in LUT+1 steps, from mixed toward the water (by k at u 0) to itself at u 1. */
+function ramp(c: RGB, deep: RGB, k: number): RGB[] {
+  const out: RGB[] = [];
+  for (let q = 0; q <= LUT; q++) out.push(mixRGB(c, deep, (1 - q / LUT) * k));
+  return out;
+}
+
+const L = [0, 0];
 
 /**
  * Kelp, rising from a holdfast on the sand toward the surface: each strand a
@@ -439,42 +486,39 @@ const mixRGB = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[
  * spray of blades where it reaches the surface. Dark and bluish at the base,
  * brighter toward the top.
  */
-export function drawKelp(p: Paint, x0: number, y0: number, strands: Strand[], g: number, f: Sway, pal: Palette, a = 1): void {
+export function drawKelp(p: Paint, x0: number, y0: number, strands: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
   const deep = pal.ramp[2];
   const [k0, k1] = pal.kelp;
   const n = 1 - 0.45 * pal.bio; // at night the pale parts stay dim
   const stalkLo = shade(k0, -0.35), bladeHi = shade(k1, 0.3 * n), bladeLo = mixRGB(k0, k1, 0.45);
   const float = shade(k1, 0.5 * n), floatShade = shade(k0, -0.2);
   // the deeper part of the plant takes on the water's colour
-  const tint = (c: RGB, u: number): RGB => mixRGB(c, deep, (1 - u) * 0.38);
-  const lean = 0.65;
+  const stalk: RGB[] = [], T = 0.38;
+  for (let q = 0; q <= LUT; q++) stalk.push(mixRGB(mixRGB(stalkLo, k0, q / LUT), deep, (1 - q / LUT) * T));
+  const thick = ramp(stalkLo, deep, T), blade = ramp(k1, deep, T), hi = ramp(bladeHi, deep, T), lo = ramp(bladeLo, deep, T);
+  const amp = f.sway;
   for (const st of strands) {
-    let x = x0 + st.dx, y = y0 + st.dy;
+    const x = x0 + st.dx, y = y0 + st.dy;
     const len = Math.round(st.len * g * (0.5 + 0.5 * g));
     if (len < 1) continue;
     // the holdfast
-    for (const [hx, hy] of [[-1, 0], [0, 0], [1, 0], [0, 1]]) p.blend(x + hx, y + hy, tint(stalkLo, 0), a);
-    const dx0 = Math.cos(st.ang) * (1 - lean) + Math.cos(f.flowA) * lean * (0.4 + f.flowK) + f.gustX;
-    const dy0 = Math.sin(st.ang) * (1 - lean) + Math.sin(f.flowA) * lean * (0.4 + f.flowK) + f.gustY;
-    const a0 = Math.atan2(dy0, dx0);
-    for (let k = 0; k < len; k++) {
-      const u = (k + 1) / len; // 0 at the sand … 1 at the surface
-      const ang = a0 + f.sway * Math.sin(f.t * f.om + st.ph - k * 0.38) * (0.3 + u);
-      const cx = Math.cos(ang), cy = Math.sin(ang);
-      x += cx * 1.1;
-      y += cy * 1.1;
-      p.blend(x, y, tint(mixRGB(stalkLo, k0, u), u), a);
-      if (u < 0.35) p.blend(x - cy, y + cx, tint(stalkLo, u), a); // a thicker stalk near the holdfast
+    const h = thick[0];
+    p.blend(x - 1, y, h, a); p.blend(x, y, h, a); p.blend(x + 1, y, h, a); p.blend(x, y + 1, h, a);
+    leanOf(st, f, 0.65, L);
+    walk(x, y, len, L[0], L[1], amp, f.t * f.om + st.ph, (x, y, cx, cy, k, u) => {
+      const q = Math.round(u * LUT);
+      p.blend(x, y, stalk[q], a);
+      if (u < 0.35) p.blend(x - cy, y + cx, thick[q], a); // a thicker stalk near the holdfast
       if (k % 2 === 1 && k < len - 1) {
         // a blade on alternate sides, streaming up beside the stalk: a long
         // leaf, widest in the middle, its edge toward the light paler
-        const side = k % 4 === 1 ? 1 : -1;
-        const ba = ang + side * 0.42;
-        const bx = Math.cos(ba), by = Math.sin(ba);
+        const side = k % 4 === 1 ? 1 : -1, cb = 0.9131, sb = 0.4078 * side; // ±0.42 rad off the stalk
+        const bx = cx * cb - cy * sb, by = cy * cb + cx * sb;
         // one pixel across the blade, toward its lit edge (and the other way)
         const ex = -by * side, ey = bx * side;
         const lit = ex * LX + ey * LY > 0 ? 1 : -1;
-        const [ox, oy] = Math.abs(ex) > Math.abs(ey) ? [Math.sign(ex) * lit, 0] : [0, Math.sign(ey) * lit];
+        const horiz = Math.abs(ex) > Math.abs(ey);
+        const ox = horiz ? (ex > 0 ? lit : -lit) : 0, oy = horiz ? 0 : (ey > 0 ? lit : -lit);
         const floated = u > 0.45;
         if (floated) { // a float where the blade meets the stalk
           p.blend(x + bx, y + by, float, a);
@@ -483,19 +527,20 @@ export function drawKelp(p: Paint, x0: number, y0: number, strands: Strand[], g:
         const d0 = floated ? 2 : 1, bl = 3 + Math.round(2 * u);
         for (let d = 0; d < bl; d++) {
           const px = x + bx * (d0 + d), py = y + by * (d0 + d);
-          p.blend(px, py, tint(d === bl - 1 ? bladeHi : k1, u), a);
-          if (d > 0 && d < bl - 1) p.blend(px + ox, py + oy, tint(bladeHi, u), a);
-          if (bl >= 5 && d === bl >> 1) p.blend(px - ox, py - oy, tint(bladeLo, u), a);
+          p.blend(px, py, d === bl - 1 ? hi[q] : blade[q], a);
+          if (d > 0 && d < bl - 1) p.blend(px + ox, py + oy, hi[q], a);
+          if (bl >= 5 && d === bl >> 1) p.blend(px - ox, py - oy, lo[q], a);
         }
       }
       if (k === len - 1) {
-        // at the surface: a spray of blades
-        for (const s of [-0.5, 0, 0.5]) {
-          const ba = ang + s;
-          for (let d = 1; d <= 3; d++) p.blend(x + Math.cos(ba) * d, y + Math.sin(ba) * d, d === 3 ? bladeHi : k1, a);
+        // at the surface: a spray of blades (straight on, and ±0.5 rad)
+        for (let s = -1; s <= 1; s++) {
+          const ss = 0.4794 * s, cs = s === 0 ? 1 : 0.8776;
+          const bx = cx * cs - cy * ss, by = cy * cs + cx * ss;
+          for (let d = 1; d <= 3; d++) p.blend(x + bx * d, y + by * d, d === 3 ? bladeHi : k1, a);
         }
       }
-    }
+    });
   }
 }
 
@@ -503,13 +548,6 @@ export function drawKelp(p: Paint, x0: number, y0: number, strands: Strand[], g:
 
 /** A blade or frond of a clump: where it starts from the clump's middle, how long, its beat and its lean. */
 export interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
-
-/** Each strand leans its own way, with the current and with any gust. */
-function leanOf(b: Blade, f: Sway, lean: number): number {
-  const dx0 = Math.cos(b.ang) * (1 - lean) + Math.cos(f.flowA) * lean * (0.4 + f.flowK) + f.gustX;
-  const dy0 = Math.sin(b.ang) * (1 - lean) + Math.sin(f.flowA) * lean * (0.4 + f.flowK) + f.gustY;
-  return Math.atan2(dy0, dx0);
-}
 
 /**
  * A clump of seagrass: many short blades, dark and bluish at the base, green
@@ -519,19 +557,18 @@ function leanOf(b: Blade, f: Sway, lean: number): number {
 export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
   const [g0, g1] = pal.grass, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
   const steps = [mixRGB(shade(g0, -0.32), deep, 0.3), mixRGB(g0, deep, 0.1), g0, mixRGB(g0, g1, 0.55), g1, shade(g1, 0.22 * n)];
+  const amp = f.sway * 0.6, ph0 = f.t * f.om;
   for (const b of blades) {
-    let x = x0 + b.dx, y = y0 + b.dy;
+    const x = x0 + b.dx, y = y0 + b.dy;
     const len = Math.round(b.len * g);
     if (len < 1) continue;
-    const a0 = leanOf(b, f, 0.35), inner = Math.abs(b.dx) < 3 && Math.abs(b.dy) < 2.5;
+    const inner = Math.abs(b.dx) < 3 && Math.abs(b.dy) < 2.5, tip = len > 2 ? len - 1 : -1;
+    leanOf(b, f, 0.35, L);
     p.blend(x, y, steps[0], a);
-    for (let k = 0; k < len; k++) {
-      const u = (k + 1) / len;
-      const an = a0 + f.sway * 0.6 * Math.sin(f.t * f.om + b.ph - k * 0.38) * (0.3 + u);
-      x += Math.cos(an) * 1.1; y += Math.sin(an) * 1.1;
-      p.blend(x, y, steps[Math.min(5, Math.round(u * 4) + (k === len - 1 && len > 2 ? 1 : 0))], a);
+    walk(x, y, len, L[0], L[1], amp, ph0 + b.ph, (x, y, _cx, _cy, k, u) => {
+      p.blend(x, y, steps[Math.min(5, Math.round(u * 4) + (k === tip ? 1 : 0))], a);
       if (inner && k === 0) p.blend(x + 1, y, steps[1], a); // thicker at the base
-    }
+    });
   }
 }
 
@@ -543,25 +580,27 @@ export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: 
 export function drawWeed(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
   const [w0, w1] = pal.weed, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
   const lo = mixRGB(shade(w0, -0.18), deep, 0.25), tip = shade(w1, 0.3 * n);
+  // along the frond: lo → w0 by u 0.3, then → w1; the ribbon's edge lo → w0; a leaflet halfway to the tip
+  const body: RGB[] = [], edge: RGB[] = [], leaf: RGB[] = [];
+  for (let q = 0; q <= LUT; q++) {
+    const u = q / LUT, c = u < 0.3 ? mixRGB(lo, w0, u / 0.3) : mixRGB(w0, w1, (u - 0.3) / 0.7);
+    body.push(c); edge.push(mixRGB(lo, w0, u)); leaf.push(mixRGB(c, tip, 0.5));
+  }
   for (const b of blades) {
-    let x = x0 + b.dx, y = y0 + b.dy;
+    const x = x0 + b.dx, y = y0 + b.dy;
     const len = Math.round(b.len * g * (0.5 + 0.5 * g));
     if (len < 1) continue;
-    const a0 = leanOf(b, f, 0.5);
+    leanOf(b, f, 0.5, L);
     p.blend(x, y, lo, a);
-    for (let k = 0; k < len; k++) {
-      const u = (k + 1) / len;
-      const an = a0 + f.sway * Math.sin(f.t * f.om + b.ph - k * 0.38) * (0.3 + u);
-      const cx = Math.cos(an), cy = Math.sin(an);
-      x += cx * 1.1; y += cy * 1.1;
-      const c = u < 0.3 ? mixRGB(lo, w0, u / 0.3) : mixRGB(w0, w1, (u - 0.3) / 0.7);
-      p.blend(x, y, k === len - 1 ? tip : c, a);
-      if (u < 0.4) p.blend(x - cy, y + cx, mixRGB(lo, w0, u), a); // a wider ribbon near the base
+    walk(x, y, len, L[0], L[1], f.sway, f.t * f.om + b.ph, (x, y, cx, cy, k, u) => {
+      const q = Math.round(u * LUT);
+      p.blend(x, y, k === len - 1 ? tip : body[q], a);
+      if (u < 0.4) p.blend(x - cy, y + cx, edge[q], a); // a wider ribbon near the base
       if (k % 3 === 2 && k < len - 1) { // a leaflet
         const side = (k / 3) % 2 < 1 ? 1 : -1;
-        p.blend(x - cy * side * 1.2 + cx * 0.6, y + cx * side * 1.2 + cy * 0.6, mixRGB(c, tip, 0.5), a);
+        p.blend(x - cy * side * 1.2 + cx * 0.6, y + cx * side * 1.2 + cy * 0.6, leaf[q], a);
       }
-    }
+    });
   }
 }
 

@@ -8,7 +8,7 @@ import { BAYER, fbm, hash, rng } from './noise';
 import { PALETTES, pack, type Palette, type RGB } from './palettes';
 import {
   anemoneDisc, brainCoral, branchCoral, drawCrab, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, fanCoral,
-  rockSprite, rockTones, tableCoral, tones, tubeCoral, type Blade, type Sprite, type Strand, type Sway,
+  rockSprite, rockTones, tableCoral, tones, tubeCoral, type Blade, type Sprite, type Sway,
 } from './sprites';
 
 const SIZES: [string, number][] = [['Chunky', 10], ['Medium', 6], ['Fine', 4]];
@@ -71,16 +71,10 @@ const noMix = Object.fromEntries(LAYERS.map(L => [L, 0])) as Mix;
 const frameFor = (pal: Palette, t: number): LifeFrame => ({
   t, dt: 0, I: 0.5, amt: noMix, pal, level: 0.25, flowX: 4, flowY: -9, gustX: 0, gustY: 0, sway: 0.35, waveSpeed: 0.4,
 });
-type Bare = Record<string, unknown>;
 function clearLife(): void {
   life.coral = []; life.plants = []; life.details = []; life.turtles = [];
   for (const c of life.crabs) { c.vis = 0; c.on = false; }
   for (const sc of life.schools) sc.fish = [];
-}
-function oldPlant(p: Plate, pal: Palette, kind: 'grass' | 'weed' | 'kelp', blades: Blade[], x: number, y: number, t: number): void {
-  clearLife();
-  life.plants = [{ kind, order: 0, g: 1, blades, u: 0, v: 0, ox: 0, oy: 0, x, y } as Bare as never];
-  life.drawFloor(p, frameFor(pal, t));
 }
 function oldCrab(p: Plate, pal: Palette, x: number, y: number): void {
   clearLife();
@@ -102,7 +96,7 @@ function fish(p: Plate, pal: Palette, x: number, y: number): void {
 
 // ---------- the new drawing ----------
 
-const KELP: Strand[] = [
+const KELP: Blade[] = [
   { dx: -2, dy: 0, len: 24, ph: 0.3, ang: -1.9 },
   { dx: 0, dy: 2, len: 30, ph: 2.1, ang: -1.2 },
   { dx: 2, dy: 0, len: 20, ph: 4, ang: -0.6 },
@@ -112,7 +106,6 @@ const GRASS: Blade[] = Array.from({ length: 26 }, () => {
   const a = rb() * Math.PI * 2, d = Math.sqrt(rb()) * 5;
   return { dx: Math.cos(a) * d * 1.3, dy: Math.sin(a) * d, len: 3 + rb() * 4, ph: rb() * 6.28, ang: rb() * 6.28 };
 });
-const GRASS_OLD: Blade[] = Array.from({ length: 18 }, () => ({ dx: (rb() - 0.5) * 14, dy: (rb() - 0.5) * 10, len: 3 + rb() * 4, ph: rb() * 6.28, ang: rb() * 6.28 }));
 const WEED: Blade[] = Array.from({ length: 5 }, (_, k) => ({ dx: k - 2, dy: k % 2, len: 8 + rb() * 7, ph: rb() * 6.28, ang: -1.6 + (k - 2) * 0.35 }));
 const NEW: Record<Kind, Sprite> = {
   branch: branchCoral(rng(31), 31),
@@ -157,12 +150,12 @@ const SUBJECTS: Subject[] = [
     draw(p, pal) { fish(p, pal, 4, 4); rock(p, pal, rocks[0], 17, 20); rock(p, pal, rocks[1], 41, 21); },
   },
   {
-    name: 'Plants', note: 'Left of each pair: now. Right: new. Seagrass (a fuller clump, dark base, pale tips), seaweed (a ribbon with leaflets), kelp (wider blades, floats near the surface). Swaying.', w: 150, h: 46, moves: true,
+    name: 'Plants', note: 'Seagrass (a full clump, dark base, pale tips), seaweed (a ribbon with leaflets), kelp (wide blades with a lit edge, floats near the surface). Swaying.', w: 110, h: 46, moves: true,
     draw(p, pal, t) {
       fish(p, pal, 4, 4);
-      oldPlant(p, pal, 'grass', GRASS_OLD, 14, 28, t); drawGrass(p, 36, 28, GRASS, 1, swayAt(t), pal);
-      oldPlant(p, pal, 'weed', WEED, 60, 38, t); drawWeed(p, 78, 38, WEED, 1, swayAt(t), pal);
-      oldPlant(p, pal, 'kelp', KELP, 100, 42, t); drawKelp(p, 132, 42, KELP, 1, swayAt(t), pal);
+      drawGrass(p, 18, 28, GRASS, 1, swayAt(t), pal);
+      drawWeed(p, 48, 38, WEED, 1, swayAt(t), pal);
+      drawKelp(p, 82, 42, KELP, 1, swayAt(t), pal);
     },
   },
   {

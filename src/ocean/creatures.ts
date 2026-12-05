@@ -16,7 +16,10 @@ import { smooth } from './tide';
 import { shade, type Palette, type RGB } from './palettes';
 import { POKE, type Mix } from './life';
 import { rng } from './noise';
-import { coralSprite, drawShadow, drawSprite, drawTentacles, rockSprite, rockTones, tones, type CoralKind, type Sprite } from './sprites';
+import {
+  coralSprite, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, rockSprite, rockTones, tones,
+  type Blade, type CoralKind, type Sprite, type Sway,
+} from './sprites';
 
 /** What the creatures draw onto. */
 export interface Surface {
@@ -53,7 +56,6 @@ export interface Food { x: number; y: number; taken?: boolean; eaten?: boolean; 
 interface Anchor { u: number; v: number; ox: number; oy: number; x: number; y: number }
 interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g: number; sp: Sprite; rot: number }
 type PlantKind = 'weed' | 'grass' | 'kelp';
-interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[] }
 interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
@@ -107,7 +109,11 @@ export class Life {
     // plants: seagrass meadows first, then seaweed by the rocks, then tall kelp
     this.plants = [];
     for (let i = 0; i < 16; i++) {
-      const blades = Array.from({ length: 12 + Math.floor(r() * 13) }, () => ({ dx: (r() - 0.5) * 14, dy: (r() - 0.5) * 10, len: 3 + r() * 4, ph: r() * TAU, ang: r() * TAU }));
+      // a full clump: blades crowd toward the middle
+      const blades = Array.from({ length: 20 + Math.floor(r() * 14) }, () => {
+        const a = r() * TAU, d = Math.sqrt(r()) * 6;
+        return { dx: Math.cos(a) * d * 1.3, dy: Math.sin(a) * d, len: 3 + r() * 4, ph: r() * TAU, ang: r() * TAU };
+      });
       this.plants.push({ kind: 'grass', order: r() * 0.45, g: 0, blades, u: 0.05 + r() * 0.9, v: 0.06 + r() * 0.88, ox: 0, oy: 0, x: 0, y: 0 });
     }
     for (let i = 0; i < 16; i++) {
@@ -424,7 +430,7 @@ export class Life {
 
   // ---------- drawing ----------
 
-  /** On the sea floor: shells, starfish, plants, coral, crabs. */
+  /** On the sea floor: shells, starfish, seagrass, seaweed, coral, rocks, kelp, crabs. */
   drawFloor(s: Surface, f: LifeFrame): void {
     const pal = f.pal;
     for (const d of this.details) {
@@ -436,12 +442,12 @@ export class Life {
       for (const [ax, ay] of arms) { s.blend(d.x + ax, d.y + ay, pal.star, 0.85 * dim); s.blend(d.x + ax / 2, d.y + ay / 2, pal.star, dim); }
     }
     this.drawPlants(s, f, 'grass');
+    this.drawPlants(s, f, 'weed'); // seaweed among the coral, under it
     const cols = rockTones(pal);
     this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1));
     this.drawCoral(s, f);
     // the rocks on top: the coral grows up around them
     this.rocks.forEach((rk, i) => drawSprite(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, cols));
-    this.drawPlants(s, f, 'weed');
     this.drawPlants(s, f, 'kelp');
     for (const c of this.crabs) {
       if (c.vis < 0.03) continue;
@@ -473,41 +479,18 @@ export class Life {
     }
   }
 
+  /**
+   * One kind of plant: seagrass clumps, seaweed or kelp, dark at the base and
+   * light at the tips, swaying in segments with the waves, the current and
+   * any gust (sprites.ts).
+   */
   private drawPlants(s: Surface, f: LifeFrame, kind: PlantKind): void {
-    const pal = f.pal;
-    const om = 0.7 + 1.3 * f.waveSpeed;
-    const flowA = Math.atan2(f.flowY, f.flowX);
-    const flowK = Math.min(1, Math.hypot(f.flowX, f.flowY) / 20);
-    for (const p of this.plants) {
-      if (p.kind !== kind || p.g < 0.01) continue;
-      const dim = 1 - s.depthAt(p.x, p.y) * 0.4;
-      for (const b of p.blades) {
-        let x = p.x + b.dx, y = p.y + b.dy;
-        const len = Math.round(b.len * p.g * (kind === 'grass' ? 1 : 0.5 + 0.5 * p.g));
-        // the way this strand leans: its own direction, the current, and any gust
-        const lean = kind === 'kelp' ? 0.65 : kind === 'weed' ? 0.5 : 0.35;
-        const dx0 = Math.cos(b.ang) * (1 - lean) + Math.cos(flowA) * lean * (0.4 + flowK) + f.gustX;
-        const dy0 = Math.sin(b.ang) * (1 - lean) + Math.sin(flowA) * lean * (0.4 + flowK) + f.gustY;
-        const a0 = Math.atan2(dy0, dx0);
-        for (let k = 0; k < len; k++) {
-          // each segment waves a little later than the one before: a ripple runs up the strand
-          const a = a0 + f.sway * (kind === 'grass' ? 0.6 : 1) * Math.sin(f.t * om + b.ph - k * 0.38) * (0.3 + k / Math.max(1, len));
-          x += Math.cos(a) * 1.1;
-          y += Math.sin(a) * 1.1;
-          if (kind === 'grass') s.blend(x, y, pal.grass[k >= len - 1 ? 1 : 0], 0.85 * dim);
-          else if (kind === 'weed') s.blend(x, y, pal.weed[(k + b.ph * 3) % 3 < 1 ? 1 : 0], 0.9 * dim);
-          else {
-            s.blend(x, y, pal.kelp[0], 0.92 * dim);
-            if (k < len * 0.6) s.blend(x + Math.sin(a) * 0.9, y - Math.cos(a) * 0.9, shade(pal.kelp[0], -0.25), 0.8 * dim); // a thicker stalk near the holdfast
-            if (k % 2 === 1) { // a leaf on alternate sides, leaning back along the stalk
-              const side = k % 4 === 1 ? 1 : -1;
-              for (const d of [1.2, 2.3]) s.blend(x - Math.sin(a) * side * d - Math.cos(a) * (d - 1), y + Math.cos(a) * side * d - Math.sin(a) * (d - 1), pal.kelp[1], 0.85 * dim);
-            }
-            if (k === len - 1) s.blend(x + Math.cos(a), y + Math.sin(a), shade(pal.kelp[1], 0.3), 0.9 * dim);
-          }
-        }
-      }
-    }
+    const sway: Sway = {
+      t: f.t, om: 0.7 + 1.3 * f.waveSpeed, sway: f.sway, gustX: f.gustX, gustY: f.gustY,
+      flowA: Math.atan2(f.flowY, f.flowX), flowK: Math.min(1, Math.hypot(f.flowX, f.flowY) / 20),
+    };
+    const draw = kind === 'grass' ? drawGrass : kind === 'weed' ? drawWeed : drawKelp;
+    for (const p of this.plants) if (p.kind === kind && p.g >= 0.01) draw(s, p.x, p.y, p.blades, p.g, sway, f.pal);
   }
 
   /** Shadows on the sand of everything swimming (drawn before the swimmers). */
