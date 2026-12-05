@@ -33,30 +33,44 @@ body.at-sea .l-canvas, body.at-sea .l-mute, body.at-sea .l-main { visibility: hi
 body.deep .l-canvas:not(#near) { visibility: hidden; }
 
 /* ---------- the title ---------- */
-.l-main { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
+/* The title, and the cards below it, together in the middle of the screen */
+.l-main {
+  position: fixed; inset: 0; z-index: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: clamp(20px, 5vh, 48px);
+  padding: 16px;
+  pointer-events: none;
+}
 /* the pixel font is sharp at multiples of 8 px */
 .l-title {
-  margin: 0; font-size: 32px; font-weight: 400; letter-spacing: 4px;
+  margin: 0; font-size: 24px; font-weight: 400; letter-spacing: 3px;
   color: var(--o-text);
-  text-shadow: 0 4px 0 var(--o-shadow);
+  /* a hard outline in the cards' deep teal (so it reads on pale sky and cloud), and a drop below */
+  --ol: 2px; --ink: rgb(var(--o-bg));
+  text-shadow:
+    var(--ol) 0 0 var(--ink), calc(-1 * var(--ol)) 0 0 var(--ink), 0 var(--ol) 0 var(--ink), 0 calc(-1 * var(--ol)) 0 var(--ink),
+    var(--ol) var(--ol) 0 var(--ink), calc(-1 * var(--ol)) var(--ol) 0 var(--ink), var(--ol) calc(-1 * var(--ol)) 0 var(--ink), calc(-1 * var(--ol)) calc(-1 * var(--ol)) 0 var(--ink),
+    0 calc(3 * var(--ol)) 0 var(--o-shadow);
   opacity: 0; transform: translateY(8px);
   transition: opacity 1.4s var(--o-ease), transform 1.8s var(--o-ease);
 }
-@media (min-width: 700px) { .l-title { font-size: 64px; letter-spacing: 8px; text-shadow: 0 8px 0 var(--o-shadow); } }
+@media (min-width: 520px) and (min-height: 480px) { .l-title { font-size: 32px; letter-spacing: 4px; } }
+@media (min-width: 700px) and (min-height: 640px) { .l-title { font-size: 64px; letter-spacing: 8px; --ol: 4px; } }
 .l-title.in { opacity: 1; transform: none; }
-.l-title.out { opacity: 0; transform: translateY(-8px); transition-duration: 1.2s, 1.6s; }
+/* choosing a place, it goes with the other cards */
+body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
 
 /* ---------- the places ---------- */
-/* The title and the cards share the middle of the screen: the title comes
-   and goes first, then the cards fade in, one after the other. */
-.l-main > * { grid-area: 1 / 1; }
+/* Upright cards in a row, one after the other; where three don't fit across,
+   two, and the third centred below. */
 .l-places {
-  --card: min(256px, 34vw, 52vh);
-  display: flex; gap: 40px; align-items: center; justify-content: center;
+  --card: min(208px, 26vw, 34vh);
+  display: flex; flex-wrap: wrap; gap: 32px; align-items: center; justify-content: center;
+  max-width: 100%;
   pointer-events: none;
 }
-@media (max-width: 640px), (max-aspect-ratio: 4/5) {
-  .l-places { --card: min(300px, 64vw, 32vh); flex-direction: column; gap: 28px; }
+@media (max-width: 640px) {
+  .l-places { --card: min(160px, 40vw, 29vh); gap: 20px 16px; }
 }
 .l-card {
   position: relative; padding: 0; margin: 0;
@@ -83,7 +97,7 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
 }
 .l-frame {
   position: relative; display: block;
-  width: 100%; aspect-ratio: 1;
+  width: 100%; aspect-ratio: 3 / 4;
   overflow: hidden;
   border-bottom: 4px solid var(--o-line);
   background: var(--o-glass);
@@ -129,7 +143,7 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
   20% { transform: rotate(-3deg); } 40% { transform: rotate(2.5deg); }
   60% { transform: rotate(-1.5deg); } 80% { transform: rotate(.8deg); }
 }
-@media (min-width: 1100px) and (min-height: 760px) { .l-label, .l-soon { font-size: 24px; } }
+
 
 /* choosing a place: the others fade; the chosen card swells away as we fall */
 body.leaving .l-places .l-card:not(.chosen) { opacity: 0; transition: opacity .45s var(--o-ease) 0s; }
@@ -152,7 +166,7 @@ body.leaving .l-places .l-card:not(.chosen) { opacity: 0; transition: opacity .4
 body.lit .l-mute { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
-  .l-title, .l-title.in, .l-title.out { transform: none; }
+  .l-title, .l-title.in { transform: none; }
   .l-card, .l-places.in .l-card { translate: 0 0; animation: none; }
   .l-soon { animation: none; opacity: .85; }
   .l-card.soon.wobble .l-lift { animation: none; }

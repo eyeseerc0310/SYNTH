@@ -1,7 +1,9 @@
 // places.ts — the places you can go from the front page, one card each.
 // Adding a place is one more entry here (and its picture). A place that
-// isn't open yet shows fog and "COMING SOON": it can be focused and read
-// out, says it's unavailable, and only wobbles when pressed.
+// isn't open yet shows fog (each its own tint) and "COMING SOON": it can be
+// focused and read out, says it's unavailable, and only wobbles when pressed.
+
+import type { Tint } from './fog';
 
 export interface Place {
   id: string;
@@ -9,11 +11,13 @@ export interface Place {
   says: string;                 // what a screen reader hears
   href?: string;                // where it opens (none: coming soon)
   picture: 'reef' | 'fog';
+  tint?: Tint;                  // the fog's colour
 }
 
 export const PLACES: Place[] = [
   { id: 'shallows', name: 'SHALLOWS', says: 'SHALLOWS: a living reef with its own sound. Open.', href: './ocean.html', picture: 'reef' },
-  { id: 'soon', name: '? ? ?', says: 'Another place, coming soon.', picture: 'fog' },
+  { id: 'soon', name: '? ? ?', says: 'Another place, coming soon.', picture: 'fog', tint: 'night' },
+  { id: 'soon-2', name: '? ? ?', says: 'One more place, coming soon.', picture: 'fog', tint: 'dusk' },
 ];
 
 /** The cards, as real buttons. Each has a frame (the picture) and a label. */

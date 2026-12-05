@@ -2,10 +2,9 @@
 // clouds.ts, birds.ts) with soft wind and the odd chirp (sound.ts).
 //
 // OPENING. The screen starts black; the sky fades in over about two seconds
-// with the clouds and birds already moving. The title, ECOSYNTH, fades in over
-// the sky, stays a moment, and fades out again; then the places to go fade
-// in, one card after the other (places.ts). Coming back in the same visit,
-// the cards come straight away.
+// with the clouds and birds already moving. The title, ENVIROSYNTH, fades in
+// over the sky; then the places to go fade in below it, one card after the
+// other (places.ts). Coming back in the same visit, they come straight away.
 //
 // THE CARDS. SHALLOWS shows its sea live (preview.ts), as you left it; pointed
 // at or focused, the card lifts and its sea quickens. The place still to come
@@ -199,9 +198,9 @@ muteBtn.addEventListener('click', () => { sound.setMuted(!sound.muted); if (!sou
 showMute();
 
 // ---------- the opening ----------
-// draw a first frame, then fade the sky in; the title follows, then leaves
+// draw a first frame, then fade the sky in; the title follows, then the cards below it
 const title = $('title'), places = $('places');
-const showCards = () => { places.classList.add('in'); places.inert = false; };
+const showCards = () => { title.classList.add('in'); places.classList.add('in'); places.inert = false; };
 // back from SHALLOWS opened on its own page: we come up out of the fog
 let risen = false, seen = false;
 try {
@@ -212,13 +211,11 @@ try {
 } catch { /* storage blocked */ }
 if (risen) body.classList.add('lit', 'instant');
 else requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add('lit')));
-if (risen) title.hidden = true;
-else if (seen) { title.hidden = true; setTimeout(showCards, 900); }
+if (risen) { /* (the rise brings them) */ }
+else if (seen) setTimeout(showCards, 900);
 else {
   setTimeout(() => title.classList.add('in'), 1300);
-  setTimeout(() => title.classList.add('out'), 4800);
-  setTimeout(() => { showCards(); }, 5700);
-  setTimeout(() => { title.hidden = true; }, 6600);
+  setTimeout(showCards, 3000);
 }
 
 // ---------- the cards ----------
@@ -232,7 +229,7 @@ for (const { place, card, canvas } of buildCards(places)) {
     card.addEventListener('pointerleave', quick(false));
     card.addEventListener('focus', quick(true));
     card.addEventListener('blur', quick(false));
-  } else pictures.push(new Fog(canvas));
+  } else pictures.push(new Fog(canvas, place.tint));
   card.addEventListener('click', e => {
     if (place.id === 'shallows') { dive(card, e.detail === 0); return; }
     if (place.href) { location.href = place.href; return; }
@@ -327,6 +324,7 @@ async function dive(card: HTMLElement, byKey: boolean, fromHistory = false): Pro
   body.classList.remove('leaving');
   card.classList.remove('chosen');
   places.classList.remove('in');
+  title.classList.remove('in');
   main.inert = true;
   muteBtn.inert = true;
   if (byKey) host.querySelector<HTMLElement>('#back')?.focus();
