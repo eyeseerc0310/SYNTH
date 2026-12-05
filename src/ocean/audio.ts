@@ -105,18 +105,27 @@ export class OceanAudio {
     this.keyIdx = p.key;
   }
 
+  private own = true;      // our own context (suspended when paused), or the site's (only silenced)
+
   get running(): boolean { return !!this.ctx && this.ctx.state === 'running' && !this.paused; }
   /** The scene's clock while the sound runs. */
   sceneTime(): number { return (this.ctx?.currentTime ?? 0) + this.offset; }
   private get key() { return KEYS[this.keyIdx] ?? KEYS[0]; }
   private get chordNow(): number[] { return this.key.chords[this.chord % this.key.chords.length]; }
 
-  async start(sceneNow: number): Promise<void> {
+  /**
+   * Start the sound. Opened on its own, SHALLOWS makes its own context (from
+   * the Start press). Reached from the front page it's handed the site's
+   * context, already unlocked by the click on its card: then pausing only
+   * silences SHALLOWS (the context carries on for the front page's wind).
+   */
+  async start(sceneNow: number, shared?: AudioContext): Promise<void> {
     if (this.ctx) return;
     // iPad/iPhone: play like music, even in silent mode
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
     if (session) session.type = 'playback';
-    const ctx = (this.ctx = new AudioContext({ latencyHint: 'playback' }));
+    this.own = !shared;
+    const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 'playback' }));
     this.offset = sceneNow - ctx.currentTime;
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     const flt = (type: BiquadFilterType, f: number, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
@@ -272,7 +281,7 @@ export class OceanAudio {
   /** Runs every 100 ms (about once a second in a background tab). */
   private tick(): void {
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
+    if (!ctx || ctx.state !== 'running' || this.paused) return;
     const now = ctx.currentTime;
     if (this.stirV && now - this.stirV.last > 2) this.stirEnd(); // a lost finger
     const end = now + (document.hidden ? 4 : 0.6);
@@ -762,14 +771,15 @@ export class OceanAudio {
     return Math.min(1, Math.sqrt(s / this.wave.length) * 4);
   }
 
-  async pause(): Promise<void> {
+  /** Fade out (over about 4 × `fade` seconds) and stop. */
+  async pause(fade = 0.12): Promise<void> {
     if (!this.ctx || this.paused) return;
     this.paused = true;
     const t = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(t);
-    this.master.gain.setTargetAtTime(0, t, 0.12);
-    await new Promise(r => setTimeout(r, 450));
-    if (this.paused) await this.ctx.suspend();
+    this.master.gain.setTargetAtTime(0, t, fade);
+    await new Promise(r => setTimeout(r, fade * 3750));
+    if (this.paused && this.own) await this.ctx.suspend();
   }
 
   async resume(): Promise<void> {
