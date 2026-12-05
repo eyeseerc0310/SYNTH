@@ -68,6 +68,7 @@ interface Flake extends Food { vx: number; vy: number; life: number; max: number
 interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
 
 const JELLY = 8;
+const mix3 = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
 export class Scene implements Surface {
   W = 0;
@@ -80,6 +81,7 @@ export class Scene implements Surface {
   private depth!: Float32Array;    // 0 shallow … 1 deep
   private crest!: Float32Array;    // wave height per pixel (for sparkles)
   private foamAt!: Int32Array;     // pixels with foam this frame
+  private foamA!: Uint8Array;      // and how thick it is there (0–255)
   private foamN = 0;
   private colS: Float32Array[] = [];
   private colC: Float32Array[] = [];
@@ -90,6 +92,7 @@ export class Scene implements Surface {
   private causLUT = new Float32Array(CW * 256);    // how bright a line is at a distance from it, for each line width
   private causBase = 2.3;                          // the lines' half-width in texels (wider with big pixels)
   private blot = new Float32Array(128 * 128);  // soft tileable noise (breaks the foam up)
+  private lace = new Uint8Array(128 * 128);    // the foam's lace: how far from a thread (0–63), and which pixels are left out
   private cu!: Int32Array;   // caustic texel per column / row (same look at every pixel size)
   private cv!: Int32Array;
   private cu2!: Int32Array;  // the second, larger net
@@ -157,6 +160,16 @@ export class Scene implements Surface {
         this.blot[y * 128 + x] = n / norm;
       }
     }
+    // the lace: thin winding threads along the contours of a finer copy of
+    // the blot; per pixel, the distance to a thread (in 1/500ths) and whether
+    // it's a dot left out of a thin thread (64) or always left out (128)
+    for (let y = 0; y < 128; y++) {
+      for (let x = 0; x < 128; x++) {
+        const d = Math.min(63, Math.round(Math.abs(this.blot[((y * 3) & 127) << 7 | ((x * 3) & 127)] - 0.5) * 500));
+        const dot = ((x * 73856093) ^ (y * 19349663)) & 7;
+        this.lace[y * 128 + x] = d | (dot === 0 ? 128 : dot <= 2 ? 64 : 0);
+      }
+    }
   }
 
   /** Where the rocks are, and where everything that can live here will grow (in 0–1 units). */
@@ -186,6 +199,7 @@ export class Scene implements Surface {
     this.depth = new Float32Array(W * H);
     this.crest = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
+    this.foamA = new Uint8Array(W * H);
     // caustic texels per pixel; the lines are about a pixel wide (a texel at
     // Medium), and with big pixels a little wider in texels so none slip between them
     const cs = 240 / U;
@@ -577,7 +591,7 @@ export class Scene implements Surface {
 
   /** The per-pixel pass: refraction, caustics, light, dithered palette colour, foam. */
   private water(f: Frame): void {
-    const { W, H, px, sand, depth, crest, causLUT: LUT, blot, foamAt, cu, cv, cu2, cv2 } = this;
+    const { W, H, px, sand, depth, crest, causLUT: LUT, blot, lace, foamAt, foamA, cu, cv, cu2, cv2 } = this;
     const pal = f.pal;
     const ramp = Uint32Array.from(pal.ramp.map(pack));
     const top = ramp.length - 1;
@@ -602,11 +616,17 @@ export class Scene implements Surface {
     const swl = 0.35 + 0.9 * f.swell;
     const band0 = foamAmt > 0.01 ? half((0.5 + 1.6 * foamAmt) * swl * scale, WAVES[0].len) : -1;
     const band1 = storm > 0.01 ? half(1.1 * storm * swl * scale, WAVES[1].len) : -1;  // in a storm the middle waves break too
-    const gaps = 0.95 - 0.6 * foamAmt;    // calmer water: more broken lines
+    // a quick test first: a pixel can only be near a (bent) crest if its wave is this high
+    // (the bend moves a crest at most 0.5 / 0.45 radians; a little to spare)
+    const near0 = band0 > 0 ? Math.cos(Math.acos(1 - band0 * 1.6) + 0.55) : 2;
+    const near1 = band0 > 0 && band1 > 0 ? Math.cos(Math.acos(1 - band1 * 1.6) + 0.5) : 2;
+    const gaps = 0.95 - 0.6 * foamAmt;    // calmer water: more broken, shorter patches
     const glint = pal.caustics > 0.3 && I < 0.85 && f.mixWaves > 0.1;
     const slot = Math.floor(f.t * 6);
-    const spd = 0.6 + 0.8 * f.waveSpeed;
-    const b1x = Math.floor(f.t * 3.1 * spd), b2y = Math.floor(f.t * 2.9 * spd);  // the foam's breakup drifts
+    // the foam's texture travels with the long waves' crests (they move phase / k along their heading)
+    const kw = this.k[0], kk = kw.kx * kw.kx + kw.ky * kw.ky;
+    const ph0 = f.phase * WAVES[0].mul + WAVES[0].off;
+    const fdx = (1024 - (((kw.kx / kk) * ph0) % 1024)) | 0, fdy = (1024 - (((kw.ky / kk) * ph0) % 1024)) | 0;
     // Caustics stay where they are on the sand and change shape by themselves
     // (see caustics.ts); the waves only bend them, as they bend the sand.
     const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
@@ -677,16 +697,36 @@ export class Scene implements Surface {
         // crest by the other waves (sin(a + d) = sin a·cos d + cos a·sin d, with
         // small-angle shortcuts) so the lines curve, and the blot noise makes
         // them thicker, thinner, or broken.
-        if (band0 > 0) {
+        if (s0 > near0 || s1 > near1) {
           const d0 = 0.32 * s1 + 0.18 * s2, q0 = d0 * d0;
           const e0 = 1 - (s0 * (1 - q0 * 0.5) + c0 * d0 * (1 - q0 / 6));
           const d1 = 0.3 * s2 + 0.15 * s0, q1 = d1 * d1;
           const e1 = band1 > 0 ? 1 - (s1 * (1 - q1 * 0.5) + c1 * d1 * (1 - q1 / 6)) : 9;
-          if (e0 < band0 * 2.2 || e1 < band1 * 2.2) {
-            const bw = blot[((y + (b2y >> 1)) & 127) << 7 | ((x - (b1x >> 1)) & 127)] * 1.9 - gaps;
-            if (bw > 0) {
-              const e = Math.min(e0 / band0, e1 / band1);
-              if (e < bw * bw || (e < bw * bw * 2.2 && bay < 0.3)) foamAt[foamN++] = i;
+          if (e0 < band0 * 1.6 || e1 < band1 * 1.6) {
+            // where the foam is: short patches along the crest (low blot noise, moving with the wave)
+            const ti = ((y + fdy) & 127) << 7 | ((x + fdx) & 127);
+            const cb = blot[ti];
+            const bw = cb * 1.9 - gaps;
+            // lacy: thin, winding threads (the lace), thicker where the foam is fresh;
+            // dotted: some of each thread's pixels left out (fixed to the texture, so the dots travel with it)
+            const lc = bw > 0 ? lace[ti] : 255, ld = lc & 63;
+            if (lc < 128 && ld < 8 + (52 + 50 * storm) * bw) {
+              const r0 = e0 / band0, r1 = e1 / band1, e = r0 < r1 ? r0 : r1;
+              // each crest breaks now and then and its foam thins and fades as it travels on
+              // (a crest's life runs on with how far it has come, from a start of its own)
+              let fresh = 0.6;
+              if (r0 <= r1) {
+                const a = kw.kx * x + kw.ky * y, n = Math.round((a - ph0 - 1.5708) / 6.2832);
+                let life = a * 0.0955 + (((n * 2654435761) >>> 0) & 1023) / 1024 + cb * 0.35;
+                life -= Math.floor(life);
+                fresh = (life < 0.08 ? life / 0.08 : 1) * (1 - life) * (1 - life);
+                if (fresh < 0.6 * storm) fresh = 0.6 * storm; // in a storm every crest is breaking
+              }
+              const dens = bw * fresh * (1.15 - 0.45 * e);
+              if (dens > 0.03 && e < 0.4 + 1.6 * dens && ld < 8 + (45 + 45 * storm) * dens && (lc < 64 || dens > 0.6)) {
+                foamA[foamN] = dens > 0.5 ? 255 : 110 + dens * 290;
+                foamAt[foamN++] = i;
+              }
             }
           }
         }
@@ -848,10 +888,16 @@ export class Scene implements Surface {
 
   private surface(f: Frame): void {
     const pal = f.pal;
-    // foam goes on top of everything under the surface
-    const fc: RGB = [pal.foam[0] + (pal.glow[0] - pal.foam[0]) * pal.bio * 0.5, pal.foam[1] + (pal.glow[1] - pal.foam[1]) * pal.bio * 0.5, pal.foam[2] + (pal.glow[2] - pal.foam[2]) * pal.bio * 0.5];
-    const foam = pack(fc);
-    for (let i = 0; i < this.foamN; i++) this.px[this.foamAt[i]] = foam;
+    // foam goes on top of everything under the surface: white by day, at
+    // night a dim cyan glow (the water's lightest colour, touched with glow)
+    const night: RGB = mix3(pal.ramp[8], pal.glow, 0.3);
+    const fc = mix3(pal.foam, night, pal.bio), fa = (1 - 0.4 * pal.bio) / 255;
+    const { px, foamAt, foamA } = this;
+    for (let n = 0; n < this.foamN; n++) {
+      const i = foamAt[n], d = px[i], a = foamA[n] * fa;
+      const r = d & 255, g = (d >> 8) & 255, b = (d >> 16) & 255;
+      px[i] = (0xff000000 | ((b + (fc[2] - b) * a) << 16) | ((g + (fc[1] - g) * a) << 8) | (r + (fc[0] - r) * a)) >>> 0;
+    }
     // rings: raindrops, melody notes, singing bowls
     for (const g of this.rings) {
       const k = g.life / g.max;
