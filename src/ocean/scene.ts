@@ -70,6 +70,53 @@ interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1:
 const JELLY = 8;
 const mix3 = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
+/**
+ * The floor layer: what lies on the sand (shells, starfish, plants, coral,
+ * rocks, crabs), drawn afresh each frame with see-through pixels: straight
+ * colour, its opacity in the top byte (0: nothing there). The water pass
+ * shows it as it shows the sand: bent by the waves, dimmer and bluer where
+ * the water is deeper, and lit by the net of sunlight.
+ */
+class FloorLayer implements Surface {
+  W = 0;
+  H = 0;
+  U = 240;
+  px = new Uint32Array(0);
+  constructor(private under: { depthAt(x: number, y: number): number }) {}
+  size(W: number, H: number, U: number): void { this.W = W; this.H = H; this.U = U; this.px = new Uint32Array(W * H); }
+  clear(): void { this.px.fill(0); }
+  depthAt(x: number, y: number): number { return this.under.depthAt(x, y); }
+  blend(x: number, y: number, c: RGB, a: number): void {
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= this.W || y >= this.H || !(a > 0)) return;
+    const i = y * this.W + x;
+    if (a >= 1) { this.px[i] = (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0; return; }
+    const d = this.px[i], da = d >>> 24;
+    if (da === 0) { this.px[i] = (((a * 255 + 0.5) << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0; return; }
+    // over what's there: the opacities add up, the colours weighted by them
+    const A = a * 255, na = A + da * (1 - a), wc = A / na, wd = 1 - wc;
+    const r = d & 255, g = (d >> 8) & 255, b = (d >> 16) & 255;
+    this.px[i] = (((na + 0.5) << 24) | ((c[2] * wc + b * wd) << 16) | ((c[1] * wc + g * wd) << 8) | (c[0] * wc + r * wd)) >>> 0;
+  }
+  add(x: number, y: number, c: RGB, a: number): void {
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= this.W || y >= this.H || !(a > 0)) return;
+    const i = y * this.W + x, d = this.px[i];
+    if (d >>> 24 === 0) return; // a glow only on something
+    const r = Math.min(255, (d & 255) + c[0] * a), g = Math.min(255, ((d >> 8) & 255) + c[1] * a), b = Math.min(255, ((d >> 16) & 255) + c[2] * a);
+    this.px[i] = ((d & 0xff000000) | (b << 16) | (g << 8) | r) >>> 0;
+  }
+  /** A shadow: on something, it darkens it; on bare sand, it's a see-through black. */
+  darken(x: number, y: number, k: number): void {
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= this.W || y >= this.H) return;
+    const i = y * this.W + x, d = this.px[i], da = d >>> 24;
+    // black over what's there at opacity 1 − k: what was there keeps k of its share
+    const na = (1 - k) * 255 + da * k, m = na > 0 ? (da * k) / na : 0;
+    this.px[i] = (((na + 0.5) << 24) | ((((d >> 16) & 255) * m) << 16) | ((((d >> 8) & 255) * m) << 8) | ((d & 255) * m)) >>> 0;
+  }
+}
+
 export class Scene implements Surface {
   W = 0;
   H = 0;
@@ -77,9 +124,10 @@ export class Scene implements Surface {
   U = 240;
   img!: ImageData;
   private px!: Uint32Array;
+  private floor = new FloorLayer(this);
   private sand!: Float32Array;     // 0–1 brightness of the seabed
   private depth!: Float32Array;    // 0 shallow … 1 deep
-  private crest!: Float32Array;    // wave height per pixel (for sparkles)
+  private sw = 0;                  // how high the swell lifts the waves (last frame)
   private foamAt!: Int32Array;     // pixels with foam this frame
   private foamA!: Uint8Array;      // and how thick it is there (0–255)
   private foamN = 0;
@@ -90,6 +138,7 @@ export class Scene implements Surface {
   private k: { kx: number; ky: number; gx: number; gy: number }[] = [];
   private caus = new Caustics(rng(3));            // the net of light on the sand (it works itself out as it goes)
   private causLUT = new Float32Array(CW * 256);    // how bright a line is at a distance from it, for each line width
+  private causMix = new Uint8Array(128 * 128);     // this frame's net (between two steps of its change)
   private causBase = 2.3;                          // the lines' half-width in texels (wider with big pixels)
   private blot = new Float32Array(128 * 128);  // soft tileable noise (breaks the foam up)
   private lace = new Uint8Array(128 * 128);    // the foam's lace: how far from a thread (0–63), and which pixels are left out
@@ -192,12 +241,10 @@ export class Scene implements Surface {
     this.W = W;
     this.H = H;
     const U = (this.U = (Math.sqrt(W * H) * 4) / 3);
-    this.life.resize(this, first ? 1 : sx, first ? 1 : sy);
     this.img = new ImageData(W, H);
     this.px = new Uint32Array(this.img.data.buffer);
     this.sand = new Float32Array(W * H);
     this.depth = new Float32Array(W * H);
-    this.crest = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
     this.foamA = new Uint8Array(W * H);
     // caustic texels per pixel; the lines are about a pixel wide (a texel at
@@ -219,6 +266,8 @@ export class Scene implements Surface {
     this.rowS = this.k.map(() => new Float32Array(H));
     this.rowC = this.k.map(() => new Float32Array(H));
     this.buildSeabed();
+    this.floor.size(W, H, U);
+    this.life.resize(this, first ? 1 : sx, first ? 1 : sy); // after the seabed: things on it are sized for its depth
   }
 
   /** The sand: soft noise, ripples, grains; and how deep it is (shallower over the rocks). */
@@ -242,6 +291,13 @@ export class Scene implements Surface {
         this.depth[y * W + x] = Math.min(1, Math.max(0, d));
       }
     }
+  }
+
+  /** The waves' height at a pixel as last drawn (for sparkles on the crests). */
+  private crestAt(x: number, y: number): number {
+    let h = 0;
+    for (let n = 0; n < 3; n++) h += WAVES[n].w * (this.colS[n][x] * this.rowC[n][y] + this.colC[n][x] * this.rowS[n][y]);
+    return h * this.sw;
   }
 
   /** How deep the water is at a pixel (0 shallow … 1 deep). */
@@ -383,7 +439,7 @@ export class Scene implements Surface {
       if (r() < want) {
         for (let k = 0; k < 3; k++) {
           const x = Math.floor(r() * W), y = Math.floor(r() * H);
-          if (this.crest[y * W + x] > 0.3) { this.sparks.push({ x, y, life: 0, max: 0.4 + r() * 0.9, b: 0.5 + r() * 0.5 + f.level }); break; }
+          if (this.crestAt(x, y) > 0.3) { this.sparks.push({ x, y, life: 0, max: 0.4 + r() * 0.9, b: 0.5 + r() * 0.5 + f.level }); break; }
         }
       }
       want -= 1;
@@ -574,9 +630,11 @@ export class Scene implements Surface {
   // ---------- drawing ----------
 
   render(f: Frame): void {
-    this.water(f);
     const lf = this.lifeFrame(f);
-    this.life.drawFloor(this, lf);
+    this.floor.clear();
+    this.life.drawFloor(this.floor, lf);
+    this.water(f);
+    this.life.drawKelp(this, lf);
     if (this.giant) this.drawGiant(f);
     this.shadows();
     this.life.drawSwimmers(this, lf);
@@ -584,15 +642,17 @@ export class Scene implements Surface {
     this.surface(f);
   }
 
-  /** The per-pixel pass: refraction, caustics, light, dithered palette colour, foam. */
+  /** The per-pixel pass: refraction, caustics, light, dithered palette colour, what lies on the sand, foam. */
   private water(f: Frame): void {
-    const { W, H, px, sand, depth, crest, causLUT: LUT, blot, lace, foamAt, foamA, cu, cv, cu2, cv2 } = this;
+    const { W, H, px, sand, depth, causLUT: LUT, blot, lace, foamAt, foamA, cu, cv, cu2, cv2 } = this;
+    const floor = this.floor.px;
     const pal = f.pal;
+    const [DR, DG, DB] = pal.ramp[2]; // deep water's colour: things deeper down take on more of it
     const ramp = Uint32Array.from(pal.ramp.map(pack));
     const top = ramp.length - 1;
     const I = f.I, storm = this.storm(f);
     const wv = 0.25 + 0.75 * f.mixWaves;                  // the Waves slider calms or stirs the surface
-    const sw = (0.6 + 0.8 * f.swell) * wv;                // the swell lifts every wave
+    const sw = (this.sw = (0.6 + 0.8 * f.swell) * wv);    // the swell lifts every wave
     const scale = this.U / 240;
     // how far the waves bend the view of the sand, in pixels
     const refr = (0.5 + 1.8 * I + 1.4 * storm) * (0.75 + 0.5 * f.swell) * scale * wv;
@@ -624,7 +684,9 @@ export class Scene implements Surface {
     const fdx = (1024 - (((kw.kx / kk) * ph0) % 1024)) | 0, fdy = (1024 - (((kw.ky / kk) * ph0) % 1024)) | 0;
     // Caustics stay where they are on the sand and change shape by themselves
     // (see caustics.ts); the waves only bend them, as they bend the sand.
-    const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
+    // (the two steps blended once per frame here, so each pixel reads one texel per net)
+    const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb, CM = this.causMix;
+    for (let t = 0; t < CM.length; t++) CM[t] = (CA[t] * fa + CB[t] * fb) >> 8;
     // under a crest the light is gathered: lines brighter and sharper; in a trough, wider and dimmer
     const fk = (0.4 + 0.4 * f.swell) * wv;
     const rowA = new Int32Array(8), rowB = new Int32Array(8);
@@ -669,8 +731,7 @@ export class Scene implements Surface {
         // side (it reads as a second net), so the light flares where they cross
         const i1 = ((v1 + oy) & 127) << 7 | ((cu[x] + ox) & 127);
         const i2 = ((cu2[x] + ox) & 127) << 7 | ((v2 + oy) & 127);
-        const q1 = (CA[i1] * fa + CB[i1] * fb) >> 8;
-        const q2 = (CA[i2] * fa + CB[i2] * fb) >> 8;
+        const q1 = CM[i1], q2 = CM[i2];
         let fo = 0.5 + (0.5 * s0 + 0.35 * s1 + 0.2 * s2) * fk;
         if (fo < 0) fo = 0; else if (fo > 0.999) fo = 0.999;
         const fq = (fo * 8) | 0;
@@ -684,10 +745,27 @@ export class Scene implements Surface {
         let k = (L * top + bay) | 0;
         if (k < 0) k = 0; else if (k > top) k = top;
         let col = ramp[k];
-        // a glint of sun on a slope facing us (day and dusk)
-        if (glint && gx * 0.55 - gy * 0.83 > 1.0 && ((x * 73856093) ^ (y * 19349663) ^ (slot * 83492791)) % 29 === 0) col = ramp[top];
+        const fl = floor[j];
+        if (fl !== 0) {
+          // something on the sand, seen through the same bend: dimmer and
+          // bluer deeper down, brighter where the net of light falls on it
+          const m = d * 0.3, lt = (1 - d * 0.22) * (1 + c * causAmt * 0.7);
+          let r = ((fl & 255) * (1 - m) + DR * m) * lt, g = (((fl >> 8) & 255) * (1 - m) + DG * m) * lt, b = (((fl >> 16) & 255) * (1 - m) + DB * m) * lt;
+          if (r > 255) r = 255;
+          if (g > 255) g = 255;
+          if (b > 255) b = 255;
+          const fa = fl >>> 24;
+          if (fa < 255) {
+            const t = fa / 255;
+            r = (col & 255) + (r - (col & 255)) * t;
+            g = ((col >> 8) & 255) + (g - ((col >> 8) & 255)) * t;
+            b = ((col >> 16) & 255) + (b - ((col >> 16) & 255)) * t;
+          }
+          col = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
+        } else if (glint && gx * 0.55 - gy * 0.83 > 1.0 && ((x * 73856093) ^ (y * 19349663) ^ (slot * 83492791)) % 29 === 0) {
+          col = ramp[top]; // a glint of sun on a slope facing us (day and dusk)
+        }
         px[i] = col;
-        crest[i] = h * sw;
         // foam: thin lines along the crests of the long waves. We bend the
         // crest by the other waves (sin(a + d) = sin a·cos d + cos a·sin d, with
         // small-angle shortcuts) so the lines curve, and the blot noise makes

@@ -10,14 +10,15 @@
 // Positions are kept as fractions of the screen (plus offsets in pixels at
 // the Medium pixel size), so a resize or a pixel-size change keeps everything
 // in the same place. Sizes are in pixels, the same at every pixel size, so
-// the reef stays in scale with the fish.
+// the reef stays in scale with the fish; things on deeper sand are a little
+// smaller (they're further away).
 
 import { smooth } from './tide';
 import { shade, type Palette, type RGB } from './palettes';
 import { POKE, type Mix } from './life';
 import { rng } from './noise';
 import {
-  coralSprite, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, rockSprite, rockTones, tones,
+  coralSprite, drawCrab, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, rockSprite, rockTones, tones,
   type Blade, type CoralKind, type Sprite, type Sway,
 } from './sprites';
 
@@ -54,9 +55,9 @@ export interface Scare { x: number; y: number; s: number }
 export interface Food { x: number; y: number; taken?: boolean; eaten?: boolean; gone?: boolean }
 
 interface Anchor { u: number; v: number; ox: number; oy: number; x: number; y: number }
-interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g: number; sp: Sprite; rot: number }
+interface Coral extends Anchor { kind: CoralKind; col: number; order: number; g: number; sp: Sprite; rot: number; k: number }
 type PlantKind = 'weed' | 'grass' | 'kelp';
-interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[] }
+interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[]; k: number }
 interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
 interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number }
@@ -67,6 +68,8 @@ const TAU = Math.PI * 2;
 /** Offsets and sizes given in scene units (fractions of about 240 pixels) are this many pixels. */
 const PX = 240;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** How big a thing on the sand is drawn at depth d (0 shallow … 1 deep): deeper is further away, so smaller; in steps, so a sprite is rebuilt only when it changes. */
+const sizeAt = (d: number) => Math.round((1 - 0.22 * d) * 20) / 20;
 
 export class Life {
   coral: Coral[] = [];
@@ -78,6 +81,7 @@ export class Life {
   private r: () => number;
   private rocks: Rock[] = [];
   private rockSp: Sprite[] = [];
+  private rockK: number[] = [];
 
   constructor(rand: () => number) { this.r = rand; }
 
@@ -86,8 +90,9 @@ export class Life {
   layout(rocks: Rock[]): void {
     const r = this.r;
     this.rocks = rocks;
-    // each rock drawn once, about as wide as it was in the sand at the Medium pixel size
+    // each rock drawn once, about as wide as it was in the sand at the Medium pixel size (sized for its depth in resize)
     this.rockSp = rocks.map((rk, i) => rockSprite(rng(100 + i), Math.max(4, rk.r * 240), 100 + i));
+    this.rockK = rocks.map(() => 1);
     // coral: reefs around the rocks first (spreading to every rock in turn), then patches on the sand
     const kinds: CoralKind[] = ['branch', 'brain', 'fan', 'table', 'tube', 'anemone', 'branch', 'brain', 'fan', 'tube', 'branch', 'anemone'];
     const kind = (i: number) => kinds[(i * 5 + Math.floor(r() * 3)) % kinds.length];
@@ -104,7 +109,7 @@ export class Life {
     }
     this.coral = spots.map((sp, i) => {
       const kd = kind(i);
-      return { kind: kd, col: Math.floor(r() * 5), order: (i + r() * 0.8) / spots.length, g: 0, rot: r() * TAU, sp: coralSprite(kd, rng(500 + i)), ...sp, x: 0, y: 0 };
+      return { kind: kd, col: Math.floor(r() * 5), order: (i + r() * 0.8) / spots.length, g: 0, rot: r() * TAU, sp: coralSprite(kd, rng(500 + i)), k: 1, ...sp, x: 0, y: 0 };
     });
     // plants: seagrass meadows first, then seaweed by the rocks, then tall kelp
     this.plants = [];
@@ -114,18 +119,18 @@ export class Life {
         const a = r() * TAU, d = Math.sqrt(r()) * 6;
         return { dx: Math.cos(a) * d * 1.3, dy: Math.sin(a) * d, len: 3 + r() * 4, ph: r() * TAU, ang: r() * TAU };
       });
-      this.plants.push({ kind: 'grass', order: r() * 0.45, g: 0, blades, u: 0.05 + r() * 0.9, v: 0.06 + r() * 0.88, ox: 0, oy: 0, x: 0, y: 0 });
+      this.plants.push({ kind: 'grass', order: r() * 0.45, g: 0, blades, k: 1, u: 0.05 + r() * 0.9, v: 0.06 + r() * 0.88, ox: 0, oy: 0, x: 0, y: 0 });
     }
     for (let i = 0; i < 16; i++) {
       const rock = rocks[i % rocks.length];
       const loose = i >= 10;
       const a = r() * TAU;
       const blades = Array.from({ length: 3 + Math.floor(r() * 4) }, (_, k) => ({ dx: k - 1.5, dy: k % 2, len: 7 + r() * 8, ph: r() * TAU, ang: r() * TAU }));
-      this.plants.push({ kind: 'weed', order: 0.12 + r() * 0.6, g: 0, blades, u: loose ? r() : rock.u, v: loose ? r() : rock.v, ox: loose ? 0 : Math.cos(a) * rock.r * 1.5, oy: loose ? 0 : Math.sin(a) * rock.r * 1.6, x: 0, y: 0 });
+      this.plants.push({ kind: 'weed', order: 0.12 + r() * 0.6, g: 0, blades, k: 1, u: loose ? r() : rock.u, v: loose ? r() : rock.v, ox: loose ? 0 : Math.cos(a) * rock.r * 1.5, oy: loose ? 0 : Math.sin(a) * rock.r * 1.6, x: 0, y: 0 });
     }
     for (let i = 0; i < 8; i++) {
       const blades = Array.from({ length: 2 + Math.floor(r() * 3) }, (_, k) => ({ dx: k * 2 - 2, dy: (k % 2) * 2, len: 16 + r() * 16, ph: r() * TAU, ang: r() * TAU }));
-      this.plants.push({ kind: 'kelp', order: 0.45 + r() * 0.55, g: 0, blades, u: 0.08 + r() * 0.84, v: 0.08 + r() * 0.84, ox: 0, oy: 0, x: 0, y: 0 });
+      this.plants.push({ kind: 'kelp', order: 0.45 + r() * 0.55, g: 0, blades, k: 1, u: 0.08 + r() * 0.84, v: 0.08 + r() * 0.84, ox: 0, oy: 0, x: 0, y: 0 });
     }
     this.plants.sort((a, b) => a.order - b.order);
     this.plants.forEach((p, i) => { p.order = i / this.plants.length; });
@@ -141,12 +146,25 @@ export class Life {
     ];
   }
 
-  /** New size: turn every anchor into pixels, and move swimmers with the screen. */
+  /**
+   * New size: turn every anchor into pixels, and move swimmers with the
+   * screen. The seabed is new too, so each thing on it is sized for its depth
+   * (its sprite rebuilt, the same shape, if that changed).
+   */
   resize(s: Surface, sx: number, sy: number): void {
     const place = (a: Anchor) => { a.x = a.u * s.W + a.ox * PX; a.y = a.v * s.H + a.oy * PX; };
     this.coral.forEach(place);
     this.plants.forEach(place);
     this.details.forEach(place);
+    this.coral.forEach((c, i) => {
+      const k = sizeAt(s.depthAt(c.x, c.y));
+      if (k !== c.k) { c.k = k; c.sp = coralSprite(c.kind, rng(500 + i), k); }
+    });
+    for (const p of this.plants) p.k = sizeAt(s.depthAt(p.x, p.y));
+    this.rocks.forEach((rk, i) => {
+      const k = sizeAt(s.depthAt(rk.u * s.W, rk.v * s.H));
+      if (k !== this.rockK[i]) { this.rockK[i] = k; this.rockSp[i] = rockSprite(rng(100 + i), Math.max(4, rk.r * 240) * k, 100 + i); }
+    });
     for (const sc of this.schools) for (const f of sc.fish) { f.x *= sx; f.y *= sy; }
     for (const t of this.turtles) { t.x *= sx; t.y *= sy; }
     for (const c of this.crabs) { c.x *= sx; c.y *= sy; }
@@ -430,16 +448,27 @@ export class Life {
 
   // ---------- drawing ----------
 
-  /** On the sea floor: shells, starfish, seagrass, seaweed, coral, rocks, kelp, crabs. */
+  /**
+   * On the sea floor: shells, starfish, seagrass, seaweed, coral, rocks,
+   * crabs, each with a short contact shadow. The scene draws this into its
+   * floor layer, which the water then shows bent by the waves, dimmer and
+   * bluer where it's deeper, as it shows the sand.
+   */
   drawFloor(s: Surface, f: LifeFrame): void {
     const pal = f.pal;
     for (const d of this.details) {
       if (d.vis < 0.03) continue;
-      const dim = (1 - s.depthAt(d.x, d.y) * 0.6) * d.vis;
-      if (d.kind === 'shell') { s.blend(d.x, d.y, pal.ramp[8], 0.7 * dim); s.blend(d.x + 1, d.y, pal.ramp[7], 0.5 * dim); continue; }
-      const arms = d.rot < 0.5 ? [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] : [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]];
-      s.blend(d.x, d.y, pal.star, dim);
-      for (const [ax, ay] of arms) { s.blend(d.x + ax, d.y + ay, pal.star, 0.85 * dim); s.blend(d.x + ax / 2, d.y + ay / 2, pal.star, dim); }
+      const a = d.vis;
+      if (d.kind === 'shell') {
+        s.darken(d.x, d.y + 1, 1 - 0.2 * a); s.darken(d.x + 1, d.y + 1, 1 - 0.2 * a);
+        s.blend(d.x, d.y, pal.ramp[8], 0.7 * a); s.blend(d.x + 1, d.y, pal.ramp[7], 0.5 * a);
+        continue;
+      }
+      const arms = d.rot < 0.5 ? STAR_UP : STAR_DOWN;
+      s.darken(d.x + 1, d.y + 1, 1 - 0.2 * a);
+      for (const [ax, ay] of arms) { s.darken(d.x + ax + 1, d.y + ay + 1, 1 - 0.18 * a); s.darken(d.x + ax / 2 + 1, d.y + ay / 2 + 1, 1 - 0.2 * a); }
+      s.blend(d.x, d.y, pal.star, a);
+      for (const [ax, ay] of arms) { s.blend(d.x + ax, d.y + ay, pal.star, 0.85 * a); s.blend(d.x + ax / 2, d.y + ay / 2, pal.star, a); }
     }
     this.drawPlants(s, f, 'grass');
     this.drawPlants(s, f, 'weed'); // seaweed among the coral, under it
@@ -448,18 +477,11 @@ export class Life {
     this.drawCoral(s, f);
     // the rocks on top: the coral grows up around them
     this.rocks.forEach((rk, i) => drawSprite(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, cols));
-    this.drawPlants(s, f, 'kelp');
-    for (const c of this.crabs) {
-      if (c.vis < 0.03) continue;
-      const a = c.vis, walk = c.walk > 0 ? Math.sin(c.ph) : 0;
-      const col = pal.crab, light = shade(col, 0.35), dark = shade(col, -0.45);
-      for (const dx of [-1, 0, 1]) s.blend(c.x + dx, c.y, col, a);
-      s.blend(c.x - 1, c.y - 1, dark, a); s.blend(c.x + 1, c.y - 1, dark, a);        // eyes
-      s.blend(c.x - 2, c.y - 1, light, a); s.blend(c.x + 2, c.y - 1, light, a);      // claws
-      s.blend(c.x - 2, c.y + (walk > 0 ? 1 : 0), dark, a * 0.8);                    // legs
-      s.blend(c.x + 2, c.y + (walk > 0 ? 0 : 1), dark, a * 0.8);
-    }
+    for (const c of this.crabs) if (c.vis >= 0.03) drawCrab(s, c.x, c.y, pal.crab, c.walk > 0 ? Math.sin(c.ph) : 0, c.vis);
   }
+
+  /** Kelp, rising from the sand toward the surface (drawn over the water: its blades are near the top). */
+  drawKelp(s: Surface, f: LifeFrame): void { this.drawPlants(s, f, 'kelp'); }
 
   /**
    * The coral: each head lit from the top-left in four shades, grown as far
@@ -475,7 +497,7 @@ export class Life {
       if (c.g < 0.01) continue;
       const cols = T[c.col];
       drawSprite(s, c.sp, c.x, c.y, c.g, cols, 1, pal.glow, glowK);
-      if (c.kind === 'anemone') drawTentacles(s, c.x, c.y, c.g, f.t, c.rot, f.gustX, cols, 1, pal.glow, glowK);
+      if (c.kind === 'anemone') drawTentacles(s, c.x, c.y, c.g * c.k, f.t, c.rot, f.gustX, cols, 1, pal.glow, glowK);
     }
   }
 
@@ -490,7 +512,7 @@ export class Life {
       flowA: Math.atan2(f.flowY, f.flowX), flowK: Math.min(1, Math.hypot(f.flowX, f.flowY) / 20),
     };
     const draw = kind === 'grass' ? drawGrass : kind === 'weed' ? drawWeed : drawKelp;
-    for (const p of this.plants) if (p.kind === kind && p.g >= 0.01) draw(s, p.x, p.y, p.blades, p.g, sway, f.pal);
+    for (const p of this.plants) if (p.kind === kind && p.g >= 0.01) draw(s, p.x, p.y, p.blades, p.g, sway, f.pal, 1, p.k);
   }
 
   /** Shadows on the sand of everything swimming (drawn before the swimmers). */
@@ -503,8 +525,21 @@ export class Life {
         for (const o of n) s.darken(p.x + dx * o + 2, p.y + dy * o + 3, k);
       }
     }
+    // a turtle swims well above the sand: its shadow falls further off, and
+    // softer, where the sand is deeper; the shape of its shell and flippers, turned with it
     for (const t of this.turtles) {
-      for (let dy = -6; dy <= 6; dy++) for (let dx = -8; dx <= 8; dx++) if ((dx / 7) ** 2 + (dy / 5.5) ** 2 <= 1) s.darken(t.x + dx + 4, t.y + dy + 6, 0.8);
+      const d = s.depthAt(t.x, t.y), ca = Math.cos(t.a), sa = Math.sin(t.a);
+      const cx = Math.round(t.x + 3 + 4 * d), cy = Math.round(t.y + 4 + 6 * d);
+      const soft = 0.18 + 0.22 * d; // the width of the soft edge, as a share of the shape
+      for (let dy = -10; dy <= 10; dy++) {
+        for (let dx = -10; dx <= 10; dx++) {
+          const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+          const q = Math.min((u / 7.5) ** 2 + (v / 5.4) ** 2, ((u - 1.5) / 3.2) ** 2 + (v / 8.6) ** 2);
+          if (q > 1) continue;
+          if (q < 1 - soft) s.darken(cx + dx, cy + dy, 0.8 + 0.05 * d);
+          else if (((cx + dx + cy + dy) & 1) === 0) s.darken(cx + dx, cy + dy, 0.88); // the soft edge, dithered
+        }
+      }
     }
   }
 
@@ -590,6 +625,8 @@ export class Life {
     }
   }
 }
+
+const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN = [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]] as const;
 
 function mixRGB(a: RGB, b: RGB, k: number): RGB {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
