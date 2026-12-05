@@ -160,6 +160,46 @@ export function drop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number
   if (first) out.done(first);   // the note itself lasts longest
 }
 
+/** Food landing on the water: a few tiny, soft ticks, like a pinch of flakes. */
+export function sprinkle(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, n: number, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let last: AudioBufferSourceNode | null = null;
+  for (let i = 0, at = t; i < n; i++, at += rnd(0.03, 0.09)) {
+    const s = noiseSrc(ctx, pink, rnd(0.9, 1.2));
+    const bp = filter(ctx, 'bandpass', rnd(2500, 4500), 3);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, at);
+    e.gain.linearRampToValueAtTime(rnd(0.5, 1), at + 0.003);
+    e.gain.setTargetAtTime(0, at + 0.004, 0.018);
+    s.connect(bp).connect(e).connect(out.g);
+    s.start(at, Math.random() * 6);
+    s.stop(at + 0.15);
+    last = s;
+  }
+  if (last) out.done(last);
+}
+
+/** A fish takes a flake: two tiny blips, the second a little higher ("tk-tk"). */
+export function nibble(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let last: OscillatorNode | null = null;
+  for (const [dt, r, a] of [[0, 1, 1], [rnd(0.05, 0.08), 1.12, 0.7]]) {
+    const at = t + dt;
+    const o = osc(ctx, 'sine', f * r);
+    o.frequency.setValueAtTime(f * r * 0.8, at);
+    o.frequency.exponentialRampToValueAtTime(f * r * 1.2, at + 0.03);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, at);
+    e.gain.linearRampToValueAtTime(a, at + 0.005);
+    e.gain.setTargetAtTime(0, at + 0.015, 0.022);
+    o.connect(e).connect(out.g);
+    o.start(at);
+    o.stop(at + 0.2);
+    last = o;
+  }
+  if (last) out.done(last);
+}
+
 /**
  * A bubble: a sine that quickly slides UP in pitch while it fades (a real
  * bubble's ring rises as it reaches the surface). Tuned to the key, so a
