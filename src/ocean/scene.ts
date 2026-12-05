@@ -501,14 +501,8 @@ export class Scene implements Surface {
     const slot = Math.floor(f.t * 6);
     const spd = 0.6 + 0.8 * f.waveSpeed;
     const b1x = Math.floor(f.t * 3.1 * spd), b2y = Math.floor(f.t * 2.9 * spd);  // the foam's breakup drifts
-    // Caustics travel with the waves (each net with one wave train) while
-    // they change shape by themselves (see caustics.ts).
-    const cs = 240 / this.U, TWO_PI = Math.PI * 2;
-    const tr0 = (f.phase * WAVES[0].mul * WAVES[0].len * this.U / TWO_PI) * 0.3 * cs;
-    const tr1 = (f.phase * WAVES[1].mul * WAVES[1].len * this.U / TWO_PI) * 0.3 * cs * 0.72;
-    // (looking up further back along the way the waves travel moves the light forward with them)
-    const c1x = -Math.floor(tr0 * Math.cos(WAVES[0].dir)), c1y = -Math.floor(tr0 * Math.sin(WAVES[0].dir));
-    const c2x = -Math.floor(tr1 * Math.cos(WAVES[1].dir)), c2y = -Math.floor(tr1 * Math.sin(WAVES[1].dir));
+    // Caustics stay where they are on the sand and change shape by themselves
+    // (see caustics.ts); the waves only bend them, as they bend the sand.
     const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
     // under a crest the light is gathered: lines brighter and sharper; in a trough, wider and dimmer
     const fk = (0.3 + 0.35 * f.swell) * wv;
@@ -532,7 +526,7 @@ export class Scene implements Surface {
     for (let y = 0; y < H; y++) {
       const ys0 = RS0[y], yc0 = RC0[y], ys1 = RS1[y], yc1 = RC1[y], ys2 = RS2[y], yc2 = RC2[y];
       const by = (y & 3) << 2;
-      const v1 = cv[y] + c1y, v2 = cv2[y] + c2y;
+      const v1 = cv[y], v2 = cv2[y];
       let i = y * W;
       for (let x = 0; x < W; x++, i++) {
         // sin(a+b) and cos(a+b) from the column and row halves
@@ -552,8 +546,8 @@ export class Scene implements Surface {
         // caustics: the net, bent by the waves, blended from one step of its
         // change to the next; and a fainter, bigger copy of it turned on its
         // side (it reads as a second net), so the light flares where they cross
-        const i1 = ((v1 + oy * 2) & 127) << 7 | ((cu[x] + c1x + ox * 2) & 127);
-        const i2 = ((cu2[x] + c2x + oy) & 127) << 7 | ((v2 - ox) & 127);
+        const i1 = ((v1 + oy) & 127) << 7 | ((cu[x] + ox) & 127);
+        const i2 = ((cu2[x] + ox) & 127) << 7 | ((v2 + oy) & 127);
         const q1 = (CA[i1] * fa + CB[i1] * fb) >> 8;
         const q2 = (CA[i2] * fa + CB[i2] * fb) >> 8;
         let fo = 0.5 + (0.5 * s0 + 0.35 * s1 + 0.2 * s2) * fk;

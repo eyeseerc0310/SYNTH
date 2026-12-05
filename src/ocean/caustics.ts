@@ -6,9 +6,10 @@
 // its two nearest points. The lookup is bent by gentle waves, so the lines
 // curve.
 //
-// IT IS ALIVE, not a picture sliding about. Every point wanders on a path of
-// its own that never repeats (two sways at unrelated speeds per axis), and
-// the bends sway too, so cells swell, shrink, pinch and split all the time.
+// IT IS ALIVE, not a picture sliding about: it stays in place on the sand,
+// and every point wanders round its home on a path of its own that never
+// repeats (two sways at unrelated speeds per axis), and the bends deepen and
+// ease, so cells swell, shrink, pinch and split all the time.
 // The net is worked out a step at a time: the picture blends from step k to
 // step k + 1 while step k + 2 is being worked out a few rows per frame, so
 // no frame does much and nothing is baked up front.
@@ -137,13 +138,17 @@ export class Caustics {
         }
       }
     }
-    // the bends: whole waves across the tile (so it still wraps), each swaying at its own pace
+    // the bends: whole waves across the tile (so it still wraps). They stay
+    // put and only deepen and ease, each at its own pace, so the net curls
+    // in place instead of drifting.
     const T = (Math.PI * 2) / 128;
+    const g1 = 3.2 + 1.1 * Math.sin(0.9 * m), g2 = 3.2 + 1.1 * Math.sin(0.7 * m + 2);
+    const g3 = 1.6 + 0.7 * Math.sin(1.25 * m + 4), g4 = 1.6 + 0.7 * Math.sin(1.05 * m + 1);
     for (let i = 0; i < 128; i++) {
-      this.wy[i] = 3.4 * Math.sin(T * 2 * i + 1.3 + 0.9 * m);
-      this.wx[i] = 3.4 * Math.sin(T * 2 * i + 0.4 - 0.7 * m);
-      this.wd[i] = 1.8 * Math.sin(T * 3 * i - 1.25 * m);
-      this.wa[i] = 1.8 * Math.sin(T * 3 * i + 2 + 1.05 * m);
+      this.wy[i] = g1 * Math.sin(T * 2 * i + 1.3);
+      this.wx[i] = g2 * Math.sin(T * 2 * i + 0.4);
+      this.wd[i] = g3 * Math.sin(T * 3 * i);
+      this.wa[i] = g4 * Math.sin(T * 3 * i + 2);
     }
   }
 }
