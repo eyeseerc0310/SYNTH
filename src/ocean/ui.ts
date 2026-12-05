@@ -27,7 +27,6 @@ export interface SliderSpec {
   show?: (v: number) => string;   // how the value reads
   led?: string;                   // colour of the activity light (none if omitted)
   bare?: boolean;                 // just the bar (the label is only for screen readers)
-  ticks?: number[];               // small marks on the bar (Intensity's stages)
 }
 
 export interface Slider {
@@ -39,13 +38,12 @@ export interface Slider {
   reach(k: number): void;
 }
 
-const THUMB = 14; // px, the thumb's width: the value runs between its two half-widths
+const THUMB = 16; // px, the thumb's width: the value runs between its two half-widths
 
 export function slider(spec: SliderSpec): Slider {
   const id = `o-s${++uid}`;
-  const ticks = (spec.ticks ?? []).map(t => `<i class="o-tick" style="left:calc(${THUMB / 2 - 1}px + ${t / 100} * (100% - ${THUMB}px))"></i>`).join('');
   const barHTML = `<div class="o-slider${spec.master ? ' master' : ''}" role="slider" tabindex="0" ${spec.bare ? `aria-label="${spec.label}"` : `aria-labelledby="${id}"`} aria-valuemin="0" aria-valuemax="100">
-      <div class="o-track"><div class="o-fill"></div><div class="o-reach"></div></div>${ticks}<div class="o-thumb"></div>
+      <div class="o-track"><div class="o-fill"></div><div class="o-reach"></div></div><div class="o-thumb"></div>
     </div>`;
   let row: HTMLElement;
   if (spec.bare) {
@@ -62,7 +60,7 @@ export function slider(spec: SliderSpec): Slider {
   const out = row.querySelector('.o-val');   // (the slider itself tells screen readers its value)
   const led = row.querySelector<HTMLElement>('.o-led');
   let shownReach = -1;
-  let rest = 0.16; // the light's resting brightness
+  let rest = 0.45; // the light's resting brightness
 
   const refresh = () => {
     const v = spec.get();
@@ -134,13 +132,13 @@ export function slider(spec: SliderSpec): Slider {
     el: row,
     refresh,
     pulse(k = 1) {
-      led?.animate([{ opacity: 0.55 + 0.45 * k, transform: 'scale(1.35)' }, { opacity: rest, transform: 'scale(1)' }], { duration: 350 + 500 * k, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+      led?.animate([{ opacity: 0.8 + 0.2 * k, transform: 'scale(1.3)' }, { opacity: rest, transform: 'scale(1)' }], { duration: 350 + 500 * k, easing: 'cubic-bezier(.2, 0, .2, 1)' });
     },
     reach(k) {
       if (Math.abs(k - shownReach) < 0.004) return;
       shownReach = k;
       bar.style.setProperty('--r', k.toFixed(3));
-      rest = 0.16 + 0.34 * Math.min(1, k * 2);
+      rest = 0.45 + 0.35 * Math.min(1, k * 2);
       led?.style.setProperty('--rest', rest.toFixed(2));
     },
   };

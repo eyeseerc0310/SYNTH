@@ -23,8 +23,8 @@ export function lastSea(): SeaLook {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
     if (!s || typeof s !== 'object') return reef();
     const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) / 100 : d);
-    const muted: string[] = Array.isArray(s.muted) ? s.muted : [], solo: string[] = Array.isArray(s.solo) ? s.solo : [];
-    const heard = (L: string) => !muted.includes(L) && (!solo.length || solo.includes(L));
+    const muted: string[] = Array.isArray(s.muted) ? s.muted : [];
+    const heard = (L: string) => !muted.includes(L);
     const mix = Object.fromEntries(LAYERS.map(L => [L, heard(L) ? num(s.mix?.[L], REEF.mix[L] / 100) : 0])) as Mix;
     const p = typeof s.palette === 'number' ? Math.round(s.palette) : 0;
     return { intensity: num(s.intensity, 0.55), palette: p === CYCLE ? cyclePalette() : Math.min(2, Math.max(0, p)), mix, waveSpeed: num(s.waveSpeed, 0.4), current: num(s.current, 0.5) };

@@ -50,23 +50,35 @@ body.quiet { cursor: none; }
 .o-right { display: flex; gap: 10px; margin-left: auto; }
 
 /* ---------- the panel: a sheet on phones, a side panel when there's room ---------- */
+/* A pixel frame: glass inside a 2 px line, the corners stepped like pixel art
+   (two layers cut to the same shape: the glass, then the line as a ring). */
 .o-panel {
-  position: fixed;
+  position: fixed; isolation: isolate;
   display: flex; flex-direction: column;
-  border: 2px solid var(--o-line);
-  background: var(--o-glass);
-  box-shadow: 4px 4px 0 var(--o-shadow);
+  --frame: polygon(6px 0, calc(100% - 6px) 0, calc(100% - 6px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 2px) calc(100% - 6px), calc(100% - 2px) calc(100% - 2px), calc(100% - 6px) calc(100% - 2px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 6px), 0 calc(100% - 6px), 0 6px, 2px 6px, 2px 2px, 6px 2px);
+  --ring: polygon(6px 0, calc(100% - 6px) 0, calc(100% - 6px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 2px) calc(100% - 6px), calc(100% - 2px) calc(100% - 2px), calc(100% - 6px) calc(100% - 2px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 6px), 0 calc(100% - 6px), 0 6px, 2px 6px, 2px 2px, 6px 2px, 6px 0, 6px 2px, 6px 4px, 4px 4px, 4px 6px, 2px 6px, 2px calc(100% - 6px), 4px calc(100% - 6px), 4px calc(100% - 4px), 6px calc(100% - 4px), 6px calc(100% - 2px), calc(100% - 6px) calc(100% - 2px), calc(100% - 6px) calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) calc(100% - 6px), calc(100% - 2px) calc(100% - 6px), calc(100% - 2px) 6px, calc(100% - 4px) 6px, calc(100% - 4px) 4px, calc(100% - 6px) 4px, calc(100% - 6px) 2px, 6px 2px);
 }
+.o-panel::before, .o-panel::after { content: ""; position: absolute; inset: var(--fi, 0); z-index: -1; pointer-events: none; }
+.o-panel::before { background: var(--o-glass); clip-path: var(--frame); }
+.o-panel::after { background: var(--o-line); clip-path: var(--ring); }
 .o-panel-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
-.o-panel-inner { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-bottom: 10px; }
+.o-panel-inner { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; margin: 0 -4px; padding: 0 4px 10px; }   /* (room for focus rings at the sides) */
+
+/* leafy sprigs on three corners (main.ts): over the frame, never in the way */
+.o-sprig { position: absolute; z-index: 1; pointer-events: none; line-height: 0; }
+.o-sprig svg { display: block; width: 54px; height: 57px; }   /* 3 px to an art pixel */
+.o-sprig.tl { left: -12px; top: -12px; }
+.o-sprig.bl { left: -12px; bottom: -12px; }
+.o-sprig.br { right: -12px; bottom: -12px; }
+body.sheet .o-sprig { display: none; }
+body.sheet .o-sprig.tl { display: block; left: -3px; top: -12px; }
 
 /* phone: along the bottom, pulled up by its handle (main.ts sets the height) */
 body.sheet .o-panel {
   left: 0; right: 0; bottom: 0;
-  border-width: 2px 0 0;
+  --fi: 0 -8px -8px;   /* the frame runs off the sides and the bottom: only its top shows */
   /* on a tablet, the controls keep to a comfortable width in the middle */
   padding: 0 max(calc(16px + env(safe-area-inset-right)), calc(50vw - 300px)) calc(8px + env(safe-area-inset-bottom)) max(calc(16px + env(safe-area-inset-left)), calc(50vw - 300px));
-  box-shadow: 0 -4px 0 var(--o-shadow);
   transition: height .5s var(--o-ease), opacity .8s var(--o-ease);
 }
 body.sheet .o-panel.dragging { transition: opacity .8s var(--o-ease); }
@@ -84,27 +96,50 @@ body.sheet .o-grab::before { content: ""; position: absolute; left: 0; right: 0;
 /* wider: down the right side; it slides away when hidden */
 body.side .o-panel {
   top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
-  width: min(360px, calc(100vw - 24px));
-  padding: 0 16px 6px;
+  width: min(376px, calc(100vw - 24px));
+  padding: 0 16px 8px;
   transition: transform .6s var(--o-ease), opacity .8s var(--o-ease), visibility 0s linear 0s;
 }
 body.side .o-panel.away {
-  transform: translateX(calc(100% + 24px + env(safe-area-inset-right)));
+  transform: translateX(calc(100% + 30px + env(safe-area-inset-right)));
   visibility: hidden;
   transition: transform .6s var(--o-ease), opacity .8s var(--o-ease), visibility 0s linear .6s;
 }
 .o-side-head { display: none; }
 body.side .o-side-head {
-  display: flex; align-items: center; gap: 8px;
-  height: 60px; margin: 0 -16px 6px; padding: 0 8px 0 16px;
-  border-bottom: 2px solid rgba(255, 255, 255, .14);
+  position: relative;
+  display: flex; align-items: center; gap: 10px;
+  height: 64px; margin: 0 -16px 8px; padding: 0 10px 0 18px;
 }
-.o-side-title { flex: 1; font-size: 16px; letter-spacing: 2px; }
+.o-side-icon { display: grid; color: var(--o-line); }
+.o-side-icon svg { width: 16px; height: 14px; }
+.o-side-title { flex: 1; font-size: 24px; line-height: 1; letter-spacing: 2px; text-shadow: 2px 2px 0 var(--o-shadow); }
 .o-side-head .px-btn { box-shadow: 0 3px 0 var(--o-shadow); }
 #pin[aria-pressed="true"] { border-color: var(--o-acc); color: var(--o-acc); }
 /* the top bar keeps clear of an open side panel */
 .o-bar { transition: opacity .8s var(--o-ease), padding .6s var(--o-ease); }
-body.side-open .o-bar { padding-right: calc(384px + env(safe-area-inset-right)); }
+body.side-open .o-bar { padding-right: calc(400px + env(safe-area-inset-right)); }
+
+/* a line between sections, with a small diamond at each end */
+.o-rule, body.side .o-side-head::after {
+  --c: var(--o-line);
+  height: 10px;
+  background: linear-gradient(var(--c), var(--c)) left 4px top 0 / 2px 10px no-repeat, linear-gradient(var(--c), var(--c)) left 2px top 2px / 6px 6px no-repeat, linear-gradient(var(--c), var(--c)) left 0 top 4px / 10px 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) right 4px top 0 / 2px 10px no-repeat, linear-gradient(var(--c), var(--c)) right 2px top 2px / 6px 6px no-repeat, linear-gradient(var(--c), var(--c)) right 0 top 4px / 10px 2px no-repeat,
+    linear-gradient(var(--o-rule, rgba(255, 255, 255, .2)), var(--o-rule, rgba(255, 255, 255, .2))) 14px 4px / calc(100% - 28px) 2px no-repeat;
+}
+.o-rule { margin: 16px 0 0; }
+body.side .o-side-head::after { content: ""; position: absolute; left: 16px; right: 16px; bottom: -5px; }
+/* a section's name between two diamonds */
+.o-head {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  margin: 14px 0 0;
+  font: 16px/1 var(--o-px); letter-spacing: 2px; text-transform: uppercase; color: var(--o-text);
+}
+.o-head::before, .o-head::after, .o-tabs button::before, .o-tabs button::after {
+  content: ""; flex: none; width: 10px; height: 10px;
+  background: linear-gradient(var(--o-line), var(--o-line)) left 4px top 0 / 2px 10px no-repeat, linear-gradient(var(--o-line), var(--o-line)) left 2px top 2px / 6px 6px no-repeat, linear-gradient(var(--o-line), var(--o-line)) left 0 top 4px / 10px 2px no-repeat;
+}
 
 /* while the side panel is away: a tab on the edge brings it back */
 .o-edge { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .5s var(--o-ease), visibility 0s linear .5s; }
@@ -124,26 +159,32 @@ body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; 
 .o-edge i { width: 2px; height: 40px; background: currentColor; box-shadow: 4px 0 0 currentColor; margin-left: -4px; }
 .o-edge:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
 
-/* Play, Intensity (with its four stages) and Volume */
+/* Play, Intensity and Volume (the speaker mutes) */
 .o-mini {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) 104px;
-  grid-template-areas: ". top ." "play int vol" ". stages .";
-  column-gap: 8px; align-items: center;
-  padding-top: 2px;
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 112px;
+  grid-template-areas: ". top ." "play int vol";
+  column-gap: 10px; align-items: center;
+  padding-top: 4px;
 }
-.o-mini-top { grid-area: top; display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; line-height: 18px; }
+body.sheet .o-mini { padding-top: 0; }
+.o-mini-top { grid-area: top; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-size: 16px; line-height: 18px; letter-spacing: 1px; }
 .o-mini-top .o-label { color: var(--o-text); }
-.o-mini-top .o-val { color: var(--o-text); font-variant-numeric: tabular-nums; }
+.o-mini-top .o-val { color: var(--o-line); font-variant-numeric: tabular-nums; }
 .o-mini .o-play { grid-area: play; box-shadow: 0 3px 0 var(--o-shadow); }
 .o-mini .o-int { grid-area: int; }
 .o-mini .o-slider { height: 44px; }
-.o-vol { grid-area: vol; display: flex; align-items: center; gap: 6px; color: var(--o-dim); }
-.o-vol > i { flex: none; display: grid; place-items: center; }
+.o-vol { grid-area: vol; display: flex; align-items: center; gap: 2px; }
 .o-vol .o-slider { flex: 1; min-width: 0; }
-.o-stages { grid-area: stages; position: relative; height: 16px; margin-top: -4px; font: 11px/16px var(--o-mono); color: var(--o-dim); }
-.o-stages i { position: absolute; top: 0; transform: translateX(-50%); font-style: normal; white-space: nowrap; transition: color .4s var(--o-ease); }
-.o-stages i.on { color: var(--o-text); }
-.o-tick { position: absolute; top: 50%; width: 2px; height: 22px; margin-top: -11px; background: var(--o-line); pointer-events: none; }
+.o-spk {
+  flex: none; width: 32px; height: 44px; padding: 0; margin-left: -4px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 0; background: none; color: var(--o-dim);
+  cursor: pointer;
+  transition: color .3s var(--o-ease);
+}
+.o-spk svg { display: block; fill: currentColor; }
+.o-spk:hover, .o-spk[aria-pressed="true"] { color: var(--o-text); }
+.o-spk:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
 
 .o-row {
   display: grid; grid-template-columns: 1fr auto; align-items: center;
@@ -156,14 +197,14 @@ body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; 
 .o-row .o-slider, .o-row .o-seg, .o-ends { grid-column: 1 / -1; }
 .o-ends { display: flex; justify-content: space-between; margin-top: -8px; font: 11px/1.3 var(--o-mono); color: var(--o-dim); }
 .o-ends i { font-style: normal; }
-/* compact rows: label, bar and value on one line (the layers, volume) */
+/* compact rows: label, bar and value on one line */
 .o-row.compact { grid-template-columns: 104px 1fr 3ch; padding: 0; }
 .o-row.compact .o-slider { grid-column: 2; grid-row: 1; }
 .o-row.compact .o-val { grid-column: 3; }
 
-/* sliders (ui.ts): a 2 px-bordered track, a square thumb. The whole 36 px
-   tall bar takes the touch, not just the thumb. --k is the value (0–1), --r
-   how much of the layer is really there (the bright part). */
+/* sliders (ui.ts): a sunken pill with stepped ends, a cream thumb. The whole
+   44 px tall bar takes the touch, not just the thumb. --k is the value (0–1),
+   --r how much of the layer is really there (the bright part). */
 .o-slider {
   position: relative; height: 44px;
   touch-action: pan-y;            /* sideways drags are ours; up and down scrolls the panel */
@@ -174,83 +215,79 @@ body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; 
 }
 .o-track {
   position: absolute; left: 0; right: 0; top: 50%;
-  height: 14px; margin-top: -7px;
-  border: 2px solid var(--o-line);
-  background: rgba(255, 255, 255, .06);
-  overflow: hidden;
+  height: 12px; margin-top: -6px;
+  background: rgba(0, 0, 0, .3);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, .25);
+  clip-path: polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px);
 }
 .o-fill, .o-reach { position: absolute; left: 0; top: 0; bottom: 0; }
-.o-fill { width: calc(var(--k) * 100%); background: var(--fill, var(--o-fill)); }
+.o-fill { width: calc(8px + var(--k) * (100% - 16px)); background: var(--fill, var(--o-fill)); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .18); }
 .o-reach { display: none; }
 /* layer sliders: the setting is dim, what you hear is bright */
 .layer .o-fill { background: var(--o-fill-dim); }
-.layer .o-reach { display: block; width: calc(var(--r) * 100%); background: var(--o-fill); transition: width .3s linear; }
+.layer .o-reach { display: block; width: calc(8px + var(--r) * (100% - 16px)); background: var(--o-fill); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .18); transition: width .3s linear; }
 .o-thumb {
-  position: absolute; top: 50%; left: calc(var(--k) * (100% - 14px));
-  width: 14px; height: 24px; margin-top: -12px;
-  border: 2px solid var(--o-ink);
+  position: absolute; top: 50%; left: calc(var(--k) * (100% - 16px));
+  width: 16px; height: 20px; margin-top: -10px;
   background: var(--o-text);
-  box-shadow: 2px 2px 0 var(--o-shadow);
+  box-shadow: inset 0 -4px 0 rgba(120, 90, 40, .28), inset 0 0 0 2px rgba(40, 30, 10, .35);
+  clip-path: polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px);
   pointer-events: none;
   transition: background .2s var(--o-ease);
 }
 .o-slider:focus-visible .o-thumb, .o-slider.drag .o-thumb { background: var(--o-acc); }
-.o-slider:focus-visible .o-track { border-color: var(--o-acc); }
-.master .o-slider, .o-slider.master { --fill: var(--o-acc); }
+.o-slider:focus-visible .o-track { box-shadow: inset 0 0 0 2px var(--o-acc); }
 
-/* MIX rows: light (mute) · name · slider · S (solo) */
-.o-row.lrow { grid-template-columns: 44px 76px minmax(0, 1fr) 44px; column-gap: 4px; }
+/* LAYERS rows: the layer's square (tap: mute) · name · slider */
+.o-row.lrow { grid-template-columns: 34px 92px minmax(0, 1fr); column-gap: 4px; }
 .o-row.lrow .o-mute { grid-column: 1; }
-.o-row.lrow .o-label { grid-column: 2; }
+.o-row.lrow .o-label { grid-column: 2; color: var(--o-text); letter-spacing: 1px; }
 .o-row.lrow .o-slider { grid-column: 3; }
 .o-row.lrow .o-val { display: none; }   /* (screen readers get the value from the slider) */
-.o-row.lrow .o-solo { grid-column: 4; }
-.o-mute, .o-solo {
-  width: 44px; height: 44px; padding: 0;
+.o-mute {
+  width: 34px; height: 44px; padding: 0;
   display: grid; place-items: center;
-  border: 2px solid transparent; border-radius: 0;
-  background: none; color: var(--o-dim);
-  font: 16px/1 var(--o-px);
+  border: 0; border-radius: 0;
+  background: none;
   cursor: pointer;
-  transition: border-color .3s var(--o-ease), color .3s var(--o-ease);
 }
-.o-mute .o-led { margin: 0; width: 10px; height: 10px; vertical-align: 0; transition: background .3s var(--o-ease), box-shadow .3s var(--o-ease), outline-color .3s var(--o-ease); }
-.o-mute[aria-pressed="true"] .o-led { background: none; box-shadow: none; outline: 2px solid var(--o-dim); outline-offset: -2px; opacity: 1; }
-.o-solo:hover, .o-mute:hover { color: var(--o-text); }
-.o-solo[aria-pressed="true"] { border-color: var(--o-acc); color: var(--o-acc); }
-.o-mute:focus-visible, .o-solo:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
+.o-mute .o-led { margin: 0; width: 14px; height: 14px; vertical-align: 0; transition: background .3s var(--o-ease), box-shadow .3s var(--o-ease); }
+.o-mute[aria-pressed="true"] .o-led { background: none; box-shadow: inset 0 0 0 2px var(--o-dim); opacity: 1; }
+.o-mute:hover .o-led { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .5); }
+.o-mute:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
 .lrow .o-label, .lrow .o-slider { transition: opacity .5s var(--o-ease); }
 .lrow.dim .o-label, .lrow.dim .o-slider { opacity: .38; }
 
-/* each layer's light: dim at rest (brighter the more of it there is), a blink when it plays */
+/* each layer's light: a solid square, brighter the more of it there is, a blink when it plays */
 .o-led {
   display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 2px;
   background: var(--led);
-  box-shadow: 0 0 6px var(--led);
-  opacity: var(--rest, .16);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, .25);
+  opacity: var(--rest, .45);
 }
 
-/* presets: a little window onto each sea (a strip you swipe on a phone, a grid in the side panel) */
+/* presets: four little windows onto each sea */
 .o-presets {
-  display: flex; gap: 8px;
-  margin: 0 -2px; padding: 12px 2px 6px;
-  overflow-x: auto; overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity; scrollbar-width: none;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+  padding: 10px 0 4px;
 }
-.o-presets::-webkit-scrollbar { display: none; }
-body.side .o-presets { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }
+/* (too narrow for four names in a row: two by two) */
+@media (max-width: 359px) {
+  .o-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .o-mini { grid-template-columns: 44px minmax(0, 1fr) 96px; column-gap: 8px; }
+  .o-mini-top { letter-spacing: 0; }
+}
 .o-tile {
   flex: none; width: 88px;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 4px 4px 6px;
-  border: 2px solid rgba(255, 255, 255, .18); border-radius: 0;
-  background: none; color: var(--o-text);
+  padding: 3px 2px 6px;
+  border: 2px solid rgba(255, 255, 255, .14); border-radius: 0;
+  background: none; color: var(--o-dim);
   font: 16px/1 var(--o-px); text-transform: uppercase;
   cursor: pointer;
-  scroll-snap-align: start;
-  transition: border-color .3s var(--o-ease), background .2s var(--o-ease), transform .12s var(--o-ease);
+  transition: border-color .3s var(--o-ease), background .2s var(--o-ease), color .3s var(--o-ease), transform .12s var(--o-ease);
 }
-body.side .o-presets .o-tile { width: auto; }
+.o-presets .o-tile { width: auto; min-width: 0; }
 .o-pic {
   display: grid; place-items: center;
   background: rgba(255, 255, 255, .06);
@@ -260,28 +297,28 @@ body.side .o-presets .o-tile { width: auto; }
 .o-pic canvas { display: block; image-rendering: pixelated; opacity: 0; transition: opacity .6s var(--o-ease); }
 .o-pic canvas.ready { opacity: 1; }
 .o-pic svg { width: 28px; height: 28px; fill: currentColor; }
-.o-tile:hover, .o-tile:focus-visible { background: rgba(255, 255, 255, .08); }
+.o-tile:hover, .o-tile:focus-visible { background: rgba(255, 255, 255, .08); color: var(--o-text); }
 .o-tile:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
 .o-tile:active { transform: translateY(2px); }
-.o-tile.on { border-color: var(--o-acc); }
+.o-tile.on { border-color: var(--o-line); background: rgba(255, 240, 200, .1); color: var(--o-text); }
 
-/* tabs: pixel icons; the open one also shows its name */
-.o-tabs { display: flex; gap: 4px; margin: 14px 0 4px; border-bottom: 2px solid var(--o-line); }
+/* tabs: the open one's name sits between two diamonds, like a heading */
+.o-tabs { display: flex; justify-content: space-around; margin: 8px 0 2px; }
 .o-tabs button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-width: 44px; height: 44px; padding: 0 12px;
-  border: 2px solid transparent; border-bottom: 0; border-radius: 0;
+  height: 44px; padding: 0 6px;
+  border: 0; border-radius: 0;
   background: none; color: var(--o-dim);
-  font: 16px/1 var(--o-px); text-transform: uppercase; letter-spacing: 1px;
+  font: 16px/1 var(--o-px); text-transform: uppercase; letter-spacing: 2px;
   cursor: pointer;
-  transition: background .3s var(--o-ease), color .3s var(--o-ease);
+  opacity: .7;
+  transition: color .3s var(--o-ease), opacity .3s var(--o-ease);
 }
-.o-tabs svg { display: block; flex: none; fill: currentColor; }
-.o-tab-name { display: none; }
-.o-tabs button.on .o-tab-name { display: inline; }
-.o-tabs button:hover { color: var(--o-text); }
+.o-tabs button::before, .o-tabs button::after { display: none; }
+.o-tabs button:hover { opacity: 1; }
 .o-tabs button:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
-.o-tabs button.on { background: var(--o-line); color: var(--o-ink); }
+.o-tabs button.on { color: var(--o-text); opacity: 1; }
+.o-tabs button.on::before, .o-tabs button.on::after { display: block; }
 .o-pane[hidden] { display: none; }
 .o-hint-row { margin: 10px 0 2px; font: 12px/1.45 var(--o-mono); color: var(--o-dim); }
 
