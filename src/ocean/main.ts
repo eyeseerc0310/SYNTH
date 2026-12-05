@@ -24,6 +24,8 @@ import { pix } from '../ui/pix';
 // ---------- settings ----------
 type PixelSize = 'chunky' | 'medium' | 'fine';
 type Tab = 'mix' | 'sound' | 'look';
+type Sheet = 'peek' | 'half' | 'full';
+const SHEETS: Sheet[] = ['peek', 'half', 'full'];
 interface Settings {
   intensity: number; volume: number;   // 0–100
   mix: Mix;                            // each layer 0–100
@@ -33,15 +35,19 @@ interface Settings {
   pixel: PixelSize;
   waveSpeed: number; current: number;  // 0–100
   sleep: number;                       // minutes, 0 = off
-  panelOpen: boolean;
+  sheet: Sheet;                        // phone: how far the sheet is pulled up
+  sideOpen: boolean;                   // wider screens: the side panel is out
+  pinned: boolean;                     // … and stays out (or hides itself when you leave it)
   tab: Tab;
+  version: number;                     // of the saved layout, for moving old saves forward
 }
 const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
 const DEFAULTS: Settings = {
   intensity: 55, volume: 80, mix: { ...DEFAULT_MIX },
   key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
   palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
-  sleep: 0, panelOpen: window.innerWidth >= 700, tab: 'mix',
+  sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
+  version: 3,
 };
 const CYCLE = 3;
 const SLEEPS = [0, 15, 30, 60, 90];
@@ -60,7 +66,13 @@ function load(): Settings {
     s.palette = num(saved.palette, 0, CYCLE);
     if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
     // (the sleep timer is for one sitting: it never comes back on by itself next time)
-    if (typeof saved.panelOpen === 'boolean') s.panelOpen = saved.panelOpen;
+    // the panel used to be one box, open or folded (saves before version 3):
+    // open becomes a half-pulled sheet on a phone and an open side panel
+    if (SHEETS.includes(saved.sheet)) s.sheet = saved.sheet;
+    else if (typeof saved.panelOpen === 'boolean') s.sheet = saved.panelOpen ? 'half' : 'peek';
+    if (typeof saved.sideOpen === 'boolean') s.sideOpen = saved.sideOpen;
+    else if (typeof saved.panelOpen === 'boolean') s.sideOpen = saved.panelOpen;
+    if (typeof saved.pinned === 'boolean') s.pinned = saved.pinned;
     if (['mix', 'sound', 'look'].includes(saved.tab)) s.tab = saved.tab;
   } catch { /* private mode, or nothing saved yet */ }
   return s;
@@ -93,10 +105,15 @@ const ICON = {
   play: pix(['X...', 'XX..', 'XXX.', 'XXXX', 'XXX.', 'XX..', 'X...']),
   full: pix(['XX...XX', 'X.....X', '.......', '.......', '.......', 'X.....X', 'XX...XX']),
   unfull: pix(['.X...X.', 'XX...XX', '.......', '.......', '.......', 'XX...XX', '.X...X.']),
-  chev: pix(['X...X', '.X.X.', '..X..']),
+  vol: pix(['...X...', '..XX.X.', 'XXXX..X', 'XXXX..X', 'XXXX..X', '..XX.X.', '...X...']),
+  pin: pix(['.XXXXX.', '..XXX..', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...']),
+  hide: pix(['XX..X..', '.XX..X.', '..XX..X', '.XX..X.', 'XX..X..']),
+  panel: pix(['XXXXXXX', 'X...X.X', 'X...X.X', 'X...X.X', 'X...X.X', 'XXXXXXX']),
 };
 $('back').innerHTML = `${ICON.back}<span>SYNTH</span>`;
-document.querySelector('.o-chev')!.innerHTML = ICON.chev;
+$('pin').innerHTML = ICON.pin;
+$('hide').innerHTML = ICON.hide;
+$('open').innerHTML = ICON.panel;
 
 // ---------- the panel ----------
 const controls = $('controls');
@@ -137,11 +154,50 @@ for (const [name, p] of Object.entries(PRESETS)) {
 }
 controls.appendChild(presetRow);
 
-// the two that are always there
+// Play, Intensity and Volume: always to hand. There are two of these rows,
+// one at the top of the panel and one in the floating bar (shown while the
+// side panel is away); both show the same settings.
 const STAGES = ['CALM', 'SWELL', 'GLOW', 'STORM'];
-const stageOf = (v: number) => STAGES[v < 20 ? 0 : v < 50 ? 1 : v < 80 ? 2 : 3];
-add(controls, slider({ label: 'Intensity', master: true, get: () => s.intensity, set: v => { s.intensity = v; changed(); }, show: v => `${v} · ${stageOf(v)}` }));
-add(controls, slider({ label: 'Volume', compact: true, get: () => s.volume, set: v => { s.volume = v; changed(); } }));
+const STAGE_MID = [10, 35, 65, 90];   // where each stage's name sits along the bar
+const stageAt = (v: number) => (v < 20 ? 0 : v < 50 ? 1 : v < 80 ? 2 : 3);
+const stageOf = (v: number) => STAGES[stageAt(v)];
+interface Mini { el: HTMLElement; play: HTMLButtonElement; refresh(): void }
+const minis: Mini[] = [];
+const refreshMinis = () => minis.forEach(m => m.refresh());
+function makeMini(slot: HTMLElement): Mini {
+  const el = document.createElement('div');
+  el.className = 'o-mini';
+  el.innerHTML = `<span class="o-mini-top" aria-hidden="true"><span class="o-label">Intensity</span><span class="o-val"></span></span>
+    <button class="px-btn icon o-play" type="button"></button><span class="o-vol"><i>${ICON.vol}</i></span>
+    <span class="o-stages" aria-hidden="true">${STAGES.map((n, i) => `<i style="left:calc(7px + ${STAGE_MID[i] / 100} * (100% - 14px))">${n.toLowerCase()}</i>`).join('')}</span>`;
+  const inten = slider({ label: 'Intensity', bare: true, master: true, ticks: [20, 50, 80], show: v => `${v} · ${stageOf(v)}`,
+    get: () => s.intensity, set: v => { s.intensity = v; changed(); refreshMinis(); } });
+  const vol = slider({ label: 'Volume', bare: true, get: () => s.volume, set: v => { s.volume = v; changed(); refreshMinis(); } });
+  inten.el.classList.add('o-int');
+  el.querySelector('.o-play')!.after(inten.el);
+  el.querySelector('.o-vol')!.appendChild(vol.el);
+  const val = el.querySelector('.o-mini-top .o-val')!;
+  const names = [...el.querySelectorAll('.o-stages i')];
+  const play = el.querySelector<HTMLButtonElement>('.o-play')!;
+  play.addEventListener('click', () => togglePause());
+  slot.appendChild(el);
+  const m: Mini = {
+    el, play,
+    refresh() {
+      inten.refresh();
+      vol.refresh();
+      const v = String(s.intensity);
+      if (val.textContent !== v) val.textContent = v;
+      names.forEach((n, i) => n.classList.toggle('on', i === stageAt(s.intensity)));
+    },
+  };
+  minis.push(m);
+  refreshers.push(m.refresh);
+  m.refresh();
+  return m;
+}
+makeMini($('mini-panel')).play.id = 'pause';
+makeMini($('mini-float'));
 
 const tabBar = tabs<Tab>([{ value: 'mix', text: 'Mix' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], () => s.tab, v => { s.tab = v; save(); });
 controls.appendChild(tabBar.bar);
@@ -184,16 +240,154 @@ add(look, choice<PixelSize>('Pixel size', [{ value: 'chunky', text: 'Chunky' }, 
 add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
 add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
 
+// ---------- where the panel sits ----------
+// Narrow, or a tablet held upright: a sheet along the bottom with three
+// heights (peek: just Play, Intensity and Volume; half; full), pulled by its
+// handle. Otherwise a side panel, which either stays out (pinned) or slides
+// away three seconds after the mouse leaves it; while it's away a floating
+// bar keeps Play, Intensity and Volume, and a tab on the edge brings it back.
+// Whatever is out of sight is also out of the Tab order (inert).
 const panel = $('panel');
-const head = $('panel-head');
 const panelBody = $('panel-body');
-function showPanel(): void {
-  panel.classList.toggle('closed', !s.panelOpen);
-  head.setAttribute('aria-expanded', String(s.panelOpen));
-  panelBody.inert = !s.panelOpen;   // folded away: out of the Tab order and hidden from screen readers
+const grab = $<HTMLButtonElement>('grab');
+const pinBtn = $('pin');
+const openBtn = $('open');
+const edge = $('edge');
+const floatBar = $('float');
+const miniSlot = $('mini-panel');
+const sheetMQ = matchMedia('(max-width: 699px), (orientation: portrait) and (max-width: 1100px)');
+let mode: 'sheet' | 'side' = 'side';
+
+function sheetHeights(): Record<Sheet, number> {
+  const H = window.innerHeight;
+  const peek = Math.round(2 + miniSlot.offsetTop + miniSlot.offsetHeight + parseFloat(getComputedStyle(panel).paddingBottom));
+  const most = Math.max(peek, Math.round(H * 0.92));
+  return { peek, half: Math.min(most, Math.max(peek + 160, Math.round(H * 0.56))), full: Math.min(most, Math.max(peek + 240, Math.round(H * 0.88))) };
 }
-head.addEventListener('click', () => { s.panelOpen = !s.panelOpen; showPanel(); save(); });
-showPanel();
+function layout(): void {
+  mode = sheetMQ.matches ? 'sheet' : 'side';
+  const away = mode === 'side' && !s.sideOpen;
+  body.classList.toggle('sheet', mode === 'sheet');
+  body.classList.toggle('side', mode === 'side');
+  body.classList.toggle('side-open', mode === 'side' && s.sideOpen);
+  body.classList.toggle('side-away', away);
+  panel.classList.toggle('away', away);
+  panel.inert = away;
+  floatBar.inert = !away;
+  edge.inert = !away;
+  if (mode === 'sheet') {
+    panel.style.height = `${sheetHeights()[s.sheet]}px`;
+    panelBody.inert = s.sheet === 'peek';
+    grab.setAttribute('aria-expanded', String(s.sheet !== 'peek'));
+    grab.setAttribute('aria-label', s.sheet === 'full' ? 'Fewer controls' : 'More controls');
+  } else {
+    panel.style.height = '';
+    panelBody.inert = false;
+  }
+  pinBtn.setAttribute('aria-pressed', String(s.pinned));
+  const pinText = s.pinned ? 'Pinned: the panel stays open' : 'Not pinned: the panel hides when you leave it';
+  pinBtn.setAttribute('aria-label', pinText);
+  pinBtn.title = pinText;
+}
+/** Keep the focus somewhere you can see when its place folds away. */
+function rescueFocus(to: HTMLElement): void {
+  const a = document.activeElement;
+  if (a instanceof HTMLElement && a !== to && (a.closest('[inert]') || (panel.contains(a) && panel.inert))) to.focus({ preventScroll: true });
+}
+function setSheet(v: Sheet): void {
+  s.sheet = v;
+  layout();
+  save();
+  if (v === 'peek') rescueFocus(grab);
+}
+function setSide(open: boolean): void {
+  clearTimeout(awayT);
+  if (s.sideOpen === open) return;
+  s.sideOpen = open;
+  layout();
+  save();
+  if (!open) rescueFocus(openBtn);
+}
+
+// the sheet's handle: tap to go up a step (from the top, back down), drag to any height
+let drag: { id: number; y0: number; h0: number; y: number; t: number; v: number; moved: boolean } | null = null;
+let draggedAt = -1e9;
+grab.addEventListener('pointerdown', e => {
+  if (mode !== 'sheet' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  drag = { id: e.pointerId, y0: e.clientY, h0: panel.getBoundingClientRect().height, y: e.clientY, t: e.timeStamp, v: 0, moved: false };
+  try { grab.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+});
+grab.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dy = e.clientY - drag.y0;
+  if (!drag.moved) {
+    if (Math.abs(dy) < 6) return;
+    drag.moved = true;
+    panel.classList.add('dragging');
+  }
+  const H = sheetHeights();
+  panel.style.height = `${Math.max(H.peek, Math.min(H.full, drag.h0 - dy))}px`;
+  const dt = Math.max(1, e.timeStamp - drag.t);
+  drag.v = 0.6 * drag.v + 0.4 * ((e.clientY - drag.y) / dt);   // px per ms, downward
+  drag.y = e.clientY;
+  drag.t = e.timeStamp;
+});
+const letGo = (e: PointerEvent) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (!d.moved) return;
+  draggedAt = performance.now();   // (so the click that follows a drag doesn't also step the sheet)
+  panel.classList.remove('dragging');
+  // settle at the nearest height, carried on a little by a flick
+  const v = e.timeStamp - d.t > 90 ? 0 : d.v;
+  const aim = panel.getBoundingClientRect().height - v * 200;
+  const H = sheetHeights();
+  setSheet(SHEETS.reduce((a, b) => (Math.abs(H[b] - aim) < Math.abs(H[a] - aim) ? b : a)));
+};
+grab.addEventListener('pointerup', letGo);
+grab.addEventListener('pointercancel', letGo);
+grab.addEventListener('click', () => {
+  if (performance.now() - draggedAt < 300) return;
+  setSheet(s.sheet === 'peek' ? 'half' : s.sheet === 'half' ? 'full' : 'peek');
+});
+grab.addEventListener('keydown', e => {
+  const i = SHEETS.indexOf(s.sheet);
+  const j = e.key === 'ArrowUp' ? Math.min(2, i + 1) : e.key === 'ArrowDown' ? Math.max(0, i - 1) : -1;
+  if (j < 0) return;
+  e.preventDefault();
+  setSheet(SHEETS[j]);
+});
+
+// the side panel: pin, hide, and the ways back
+let awayT = 0;
+const autoHides = () => mode === 'side' && s.sideOpen && !s.pinned;
+pinBtn.addEventListener('click', () => { s.pinned = !s.pinned; layout(); save(); });
+$('hide').addEventListener('click', () => setSide(false));
+const bringBack = (e: MouseEvent) => {
+  setSide(true);
+  if (e.detail === 0) pinBtn.focus();   // from the keyboard: carry on inside the panel
+};
+openBtn.addEventListener('click', bringBack);
+edge.addEventListener('click', bringBack);
+let edgeT = 0;
+edge.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') edgeT = window.setTimeout(() => setSide(true), 250); });
+edge.addEventListener('pointerleave', () => clearTimeout(edgeT));
+panel.addEventListener('pointerenter', () => clearTimeout(awayT));
+panel.addEventListener('pointerleave', e => {
+  if (e.pointerType !== 'mouse' || !autoHides()) return;
+  clearTimeout(awayT);
+  awayT = window.setTimeout(() => {
+    // not while it's being used from the keyboard
+    if (autoHides() && !panel.matches(':hover') && !panel.querySelector(':focus-visible')) setSide(false);
+  }, 3000);
+});
+// with a finger there's no "leaving": a touch on the sea puts it away
+canvas.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && autoHides()) setSide(false); });
+
+sheetMQ.addEventListener?.('change', layout);
+layout();
+document.fonts?.ready.then(layout);
 
 // ---------- size: a low-resolution canvas, scaled up by a whole number ----------
 // We count in device pixels so every art pixel is exactly sd × sd real pixels
@@ -226,7 +420,7 @@ function ghost(): void {
   setTimeout(() => c.remove(), 900);
 }
 let resizeT = 0;
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = window.setTimeout(() => fit(), 120); });
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = window.setTimeout(() => { fit(); layout(); }, 120); });
 
 // ---------- telling screen readers what changed ----------
 const announcer = $('announce');
@@ -242,7 +436,6 @@ function announce(text: string): void {
 let started = false;
 let paused = false;
 const startScreen = $('start-screen');
-const pauseBtn = $('pause');
 
 async function start(): Promise<void> {
   if (started) return;
@@ -268,13 +461,14 @@ function togglePause(): void {
 }
 function showPause(): void {
   body.classList.toggle('paused', paused);
-  pauseBtn.innerHTML = paused ? ICON.play : ICON.pause;
-  pauseBtn.setAttribute('aria-label', paused ? 'Play (space)' : 'Pause (space)');
-  pauseBtn.title = paused ? 'Play (space)' : 'Pause (space)';
+  for (const { play } of minis) {
+    play.innerHTML = paused ? ICON.play : ICON.pause;
+    play.setAttribute('aria-label', paused ? 'Play (space)' : 'Pause (space)');
+    play.title = paused ? 'Play (space)' : 'Pause (space)';
+  }
 }
 $('start').addEventListener('click', () => start());
 canvas.addEventListener('click', () => { if (!started) start(); });
-pauseBtn.addEventListener('click', () => togglePause());
 showPause();
 
 // Leaving: fade the sound out first, then go.
@@ -370,6 +564,10 @@ window.addEventListener('keydown', e => {
     if (!e.repeat) togglePause();
   } else if (e.code === 'KeyF' && !e.repeat && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
     toggleFull();
+  } else if (e.key === 'Escape' && panel.contains(document.activeElement)) {
+    // Escape from inside the controls puts them away
+    if (mode === 'sheet' && s.sheet !== 'peek') { setSheet('peek'); grab.focus(); }
+    else if (mode === 'side' && s.sideOpen) { setSide(false); openBtn.focus(); }
   }
 });
 // A button clicked with a mouse or finger lets go of the focus afterwards,
@@ -472,7 +670,7 @@ requestAnimationFrame(frame);
 // for testing from the browser console
 Object.assign(window, {
   ocean: {
-    audio, scene, settings: s, start, togglePause, fit, refreshAll, changed, Scene, Tide, PALETTES, breath, swellPeriod, amounts,
+    audio, scene, settings: s, start, togglePause, fit, refreshAll, changed, setSheet, setSide, Scene, Tide, PALETTES, breath, swellPeriod, amounts,
     get vt() { return vt; }, get level() { return lvl; }, get amt() { return amt; }, get paused() { return paused; },
     sleepIn(sec: number) { s.sleep = 15; sleepRow.refresh(); sleepEnd = Date.now() + sec * 1000; sleepTick(); },
   },

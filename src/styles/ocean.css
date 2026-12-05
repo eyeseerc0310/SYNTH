@@ -17,6 +17,7 @@
   --o-glass: repeating-conic-gradient(rgba(255, 255, 255, .045) 0 25%, transparent 0 50%) 0 0 / 4px 4px, rgba(var(--o-bg), .86);
   --o-shadow: rgba(2, 12, 16, .55);
   --o-px: "Silkscreen", ui-monospace, "SF Mono", Menlo, monospace;
+  --o-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;  /* small helper text (the pixel font blurs below 16 px) */
   --o-ease: cubic-bezier(.45, 0, .2, 1);  /* slow, fast, slow */
 }
 
@@ -86,44 +87,114 @@ body.quiet { cursor: none; }
 }
 .o-right { display: flex; gap: 10px; margin-left: auto; }
 
-/* ---------- panel ---------- */
+/* ---------- the panel: a sheet on phones, a side panel when there's room ---------- */
 .o-panel {
   position: fixed;
-  top: calc(68px + env(safe-area-inset-top));
-  right: calc(12px + env(safe-area-inset-right));
-  width: min(300px, calc(100vw - 24px));
-  max-height: calc(100dvh - 84px - env(safe-area-inset-top));
   display: flex; flex-direction: column;
   border: 2px solid var(--o-line);
   background: var(--o-glass);
   box-shadow: 4px 4px 0 var(--o-shadow);
-  transition: opacity .8s var(--o-ease);
 }
-.o-panel-head {
-  display: flex; align-items: center; justify-content: space-between;
-  min-height: 44px; padding: 0 14px;
-  border: 0; background: none; color: var(--o-text);
-  font: 16px/1 var(--o-px); letter-spacing: .08em;
+.o-panel-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.o-panel-inner { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-bottom: 10px; }
+
+/* phone: along the bottom, pulled up by its handle (main.ts sets the height) */
+body.sheet .o-panel {
+  left: 0; right: 0; bottom: 0;
+  border-width: 2px 0 0;
+  /* on a tablet, the controls keep to a comfortable width in the middle */
+  padding: 0 max(calc(16px + env(safe-area-inset-right)), calc(50vw - 300px)) calc(8px + env(safe-area-inset-bottom)) max(calc(16px + env(safe-area-inset-left)), calc(50vw - 300px));
+  box-shadow: 0 -4px 0 var(--o-shadow);
+  transition: height .5s var(--o-ease), opacity .8s var(--o-ease);
+}
+body.sheet .o-panel.dragging { transition: opacity .8s var(--o-ease); }
+.o-grab { display: none; }
+body.sheet .o-grab {
+  position: relative; display: grid; place-items: center;
+  height: 26px; margin: 0 -16px; padding: 0;
+  border: 0; background: none; color: var(--o-line);
+  touch-action: none; cursor: ns-resize;
+}
+body.sheet .o-grab::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; bottom: -8px; } /* a 44 px tall target */
+.o-grab i { width: 40px; height: 4px; background: currentColor; box-shadow: 0 2px 0 var(--o-shadow); }
+.o-grab:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
+
+/* wider: down the right side; it slides away when hidden */
+body.side .o-panel {
+  top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 24px));
+  padding: 0 16px 6px;
+  transition: transform .6s var(--o-ease), opacity .8s var(--o-ease), visibility 0s linear 0s;
+}
+body.side .o-panel.away {
+  transform: translateX(calc(100% + 24px + env(safe-area-inset-right)));
+  visibility: hidden;
+  transition: transform .6s var(--o-ease), opacity .8s var(--o-ease), visibility 0s linear .6s;
+}
+.o-side-head { display: none; }
+body.side .o-side-head {
+  display: flex; align-items: center; gap: 8px;
+  height: 60px; margin: 0 -16px 6px; padding: 0 8px 0 16px;
+  border-bottom: 2px solid rgba(255, 255, 255, .14);
+}
+.o-side-title { flex: 1; font-size: 16px; letter-spacing: .08em; }
+.o-side-head .px-btn { box-shadow: 0 3px 0 var(--o-shadow); }
+#pin[aria-pressed="true"] { border-color: var(--o-acc); color: var(--o-acc); }
+/* the top bar keeps clear of an open side panel */
+.o-bar { transition: opacity .8s var(--o-ease), padding .6s var(--o-ease); }
+body.side-open .o-bar { padding-right: calc(384px + env(safe-area-inset-right)); }
+
+/* while the side panel is away: a floating bar, and a tab on the edge */
+.o-float, .o-edge { visibility: hidden; opacity: 0; pointer-events: none; }
+body.side-away .o-float, body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; transform: none; }
+.o-float {
+  position: fixed; right: calc(12px + env(safe-area-inset-right)); bottom: calc(12px + env(safe-area-inset-bottom));
+  width: min(480px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 10px 2px;
+  border: 2px solid var(--o-line);
+  background: var(--o-glass);
+  box-shadow: 4px 4px 0 var(--o-shadow);
+  transform: translateY(16px);
+  transition: opacity .5s var(--o-ease), transform .5s var(--o-ease), visibility 0s linear .5s;
+}
+body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--o-ease) .25s, transform .5s var(--o-ease) .25s, visibility 0s linear 0s; }
+.o-float .o-mini-slot { flex: 1; min-width: 0; }
+.o-edge {
+  position: fixed; right: 0; top: 50%;
+  width: 18px; height: 96px; margin-top: -48px; padding: 0;
+  display: grid; place-items: center;
+  border: 2px solid var(--o-line); border-right: 0;
+  background: var(--o-glass);
+  color: var(--o-line);
   cursor: pointer;
+  transform: translateX(8px);
+  transition: opacity .5s var(--o-ease), transform .5s var(--o-ease), visibility 0s linear .5s;
 }
-.o-panel-head:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -4px; }
-.o-chev svg { display: block; fill: currentColor; transition: transform .4s var(--o-ease); }
-.o-panel.closed .o-chev svg { transform: rotate(180deg); }
-/* the body opens and closes smoothly (a grid row from 1fr to 0fr) */
-.o-panel-body {
-  display: grid; grid-template-rows: 1fr;
-  min-height: 0;
-  transition: grid-template-rows .5s var(--o-ease);
+.o-edge::before { content: ""; position: absolute; top: 0; bottom: 0; right: 0; left: -28px; } /* 44 px wide target */
+.o-edge i { width: 2px; height: 40px; background: currentColor; box-shadow: 4px 0 0 currentColor; margin-left: -4px; }
+.o-edge:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
+
+/* Play, Intensity (with its four stages) and Volume */
+.o-mini {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 104px;
+  grid-template-areas: ". top ." "play int vol" ". stages .";
+  column-gap: 8px; align-items: center;
+  padding-top: 2px;
 }
-.o-panel.closed .o-panel-body { grid-template-rows: 0fr; }
-.o-panel-inner {
-  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 2px 14px 10px;
-  border-top: 2px solid rgba(255, 255, 255, .14);
-  transition: opacity .4s var(--o-ease), padding .5s var(--o-ease), border-top-width .5s var(--o-ease);
-}
-/* folded: its padding and line fold away too, so only the header is left */
-.o-panel.closed .o-panel-inner { opacity: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; }
+.o-mini-top { grid-area: top; display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; line-height: 18px; }
+.o-mini-top .o-label { color: var(--o-text); }
+.o-mini-top .o-val { color: var(--o-text); font-variant-numeric: tabular-nums; }
+.o-mini .o-play { grid-area: play; box-shadow: 0 3px 0 var(--o-shadow); }
+.o-mini .o-int { grid-area: int; }
+.o-mini .o-slider { height: 44px; }
+.o-vol { grid-area: vol; display: flex; align-items: center; gap: 6px; color: var(--o-dim); }
+.o-vol > i { flex: none; display: grid; place-items: center; }
+.o-vol .o-slider { flex: 1; min-width: 0; }
+.o-stages { grid-area: stages; position: relative; height: 16px; margin-top: -4px; font: 11px/16px var(--o-mono); color: var(--o-dim); }
+.o-stages i { position: absolute; top: 0; transform: translateX(-50%); font-style: normal; white-space: nowrap; transition: color .4s var(--o-ease); }
+.o-stages i.on { color: var(--o-text); }
+.o-tick { position: absolute; top: 50%; width: 2px; height: 22px; margin-top: -11px; background: var(--o-line); pointer-events: none; }
 
 .o-row {
   display: grid; grid-template-columns: 1fr auto; align-items: center;
@@ -176,7 +247,7 @@ body.quiet { cursor: none; }
 }
 .o-slider:focus-visible .o-thumb, .o-slider.drag .o-thumb { background: var(--o-acc); }
 .o-slider:focus-visible .o-track { border-color: var(--o-acc); }
-.master .o-slider { --fill: var(--o-acc); }
+.master .o-slider, .o-slider.master { --fill: var(--o-acc); }
 
 /* each layer's light: dim at rest (brighter the more of it there is), a blink when it plays */
 .o-led {
@@ -278,16 +349,17 @@ body.quiet { cursor: none; }
   transition: opacity .6s var(--o-ease);
 }
 body.paused .o-paused { opacity: 1; }
+body.side-open .o-paused { left: calc((100vw - 384px) / 2); }
 
 /* for screen readers only */
 .o-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* before Start, only the sea and the start card; the controls fade in after */
-body.idle .o-right, body.idle .o-panel { opacity: 0; pointer-events: none; visibility: hidden; }
+body.idle .o-right, body.idle .o-panel, body.idle .o-float, body.idle .o-edge { opacity: 0; pointer-events: none; visibility: hidden; }
 .o-right { transition: opacity .8s var(--o-ease); }
 
 /* fullscreen: the controls step aside while nobody's touching anything */
-body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel { opacity: 0; pointer-events: none; }
+body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel, body.quiet .o-float, body.quiet .o-edge { opacity: 0; pointer-events: none; }
 
 /* phones: the title gives way */
 @media (max-width: 520px) {

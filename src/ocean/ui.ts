@@ -26,6 +26,8 @@ export interface SliderSpec {
   compact?: boolean;              // label, bar and value on one line
   show?: (v: number) => string;   // how the value reads
   led?: string;                   // colour of the activity light (none if omitted)
+  bare?: boolean;                 // just the bar (the label is only for screen readers)
+  ticks?: number[];               // small marks on the bar (Intensity's stages)
 }
 
 export interface Slider {
@@ -40,15 +42,24 @@ export interface Slider {
 const THUMB = 14; // px, the thumb's width: the value runs between its two half-widths
 
 export function slider(spec: SliderSpec): Slider {
-  const row = document.createElement('div');
-  row.className = `o-row${spec.master ? ' master' : ''}${spec.compact ? ' compact' : ''}${spec.led ? ' layer' : ''}`;
   const id = `o-s${++uid}`;
-  row.innerHTML = `<span class="o-label" id="${id}">${spec.led ? `<i class="o-led" style="--led:${spec.led}"></i>` : ''}${spec.label}</span>
-    <div class="o-slider" role="slider" tabindex="0" aria-labelledby="${id}" aria-valuemin="0" aria-valuemax="100">
-      <div class="o-track"><div class="o-fill"></div><div class="o-reach"></div></div><div class="o-thumb"></div>
-    </div><span class="o-val" aria-hidden="true"></span>${spec.ends ? `<span class="o-ends"><i>${spec.ends[0]}</i><i>${spec.ends[1]}</i></span>` : ''}`;
-  const bar = row.querySelector<HTMLElement>('.o-slider')!;
-  const out = row.querySelector('.o-val')!;   // (the slider itself tells screen readers its value)
+  const ticks = (spec.ticks ?? []).map(t => `<i class="o-tick" style="left:calc(${THUMB / 2 - 1}px + ${t / 100} * (100% - ${THUMB}px))"></i>`).join('');
+  const barHTML = `<div class="o-slider${spec.master ? ' master' : ''}" role="slider" tabindex="0" ${spec.bare ? `aria-label="${spec.label}"` : `aria-labelledby="${id}"`} aria-valuemin="0" aria-valuemax="100">
+      <div class="o-track"><div class="o-fill"></div><div class="o-reach"></div></div>${ticks}<div class="o-thumb"></div>
+    </div>`;
+  let row: HTMLElement;
+  if (spec.bare) {
+    const holder = document.createElement('div');
+    holder.innerHTML = barHTML;
+    row = holder.firstElementChild as HTMLElement;
+  } else {
+    row = document.createElement('div');
+    row.className = `o-row${spec.master ? ' master' : ''}${spec.compact ? ' compact' : ''}${spec.led ? ' layer' : ''}`;
+    row.innerHTML = `<span class="o-label" id="${id}">${spec.led ? `<i class="o-led" style="--led:${spec.led}"></i>` : ''}${spec.label}</span>
+    ${barHTML}<span class="o-val" aria-hidden="true"></span>${spec.ends ? `<span class="o-ends"><i>${spec.ends[0]}</i><i>${spec.ends[1]}</i></span>` : ''}`;
+  }
+  const bar = spec.bare ? row : row.querySelector<HTMLElement>('.o-slider')!;
+  const out = row.querySelector('.o-val');   // (the slider itself tells screen readers its value)
   const led = row.querySelector<HTMLElement>('.o-led');
   let shownReach = -1;
   let rest = 0.16; // the light's resting brightness
@@ -58,7 +69,7 @@ export function slider(spec: SliderSpec): Slider {
     bar.style.setProperty('--k', String(v / 100));
     bar.setAttribute('aria-valuenow', String(v));
     const text = spec.show ? spec.show(v) : String(v);
-    if (out.textContent !== text) out.textContent = text;
+    if (out && out.textContent !== text) out.textContent = text;
     bar.setAttribute('aria-valuetext', text);
   };
   const put = (v: number) => {
