@@ -41,21 +41,63 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
   padding: 16px;
   pointer-events: none;
 }
-/* the pixel font is sharp at multiples of 8 px */
+/* The title: a dark plaque with a cream line inside it, leaves at both ends,
+   on a thin line that runs out to the edges of the screen.
+   (The pixel font is sharp at multiples of 8 px.) */
 .l-title {
-  margin: 0; font-size: 24px; font-weight: 400; letter-spacing: 3px;
+  position: relative; align-self: stretch;
+  margin: 0 -16px; display: flex; justify-content: center;
+  font-size: 24px; font-weight: 400; letter-spacing: var(--ls);
+  --ls: 3px; --pv: 6; --ph: 10; --lk: 1.5;   /* letter spacing; the plaque's padding (art pixels); the leaves' scale */
   color: var(--o-text);
-  /* a hard outline in the cards' deep teal (so it reads on pale sky and cloud), and a drop below */
-  --ol: 2px; --ink: rgb(var(--o-bg));
-  text-shadow:
-    var(--ol) 0 0 var(--ink), calc(-1 * var(--ol)) 0 0 var(--ink), 0 var(--ol) 0 var(--ink), 0 calc(-1 * var(--ol)) 0 var(--ink),
-    var(--ol) var(--ol) 0 var(--ink), calc(-1 * var(--ol)) var(--ol) 0 var(--ink), var(--ol) calc(-1 * var(--ol)) 0 var(--ink), calc(-1 * var(--ol)) calc(-1 * var(--ol)) 0 var(--ink),
-    0 calc(3 * var(--ol)) 0 var(--o-shadow);
+  --u: 2px;   /* one art pixel */
   opacity: 0; transform: translateY(8px);
   transition: opacity 1.4s var(--o-ease), transform 1.8s var(--o-ease);
 }
-@media (min-width: 520px) and (min-height: 480px) { .l-title { font-size: 32px; letter-spacing: 4px; } }
-@media (min-width: 700px) and (min-height: 640px) { .l-title { font-size: 64px; letter-spacing: 8px; --ol: 4px; } }
+/* the line, with a darker line under it */
+.l-title::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%;
+  height: var(--u); margin-top: calc(-1 * var(--u));
+  background: var(--o-line);
+  box-shadow: 0 var(--u) 0 rgba(13, 58, 68, .55);
+}
+.l-plaque {
+  position: relative;
+  padding: calc(var(--pv) * var(--u)) calc(var(--ph) * var(--u)) calc(var(--pv) * var(--u)) calc(var(--ph) * var(--u) + var(--ls));  /* (+ the letter spacing after the last letter) */
+  background: rgb(var(--o-bg));
+  box-shadow: 0 calc(2 * var(--u)) 0 var(--o-shadow);
+  text-shadow: 0 var(--u) 0 rgba(0, 0, 0, .45);
+  white-space: nowrap;
+}
+/* its frame: a dark edge, then a cream line with a small notch at each corner */
+.l-plaque::before {
+  content: ""; position: absolute; inset: calc(3 * var(--u));
+  border: var(--u) solid var(--o-line);
+  pointer-events: none;
+}
+.l-plaque::after {
+  content: ""; position: absolute; inset: calc(1 * var(--u));
+  --c: var(--o-line); --s: calc(2 * var(--u));
+  background:
+    linear-gradient(var(--c), var(--c)) left top / var(--s) var(--s) no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / var(--s) var(--s) no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / var(--s) var(--s) no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / var(--s) var(--s) no-repeat;
+  pointer-events: none;
+}
+.l-leaves { position: absolute; top: 50%; line-height: 0; pointer-events: none; --lw: calc(17 * var(--u) * var(--lk)); }
+.l-leaves svg { display: block; width: var(--lw); height: var(--lw); }
+.l-leaves { left: 0; transform: translate(-64%, -50%); }
+.l-leaves.r { left: auto; right: 0; transform: translate(64%, -50%); }
+@media (min-width: 520px) and (min-height: 480px) { .l-title { font-size: 32px; --ls: 8px; --pv: 7; --ph: 14; --lk: 2; } }
+@media (min-width: 900px) and (min-height: 640px) { .l-title { font-size: 48px; --ls: 16px; --u: 3px; } }
+@media (max-width: 359px) { .l-title { --ls: 2px; --ph: 7; --lk: 1.25; } body .l-main { gap: 14px; } body .l-places { row-gap: 14px; } body .l-label { letter-spacing: 1px; text-indent: 1px; padding-inline: 2px; } }
+/* a phone: everything a little closer together, and the sound button in the bottom corner (clear of the title) */
+@media (max-width: 519px) {
+  .l-main { gap: 20px; }
+  .l-label { gap: 6px; padding: 8px 6px; }
+  body .l-mute { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
 .l-title.in { opacity: 1; transform: none; }
 /* choosing a place, it goes with the other cards */
 body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
@@ -70,7 +112,7 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
   pointer-events: none;
 }
 @media (max-width: 640px) {
-  .l-places { --card: min(160px, 40vw, 29vh); gap: 20px 16px; }
+  .l-places { --card: min(150px, 40vw, 25vh); gap: 20px 16px; }
 }
 .l-card {
   position: relative; padding: 0; margin: 0;
@@ -86,22 +128,45 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
 .l-places.in .l-card { animation: l-float 7s ease-in-out calc(var(--i) * -3.1s) infinite; }
 @keyframes l-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 
-/* the card itself: a pixel frame round the picture, a label below, a hard shadow */
+/* the card itself: a dark frame, a cream line round the picture and the name
+   band, cream brackets at the corners, a hard shadow */
 .l-lift {
+  position: relative;
   display: flex; flex-direction: column; align-items: stretch;
   width: var(--card);
-  border: 4px solid var(--o-line);
+  padding: 8px;
   background: rgb(var(--o-bg));
   box-shadow: 0 8px 0 var(--o-shadow);
-  transition: transform .5s var(--o-ease), box-shadow .5s var(--o-ease), border-color .4s var(--o-ease);
+  --line: var(--o-line);
+  transition: transform .5s var(--o-ease), box-shadow .5s var(--o-ease);
+}
+.l-lift::before {
+  content: ""; position: absolute; inset: 6px; z-index: 1;
+  border: 2px solid var(--line);
+  pointer-events: none;
+}
+/* the corner brackets: a cream square with a dark notch on its inner corner */
+.l-lift::after {
+  content: ""; position: absolute; inset: -4px; z-index: 1;
+  --k: rgb(var(--o-bg));
+  background:
+    linear-gradient(var(--k), var(--k)) left 8px top 8px / 8px 8px no-repeat,
+    linear-gradient(var(--k), var(--k)) right 8px top 8px / 8px 8px no-repeat,
+    linear-gradient(var(--k), var(--k)) left 8px bottom 8px / 8px 8px no-repeat,
+    linear-gradient(var(--k), var(--k)) right 8px bottom 8px / 8px 8px no-repeat,
+    linear-gradient(var(--line), var(--line)) left top / 20px 20px no-repeat,
+    linear-gradient(var(--line), var(--line)) right top / 20px 20px no-repeat,
+    linear-gradient(var(--line), var(--line)) left bottom / 20px 20px no-repeat,
+    linear-gradient(var(--line), var(--line)) right bottom / 20px 20px no-repeat;
+  clip-path: polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px);
+  pointer-events: none;
 }
 .l-frame {
   position: relative; display: block;
   width: 100%; aspect-ratio: 3 / 4;
   overflow: hidden;
-  border-bottom: 4px solid var(--o-line);
+  border-bottom: 2px solid var(--line);
   background: var(--o-glass);
-  transition: border-color .4s var(--o-ease);
 }
 .l-pic {
   display: block; width: 100%; height: 100%;
@@ -109,26 +174,30 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
 }
 .l-card:not(.soon) .l-pic { opacity: 0; transition: opacity 1s var(--o-ease); }
 .l-card:not(.soon) .l-pic.ready { opacity: 1; }
+/* the name band: the name, a small diamond under it */
 .l-label {
-  display: block; padding: 12px 8px 10px;
-  text-align: center; font-size: 16px; letter-spacing: 2px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 12px 8px 10px;
+  font-size: 16px; letter-spacing: 3px; text-indent: 3px;
   color: var(--o-text);
-  background: var(--o-glass);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, .35);
 }
-/* pointed at or focused: it lifts, its frame brightens (and its sea quickens) */
+.l-label::after {
+  content: ""; width: 10px; height: 10px;
+  background: linear-gradient(var(--line), var(--line)) 4px 0 / 2px 10px no-repeat, linear-gradient(var(--line), var(--line)) 2px 2px / 6px 6px no-repeat, linear-gradient(var(--line), var(--line)) 0 4px / 10px 2px no-repeat;
+}
+/* pointed at or focused: it lifts, its lines brighten (and its sea quickens) */
 .l-card:not(.soon):hover .l-lift, .l-card:not(.soon):focus-visible .l-lift {
   transform: translateY(-8px);
-  border-color: #fffaf0;
+  --line: #fffaf0;
   box-shadow: 0 16px 0 var(--o-shadow), 0 0 0 4px rgba(255, 250, 240, .25);
 }
-.l-card:not(.soon):hover .l-frame, .l-card:not(.soon):focus-visible .l-frame { border-color: #fffaf0; }
 .l-card:not(.soon):active .l-lift { transform: translateY(-2px); box-shadow: 0 10px 0 var(--o-shadow); transition-duration: .12s; }
-.l-card:focus-visible .l-lift { outline: 3px solid var(--o-acc); outline-offset: 4px; }
+.l-card:focus-visible .l-lift { outline: 3px solid var(--o-acc); outline-offset: 6px; }
 
 /* coming soon: fog, a slow pulse of words, dimmer; pressed, it only wobbles */
 .l-card.soon { cursor: default; }
-.l-card.soon .l-lift { border-color: #9aa3b4; }
-.l-card.soon .l-frame { border-color: #9aa3b4; }
+.l-card.soon .l-lift { --line: #9aa3b4; }
 .l-card.soon .l-label { color: var(--o-dim); }
 .l-soon {
   position: absolute; inset: 0; display: grid; place-content: center;

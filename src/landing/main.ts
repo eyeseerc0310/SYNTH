@@ -200,6 +200,32 @@ showMute();
 // ---------- the opening ----------
 // draw a first frame, then fade the sky in; the title follows, then the cards below it
 const title = $('title'), places = $('places');
+// the title's plaque has a cluster of leaves at each end (the right one mirrored)
+{
+  const LEAVES = [
+    '.....HLL.........',
+    '....HLLLG........',
+    '....LLLGGD.......',
+    '....LLGGGD...HLL.',
+    '.....GGGD...HLLLG',
+    '......DD.S..LLGGD',
+    '..HLL....S.LLGGD.',
+    '.HLLLGG..S.GGDD..',
+    'HLLLGGGDSSSDD....',
+    'LLGGGDDDSSSSSSSSS',
+    '.GGDD...SSS......',
+    '..D....S...SLL...',
+    '......S...HLLLG..',
+    '..HLLGS...LLGGGD.',
+    '.HLLGGD....GGDD..',
+    '.LLGGD.....D.....',
+    '..GGD............',
+  ];
+  const GREEN = { H: 'fill="#d7f59a"', L: 'fill="#8fd06a"', G: 'fill="#4f9a4a"', D: 'fill="#2d6438"', S: 'fill="#3d5a2e"' };
+  const plaque = title.querySelector('.l-plaque')!;
+  plaque.insertAdjacentHTML('afterbegin', `<i class="l-leaves" aria-hidden="true">${pix(LEAVES, GREEN)}</i>`);
+  plaque.insertAdjacentHTML('beforeend', `<i class="l-leaves r" aria-hidden="true">${pix(LEAVES.map(r => [...r].reverse().join('')), GREEN)}</i>`);
+}
 const showCards = () => { title.classList.add('in'); places.classList.add('in'); places.inert = false; };
 // back from SHALLOWS opened on its own page: we come up out of the fog
 let risen = false, seen = false;
