@@ -138,6 +138,29 @@ export function jellyTone(ctx: AC, dest: AudioNode, t: number, f: number, vel: n
 }
 
 /**
+ * You touched the water: a soft, round note. Its pitch dips into place as it
+ * lands (a drop's "plip"), with a little octave and twelfth that fade first.
+ */
+export function drop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let first: OscillatorNode | null = null;
+  for (const [r, a, tc] of [[1, 1, 0.6], [2, 0.16, 0.25], [3, 0.05, 0.12]]) {
+    const o = osc(ctx, 'sine', f * r);
+    o.frequency.setValueAtTime(f * r * 1.05, t);
+    o.frequency.exponentialRampToValueAtTime(f * r, t + 0.06);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, t);
+    e.gain.linearRampToValueAtTime(a, t + 0.008);
+    e.gain.setTargetAtTime(0, t + 0.012, tc);
+    o.connect(e).connect(out.g);
+    o.start(t);
+    o.stop(t + tc * 9 + 0.1);
+    first ??= o;
+  }
+  if (first) out.done(first);   // the note itself lasts longest
+}
+
+/**
  * A bubble: a sine that quickly slides UP in pitch while it fades (a real
  * bubble's ring rises as it reaches the surface). Tuned to the key, so a
  * stream of bubbles plays a little tune.

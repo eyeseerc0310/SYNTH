@@ -67,6 +67,8 @@ export class OceanAudio {
   private analyser!: AnalyserNode;
   private wave = new Float32Array(1024);
   private bus = {} as Record<Layer, GainNode>;
+  private touchBus!: GainNode;      // your touches on the water
+  private touches: number[] = [];   // when, lately (quick taps come out softer)
   private wetReturn!: GainNode;
   private echoOut!: GainNode;
   private echoFb: GainNode[] = [];
@@ -164,6 +166,12 @@ export class OceanAudio {
       b.connect(g(SEND[L])).connect(wet);
       if (ECHO[L]) b.connect(g(ECHO[L])).connect(echoIn);
     }
+
+    // --- your touches: a little dry, more in the hall and the echo (it carries across the water) ---
+    this.touchBus = g(0.5);
+    this.touchBus.connect(g(0.7)).connect(this.master);
+    this.touchBus.connect(g(0.55)).connect(wet);
+    this.touchBus.connect(g(0.25)).connect(echoIn);
 
     // --- waves: a low bed of surf between the breaking waves ---
     const loop = (buf: AudioBuffer) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; return s; };
@@ -333,8 +341,8 @@ export class OceanAudio {
     return next;
   }
 
-  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0): void {
-    this.events.push({ t: t + this.offset, type, note, vel, pan, idx });
+  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number): void {
+    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y });
     if (this.events.length > 300) this.events.shift(); // nobody's watching (background tab)
   }
 
@@ -551,6 +559,24 @@ export class OceanAudio {
   // ---------- for the picture ----------
 
   /** Events whose moment has come (in scene time); stale ones are dropped. */
+  /**
+   * You touched the water at (u, v), 0–1 across and down: a soft note from
+   * the key (higher up the screen, higher the note), from where you touched,
+   * and its ring. Quick taps come out softer, so a flurry never gets loud.
+   */
+  touch(u: number, v: number): void {
+    if (!this.ctx || this.paused) return;
+    const t = this.ctx.currentTime + 0.01;
+    this.touches = this.touches.filter(w => w > t - 1.5);
+    const vel = 0.6 * Math.pow(0.75, this.touches.length);
+    this.touches.push(t);
+    const notes = scaleNotes(this.key, 60, 84);
+    const note = notes[Math.round((1 - Math.max(0, Math.min(1, v))) * (notes.length - 1))];
+    const pan = (u - 0.5) * 1.4;
+    V.drop(this.ctx, this.touchBus, t, hz(note), vel, pan);
+    this.emit('touch', t, note, vel, pan, 0, u, v);
+  }
+
   takeEvents(sceneNow: number): OceanEvent[] {
     if (!this.events.length) return [];
     const due: OceanEvent[] = [];
