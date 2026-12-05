@@ -67,6 +67,8 @@ interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: nu
 const TAU = Math.PI * 2;
 /** Offsets and sizes given in scene units (fractions of about 240 pixels) are this many pixels. */
 const PX = 240;
+/** The rocks the reef grows round (the first few); the rest lie on the open sand. */
+const REEF = 4;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 /** How big a thing on the sand is drawn at depth d (0 shallow … 1 deep): deeper is further away, so smaller; in steps, so a sprite is rebuilt only when it changes. */
 const sizeAt = (d: number) => Math.round((1 - 0.22 * d) * 20) / 20;
@@ -91,14 +93,14 @@ export class Life {
     const r = this.r;
     this.rocks = rocks;
     // each rock drawn once, about as wide as it was in the sand at the Medium pixel size (sized for its depth in resize)
-    this.rockSp = rocks.map((rk, i) => rockSprite(rng(100 + i), Math.max(4, rk.r * 240), 100 + i));
+    this.rockSp = rocks.map((rk, i) => rockSprite(rng(100 + i), Math.max(2, rk.r * 240), 100 + i));
     this.rockK = rocks.map(() => 1);
     // coral: reefs around the rocks first (spreading to every rock in turn), then patches on the sand
     const kinds: CoralKind[] = ['branch', 'brain', 'fan', 'table', 'tube', 'anemone', 'branch', 'brain', 'fan', 'tube', 'branch', 'anemone'];
     const kind = (i: number) => kinds[(i * 5 + Math.floor(r() * 3)) % kinds.length];
     const spots: { u: number; v: number; ox: number; oy: number }[] = [];
     for (let ring = 0; ring < 5; ring++) {
-      for (const rock of rocks) {
+      for (const rock of rocks.slice(0, REEF)) {
         const a = r() * TAU, d = rock.r * (0.9 + ring * 0.3 + r() * 0.4);
         spots.push({ u: rock.u, v: rock.v, ox: Math.cos(a) * d, oy: Math.sin(a) * d });
       }
@@ -122,7 +124,7 @@ export class Life {
       this.plants.push({ kind: 'grass', order: r() * 0.45, g: 0, blades, k: 1, u: 0.05 + r() * 0.9, v: 0.06 + r() * 0.88, ox: 0, oy: 0, x: 0, y: 0 });
     }
     for (let i = 0; i < 16; i++) {
-      const rock = rocks[i % rocks.length];
+      const rock = rocks[i % Math.min(rocks.length, REEF + 5)]; // by the reef and the bigger rocks, not the pebbles
       const loose = i >= 10;
       const a = r() * TAU;
       const blades = Array.from({ length: 3 + Math.floor(r() * 4) }, (_, k) => ({ dx: k - 1.5, dy: k % 2, len: 7 + r() * 8, ph: r() * TAU, ang: r() * TAU }));
@@ -163,7 +165,7 @@ export class Life {
     for (const p of this.plants) p.k = sizeAt(s.depthAt(p.x, p.y));
     this.rocks.forEach((rk, i) => {
       const k = sizeAt(s.depthAt(rk.u * s.W, rk.v * s.H));
-      if (k !== this.rockK[i]) { this.rockK[i] = k; this.rockSp[i] = rockSprite(rng(100 + i), Math.max(4, rk.r * 240) * k, 100 + i); }
+      if (k !== this.rockK[i]) { this.rockK[i] = k; this.rockSp[i] = rockSprite(rng(100 + i), Math.max(2, rk.r * 240 * k), 100 + i); }
     });
     for (const sc of this.schools) for (const f of sc.fish) { f.x *= sx; f.y *= sy; }
     for (const t of this.turtles) { t.x *= sx; t.y *= sy; }
