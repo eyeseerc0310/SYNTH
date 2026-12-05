@@ -19,6 +19,7 @@ import { KEYS } from './music';
 import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
+import { PW, PH, paintPreviews, type Look } from './previews';
 import { pix } from '../ui/pix';
 
 // ---------- settings ----------
@@ -157,25 +158,64 @@ const PRESETS: Record<string, Preset | (() => Preset)> = {
   },
   Clear: () => ({ intensity: s.intensity, palette: s.palette, key: s.key, pace: s.pace, mix: Object.fromEntries(LAYERS.map(L => [L, 0])) as Mix }),
 };
-const presetRow = document.createElement('div');
-presetRow.className = 'o-presets';
-for (const [name, p] of Object.entries(PRESETS)) {
+function applyPreset(name: string): void {
+  const p = PRESETS[name];
+  const v = typeof p === 'function' ? p() : p;
+  // a preset brings its own colours, unless you've chosen to cycle through them
+  Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+  s.scene = name;
+  s.sceneSig = sceneSig();
+  refreshAll();
+  changed();
+}
+// Each preset is a tile with a little picture of its sea (drawn by the real
+// scene, when the browser is idle; previews.ts). Shuffle shows a die, Clear
+// the bare sand. On a phone they're a strip you swipe; in the side panel, a grid.
+const DIE = pix(['XXXXXXX', 'X.....X', 'X.X.X.X', 'X.....X', 'X.X.X.X', 'X.....X', 'XXXXXXX']);
+const LOOK_OF: Record<string, Look> = {
+  Clear: { intensity: 55, palette: 0, mix: Object.fromEntries(LAYERS.map(L => [L, 0])) as Mix },
+};
+const lookOf = (name: string): Look | null => { const p = PRESETS[name]; return typeof p === 'function' ? LOOK_OF[name] ?? null : p; };
+function tile(name: string, w: number, h: number): { b: HTMLButtonElement; pic: HTMLCanvasElement | null } {
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = name;
-  b.title = name === 'Clear' ? 'Everything at zero: just sand and rocks. Then add things back.' : `${name}: set every layer at once`;
-  b.addEventListener('click', () => {
-    const v = typeof p === 'function' ? p() : p;
-    // a preset brings its own colours, unless you've chosen to cycle through them
-    Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
-    s.scene = name;
-    s.sceneSig = sceneSig();
-    refreshAll();
-    changed();
-  });
+  b.className = 'o-tile';
+  const look = lookOf(name);
+  b.innerHTML = `<span class="o-pic" style="width:${w}px;height:${h}px" aria-hidden="true">${look ? `<canvas width="${w}" height="${h}"></canvas>` : DIE}</span><span class="o-tile-name">${name}</span>`;
+  return { b, pic: b.querySelector('canvas') };
+}
+const presetRow = document.createElement('div');
+presetRow.className = 'o-presets';
+const tiles: [string, HTMLButtonElement][] = [];
+const jobs = new Map<string, HTMLCanvasElement[]>();
+for (const name of Object.keys(PRESETS)) {
+  const { b, pic } = tile(name, PW, PH);
+  b.title = name === 'Clear' ? 'Clear: everything at zero, just sand and rocks. Then add things back.'
+    : name === 'Shuffle' ? 'Shuffle: a new sea, picked at random' : `${name}: set every layer at once`;
+  b.addEventListener('click', () => applyPreset(name));
   presetRow.appendChild(b);
+  tiles.push([name, b]);
+  if (pic) jobs.set(name, [pic]);
 }
 controls.appendChild(presetRow);
+refreshers.push(() => {
+  for (const [name, b] of tiles) {
+    b.classList.toggle('on', name === s.scene);
+    if (name === s.scene) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
+});
+
+// the start card: or start in a mood
+const moods = $('moods');
+for (const name of ['Lagoon', 'Reef', 'Night', 'Storm']) {
+  const { b, pic } = tile(name, 64, 48);
+  b.title = `Start in ${name}`;
+  b.addEventListener('click', () => { applyPreset(name); start(); });
+  moods.appendChild(b);
+  if (pic) jobs.get(name)?.push(pic);
+}
+paintPreviews([...jobs].map(([name, into]) => ({ look: lookOf(name)!, into })));
 
 // Play, Intensity and Volume: always to hand. There are two of these rows,
 // one at the top of the panel and one in the floating bar (shown while the

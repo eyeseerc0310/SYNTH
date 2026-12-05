@@ -142,6 +142,7 @@ export class Scene implements Surface {
   private flash = 0;            // lightning, 0–1+
   /** Reduced motion: softer lightning. */
   calm = false;
+  private still = false;        // the light on the sand holds still (while a preview settles)
 
   constructor() {
     this.makeBlot();
@@ -265,6 +266,16 @@ export class Scene implements Surface {
   /** Storminess: the top of the intensity, as far as the waves are up. */
   private storm(f: Frame): number { return smooth(0.8, 1, f.I) * f.mixWaves; }
 
+  /**
+   * For a preview: let everything grow and swim in for a while. The light on
+   * the sand holds still meanwhile; working it out is most of the cost.
+   */
+  settle(f: Frame, seconds: number): void {
+    this.still = true;
+    for (let t = 0; t < seconds; t += 0.1) this.update({ ...f, t: f.t + t, dt: 0.1 });
+    this.still = false;
+  }
+
   update(f: Frame): void {
     const { W, H } = this;
     const dt = Math.min(0.1, f.dt);
@@ -280,7 +291,7 @@ export class Scene implements Surface {
     this.flowY = Math.sin(ca) * cs;
     // the light on the sand churns faster with faster, bigger, stormier waves
     const wv = 0.25 + 0.75 * f.mixWaves;
-    this.caus.step(dt * (0.6 + 1.0 * f.waveSpeed) * (0.75 + 0.45 * I + 0.3 * storm) * (0.4 + 0.6 * wv) * (0.85 + 0.3 * f.swell));
+    if (!this.still) this.caus.step(dt * (0.6 + 1.0 * f.waveSpeed) * (0.75 + 0.45 * I + 0.3 * storm) * (0.4 + 0.6 * wv) * (0.85 + 0.3 * f.swell));
 
     for (const e of f.events) this.react(e, f);
 
