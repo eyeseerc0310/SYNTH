@@ -268,20 +268,40 @@ body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--
   opacity: var(--rest, .16);
 }
 
-/* presets: a whole scene at once */
-.o-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 12px 0 4px; }
-.o-presets button {
-  min-height: 44px; padding: 0 4px;
-  border: 2px solid var(--o-line); border-radius: 0;
+/* presets: a little window onto each sea (a strip you swipe on a phone, a grid in the side panel) */
+.o-presets {
+  display: flex; gap: 8px;
+  margin: 0 -2px; padding: 12px 2px 6px;
+  overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity; scrollbar-width: none;
+}
+.o-presets::-webkit-scrollbar { display: none; }
+body.side .o-presets { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }
+.o-tile {
+  flex: none; width: 88px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 4px 4px 6px;
+  border: 2px solid rgba(255, 255, 255, .18); border-radius: 0;
   background: none; color: var(--o-text);
   font: 16px/1 var(--o-px); text-transform: uppercase;
-  box-shadow: 0 3px 0 var(--o-shadow);
   cursor: pointer;
-  transition: transform .12s var(--o-ease), box-shadow .12s var(--o-ease), background .2s var(--o-ease);
+  scroll-snap-align: start;
+  transition: border-color .3s var(--o-ease), background .2s var(--o-ease), transform .12s var(--o-ease);
 }
-.o-presets button:hover, .o-presets button:focus-visible { background: rgba(255, 255, 255, .1); }
-.o-presets button:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
-.o-presets button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--o-shadow); }
+body.side .o-presets .o-tile { width: auto; }
+.o-pic {
+  display: grid; place-items: center;
+  background: rgba(255, 255, 255, .06);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, .3);
+  color: var(--o-dim);
+}
+.o-pic canvas { display: block; image-rendering: pixelated; opacity: 0; transition: opacity .6s var(--o-ease); }
+.o-pic canvas.ready { opacity: 1; }
+.o-pic svg { width: 28px; height: 28px; fill: currentColor; }
+.o-tile:hover, .o-tile:focus-visible { background: rgba(255, 255, 255, .08); }
+.o-tile:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
+.o-tile:active { transform: translateY(2px); }
+.o-tile.on { border-color: var(--o-acc); }
 
 /* tabs: pixel icons; the open one also shows its name */
 .o-tabs { display: flex; gap: 4px; margin: 14px 0 4px; border-bottom: 2px solid var(--o-line); }
@@ -347,6 +367,9 @@ body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--
 .px-btn.big:focus-visible { outline-color: var(--o-text); outline-offset: 3px; }
 .px-btn.big:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--o-shadow); }
 .o-card .o-hint { font-size: 12px; }
+.o-card .o-moods-label { margin-top: 2px; }
+.o-moods { display: grid; grid-template-columns: repeat(4, auto); justify-content: center; gap: 6px; }
+.o-moods .o-tile { width: auto; padding: 3px 3px 6px; }
 @media (hover: none) { .o-hint { display: none; } }
 
 /* for screen readers only */
@@ -370,4 +393,11 @@ body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel, body.quiet .o-flo
   .o-status:has(#st-sleep:not([hidden])):has(#st-paused:not([hidden])) .o-scene { display: none; }
   .o-card h1 { font-size: 24px; letter-spacing: 3px; }
   .o-card { padding: 22px 20px 18px; }
+}
+@media (max-width: 400px) {
+  .o-start { padding: 12px; }
+  .o-card { padding: 20px 12px 16px; }
+}
+@media (max-width: 340px) {
+  .o-moods { grid-template-columns: repeat(2, auto); }
 }
