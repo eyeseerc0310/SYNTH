@@ -65,6 +65,8 @@ interface Stir { x: number; y: number; vx: number; vy: number; s: number }
 interface Wake { x: number; y: number; vx: number; vy: number; life: number; max: number; a: number; glow: boolean }
 /** A flake of food you dropped: it floats, drifts, soaks and sinks (fades). */
 interface Flake extends Food { vx: number; vy: number; life: number; max: number; ph: number }
+/** How much of the waves (after Intensity) brings the manta ray: a little above the Reef's. */
+const RAY_WAVES = 0.45;
 interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
 
 const JELLY = 8;
@@ -160,7 +162,7 @@ export class Scene implements Surface {
   private lastStir: { x: number; y: number; t: number; ring: number } | null = null;
   private rocks: Rock[] = [];
   private giant: Giant | null = null;
-  private nextRay = 40;
+  private nextRay = -1;   // when the next ray may come (first set on the first update)
   private prevBreath = 0;
   private rand = rng(7);
   // what the sound set going
@@ -488,12 +490,23 @@ export class Scene implements Surface {
     for (const w of this.wakes) { w.life += dt; w.vx *= Math.exp(-dt * 2); w.vy *= Math.exp(-dt * 2); w.x += w.vx * dt; w.y += w.vy * dt; }
     this.wakes = this.wakes.filter(w => w.life < w.max).slice(-400);
 
-    // a manta ray glides by now and then between the whales' songs
-    if (!this.giant && a.whale > 0.15 && f.t > this.nextRay) this.startGiant('ray', f.t);
-    if (this.giant) this.giant.vis = ease(this.giant.vis, a.whale > 0.02 ? 1 : 0, 1.2); // turned off: it fades into the deep
+    // With the waves turned up, a manta ray glides by now and then, at no set
+    // time: every few minutes just above RAY_WAVES, more often as they rise.
+    // Turned up from below, the first comes within a minute or so; turned
+    // down, it fades into the deep. (The whales come with their songs.)
+    if (this.nextRay < 0) this.nextRay = f.t + 25 + r() * 60;
+    const rayOn = a.waves > RAY_WAVES, more = Math.min(1, Math.max(0, (a.waves - RAY_WAVES) / (1 - RAY_WAVES)));
+    if (!this.giant && rayOn && f.t > this.nextRay) this.startGiant('ray', f.t);
+    if (this.giant) {
+      const on = this.giant.kind === 'ray' ? a.waves > RAY_WAVES * 0.6 : a.whale > 0.02;
+      this.giant.vis = ease(this.giant.vis, on ? 1 : 0, 1.2);
+    }
     this.now = f.t;
-    if (this.giant && (f.t > this.giant.t0 + this.giant.dur || this.giant.vis < 0.02)) { this.giant = null; this.nextRay = f.t + 50 + r() * 60; }
-    if (a.whale < 0.15 && f.t > this.nextRay - 20) this.nextRay = f.t + 20;
+    if (this.giant && (f.t > this.giant.t0 + this.giant.dur || this.giant.vis < 0.02)) {
+      this.giant = null;
+      this.nextRay = f.t + (60 + r() * 120) * (1.3 - 0.5 * more);
+    }
+    if (!rayOn && this.nextRay < f.t + 20) this.nextRay = f.t + 20 + r() * 40;
   }
 
   private lifeFrame(f: Frame): LifeFrame {
