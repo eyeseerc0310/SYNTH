@@ -29,6 +29,8 @@ body.landing {
 body.lit .l-canvas { opacity: 1; }
 body.instant .l-canvas { transition: none; }   /* back from SHALLOWS' own page: already in the fog */
 body.at-sea .l-canvas, body.at-sea .l-mute, body.at-sea .l-main { visibility: hidden; }
+/* while SHALLOWS zooms in or away, it and the fog cover the sky entirely: only the fog's canvas is needed */
+body.deep .l-canvas:not(#near) { visibility: hidden; }
 
 /* ---------- the title ---------- */
 .l-main { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }

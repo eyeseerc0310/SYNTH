@@ -28,10 +28,12 @@
 // tap on the sky makes a soft puff and scatters the birds nearby; dragging
 // blows the clouds along. The first click, tap or key press starts the sound.
 //
-// Two canvases, both low-resolution and scaled up crisp: the sky with the far
-// and middle clouds, the bank of cloud along the bottom and the birds behind
-// the page's content, and the nearest clouds in front of it (they never take
-// clicks).
+// The canvases, all low-resolution and scaled up crisp. Behind the page's
+// content: the sky (with the far birds), one for each depth of cloud (far,
+// middle, the bank), and the near birds and click puffs. In front of it (they
+// never take clicks): the nearest clouds, and the fog. Each depth's clouds are
+// drawn on whole pixels and their canvas slid by the part of a pixel left
+// over, so even the slowest drift is smooth.
 
 import './landing.css';
 import { pix } from '../shared/pix';
@@ -57,6 +59,19 @@ try {
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const back = $<HTMLCanvasElement>('sky'), front = $<HTMLCanvasElement>('near');
 const gb = back.getContext('2d')!, gf = front.getContext('2d')!;
+/** A canvas of its own for each depth of cloud (0–2 behind the page, 3 in front), and one for the birds and puffs. */
+interface Sheet { cv: HTMLCanvasElement; g: CanvasRenderingContext2D; img: ImageData; px: Int32Array; fx: number; fy: number; blank: boolean }
+const sheet = (before: HTMLElement, near = false): Sheet => {
+  const cv = document.createElement('canvas');
+  cv.className = `l-canvas${near ? ' l-near' : ''}`;
+  cv.setAttribute('aria-hidden', 'true');
+  before.before(cv);
+  return { cv, g: cv.getContext('2d')!, img: new ImageData(1, 1), px: new Int32Array(1), fx: NaN, fy: NaN, blank: true };
+};
+const after = back.nextElementSibling as HTMLElement;
+const depth = [sheet(after), sheet(after), sheet(after), sheet(front, true)];
+const fxSheet = sheet(after);
+let unit = 1;   // the size of an art pixel, in CSS pixels
 const body = document.body;
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -86,6 +101,10 @@ function fit(): void {
   if (w !== W || h !== H) {
     W = w; H = h;
     for (const c of [back, front]) { c.width = W; c.height = H; }
+    for (const d of [...depth, fxSheet]) {
+      d.cv.width = W; d.cv.height = H;
+      d.img = new ImageData(W, H); d.px = new Int32Array(d.img.data.buffer);
+    }
     img = new ImageData(W, H); px = new Int32Array(img.data.buffer);
     imgF = new ImageData(W, H); pxF = new Int32Array(imgF.data.buffer);
     sky.resize(W, H, lk, sun);
@@ -93,7 +112,9 @@ function fit(): void {
     clouds.setLook(lk, sun.x);
     birds.resize(W, H);
   }
-  for (const c of [back, front]) { c.style.width = `${(W * sd) / dpr}px`; c.style.height = `${(H * sd) / dpr}px`; }
+  unit = sd / dpr;
+  for (const c of [back, front, ...depth.map(d => d.cv), fxSheet.cv]) { c.style.width = `${W * unit}px`; c.style.height = `${H * unit}px`; }
+  for (const d of depth) d.fx = NaN;
 }
 fit();
 birds.seed();
@@ -114,14 +135,18 @@ window.addEventListener('pointermove', e => {
   [cursor.x, cursor.y] = toSky(e);
   cursor.on = e.pointerType === 'mouse' || e.buttons > 0;
   if (drag && e.pointerId === drag.id) {
-    const now = performance.now(), dt = Math.max(0.008, (now - drag.t) / 1000);
-    const vx = (cursor.x - drag.x) / dt;
-    clouds.gust = Math.max(-60, Math.min(60, clouds.gust + vx * 0.08 * calm));
+    // (a click's little wobble isn't a drag: only once it has really moved)
+    const now = performance.now(), dt = Math.max(0.016, (now - drag.t) / 1000);
+    if (!drag.moving && Math.abs(cursor.x - drag.x0) > W * 0.03) drag.moving = true;
+    if (drag.moving) {
+      drag.v += ((cursor.x - drag.x) / dt - drag.v) * 0.3;
+      clouds.gust = Math.max(-40, Math.min(40, clouds.gust + drag.v * dt * 1.5 * calm));
+    }
     drag.x = cursor.x; drag.t = now;
   }
 });
 document.addEventListener('pointerleave', () => { cursor.on = false; });
-let drag: { id: number; x: number; t: number } | null = null;
+let drag: { id: number; x0: number; x: number; t: number; v: number; moving: boolean } | null = null;
 window.addEventListener('pointerdown', e => {
   if (mode === 'sea') return;
   wake();
@@ -130,7 +155,7 @@ window.addEventListener('pointerdown', e => {
   cursor.x = x; cursor.y = y; cursor.on = true;
   clouds.puff(x, y);
   birds.scatter(x, y);
-  drag = { id: e.pointerId, x, t: performance.now() };
+  drag = { id: e.pointerId, x0: x, x, t: performance.now(), v: 0, moving: false };
 });
 const letGo = (e: PointerEvent) => { if (drag?.id === e.pointerId) drag = null; if (e.pointerType !== 'mouse') cursor.on = false; };
 window.addEventListener('pointerup', letGo);
@@ -286,7 +311,7 @@ async function dive(card: HTMLElement, byKey: boolean, fromHistory = false): Pro
   const zoom = still
     ? host.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out', fill: 'both' })
     : host.animate([
-      { transform: 'scale(.3)', opacity: 0.4 },
+      { transform: 'scale(.3)', opacity: 1 },
       { transform: 'scale(.62)', opacity: 1, offset: 0.3 },
       { transform: 'scale(1.016)', offset: 0.84 },
       { transform: 'scale(1)', opacity: 1 },
@@ -396,20 +421,25 @@ function draw(dt: number): void {
   // while SHALLOWS is showing, it and the fog round it hide the sky completely:
   // the sky rests (keeping its last picture) and only the fog is drawn over the sea
   const seaOn = mode !== 'sky' && host.classList.contains('on');
+  // (and its canvases are put away, so the browser needn't keep layering them in)
+  const deep = seaOn && !reduced.matches;
+  if (deep !== body.classList.contains('deep')) body.classList.toggle('deep', deep);
   if (!seaOn) {
     px.set(sky.bg);
     sky.drawStars(px, t);
-    clouds.draw(px, 0, ox, dy, zoom);
     birds.draw(px, false, lk.bird, lk.mid, ox, dy, zoom);
-    clouds.draw(px, 1, ox, dy, zoom);
-    clouds.draw(px, 2, ox, dy, zoom);
-    clouds.drawPuffs(px);
-    birds.draw(px, true, lk.bird, lk.mid, ox, dy, zoom);
     gb.putImageData(img, 0, 0);
+    for (let i = 0; i < 3; i++) paintDepth(i, ox, dy, zoom);
+    fxSheet.px.fill(0);
+    clouds.drawPuffs(fxSheet.px);
+    birds.draw(fxSheet.px, true, lk.bird, lk.mid, ox, dy, zoom);
+    fxSheet.g.putImageData(fxSheet.img, 0, 0);
   }
+  // (once SHALLOWS is showing, the near clouds are gone: only the fog is left over it)
+  if (!seaOn) paintDepth(3, ox, dy, zoom);
+  else if (!depth[3].blank) { depth[3].g.clearRect(0, 0, W, H); depth[3].blank = true; }
 
   pxF.fill(0);
-  if (!seaOn) clouds.draw(pxF, 3, ox, dy, zoom);
   // while SHALLOWS is smaller than the screen (zooming in or away), the fog
   // stays thick all round it: we see it only through an opening in the cloud
   let open = 1;
@@ -419,6 +449,19 @@ function draw(dt: number): void {
 
   const b = birds.any();
   sound.update(t, clouds.gust, b ? (b.x / W) * 2 - 1 : null, mode === 'diving' || mode === 'rising' ? Math.sin(Math.PI * Math.min(1, cam.k)) : 0);
+}
+
+/** One depth of cloud onto its canvas, and the canvas slid by the part of a pixel left over. */
+function paintDepth(i: number, ox: number, oy: number, zoom: number): void {
+  const d = depth[i];
+  d.px.fill(0);
+  const { fx, fy } = clouds.draw(d.px, i, ox, oy, zoom);
+  d.g.putImageData(d.img, 0, 0);
+  d.blank = false;
+  // (only touch the style when it moves by a device pixel or more)
+  const q = 1 / (window.devicePixelRatio || 1);
+  const tx = Math.round((fx * unit) / q) * q, ty = Math.round((fy * unit) / q) * q;
+  if (tx !== d.fx || ty !== d.fy) { d.fx = tx; d.fy = ty; d.cv.style.transform = `translate(${tx}px, ${ty}px)`; }
 }
 
 /**
