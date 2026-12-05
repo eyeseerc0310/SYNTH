@@ -1,7 +1,7 @@
 // caustics.ts — the bright, wobbly net of light that sunlight makes on a sea
 // floor when the surface above it moves.
 //
-// We draw the edges of a Voronoi pattern: 36 points on a 128 × 128 tile that
+// We draw the edges of a Voronoi pattern: 144 points on a 128 × 128 tile that
 // wraps around, and a texel is on a line where it's about equally close to
 // its two nearest points. The lookup is bent by gentle waves, so the lines
 // curve.
@@ -19,11 +19,14 @@
 // pixel when drawing (sharper and brighter under a crest). Lines thicken
 // where they meet, like the bright knots of real caustics.
 
-/** Points per side of the tile (6 × 6 = 36 cells, one point each). */
-const N = 6;
+/** Points per side of the tile (12 × 12 = 144 cells, one point each): small cells, a fine net. */
+const N = 12;
 const CELL = 128 / N;
-/** Morph time per step: small enough that blending two steps looks like motion. */
-const DM = 0.06;
+/**
+ * Morph time per step: small enough that blending two steps looks like motion
+ * (the cells are small, so a step moves the lines only a fraction of a texel).
+ */
+const DM = 0.09;
 
 interface Pt { hx: number; hy: number; ax: number[]; ay: number[]; fx: number[]; fy: number[]; px: number[]; py: number[] }
 
@@ -111,7 +114,7 @@ export class Caustics {
         const r1 = Math.sqrt(f1);
         const edge = Math.sqrt(f2) - r1;       // 0 on a line
         const knot = Math.sqrt(f3) - r1;       // small where three cells meet
-        const q = edge * 16 * (0.5 + 0.5 * Math.min(1, knot * 0.22));
+        const q = edge * 16 * (0.5 + 0.5 * Math.min(1, knot * 0.4));
         out[(y << 7) | x] = q > 255 ? 255 : q | 0;
       }
     }
@@ -142,13 +145,13 @@ export class Caustics {
     // put and only deepen and ease, each at its own pace, so the net curls
     // in place instead of drifting.
     const T = (Math.PI * 2) / 128;
-    const g1 = 3.2 + 1.1 * Math.sin(0.9 * m), g2 = 3.2 + 1.1 * Math.sin(0.7 * m + 2);
-    const g3 = 1.6 + 0.7 * Math.sin(1.25 * m + 4), g4 = 1.6 + 0.7 * Math.sin(1.05 * m + 1);
+    const g1 = 1.7 + 0.6 * Math.sin(0.9 * m), g2 = 1.7 + 0.6 * Math.sin(0.7 * m + 2);
+    const g3 = 0.9 + 0.4 * Math.sin(1.25 * m + 4), g4 = 0.9 + 0.4 * Math.sin(1.05 * m + 1);
     for (let i = 0; i < 128; i++) {
-      this.wy[i] = g1 * Math.sin(T * 2 * i + 1.3);
-      this.wx[i] = g2 * Math.sin(T * 2 * i + 0.4);
-      this.wd[i] = g3 * Math.sin(T * 3 * i);
-      this.wa[i] = g4 * Math.sin(T * 3 * i + 2);
+      this.wy[i] = g1 * Math.sin(T * 4 * i + 1.3);
+      this.wx[i] = g2 * Math.sin(T * 4 * i + 0.4);
+      this.wd[i] = g3 * Math.sin(T * 6 * i);
+      this.wa[i] = g4 * Math.sin(T * 6 * i + 2);
     }
   }
 }

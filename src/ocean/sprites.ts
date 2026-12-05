@@ -1,0 +1,542 @@
+// sprites.ts — the reef's still things, drawn pixel by pixel: coral heads and
+// rocks (built once, then stamped), and kelp (drawn fresh each frame, as it
+// sways).
+//
+// LIGHT. Everything is lit from the top-left. A sprite is built on a small
+// grid: for each pixel we work out which way the surface there faces (a
+// branch is a rounded tube, a rock a lumpy dome) and give it one of four
+// shades of its colour (highlight, light, mid, shadow). A few pixels are
+// special: pale tips, and dark grooves (a brain coral's maze, a crack).
+//
+// GROWING. Each pixel also has the moment (0–1 of its growth) it appears,
+// counted from the base outward with a little noise, so a coral spreads from
+// a bud with a natural, uneven edge.
+//
+// SHADOW. What stands up casts a short shadow on the sand, down and to the
+// right (away from the light).
+
+import { fbm, hash } from './noise';
+import { shade, type Palette, type RGB } from './palettes';
+
+/** What a sprite draws onto (the scene, or a gallery plate). */
+export interface Paint {
+  blend(x: number, y: number, c: RGB, a: number): void;
+  add(x: number, y: number, c: RGB, a: number): void;
+  darken(x: number, y: number, k: number): void;
+}
+
+const TAU = Math.PI * 2;
+// the light: from the top-left and above (x right, y down, z toward us)
+const LX = -0.55, LY = -0.62, LZ = 0.56;
+
+/** A pixel's shade for a surface facing (nx, ny, nz): 0 highlight, 1 light, 2 mid, 3 shadow. */
+export function toneOf(nx: number, ny: number, nz: number): number {
+  const i = nx * LX + ny * LY + nz * LZ;
+  return i >= 0.74 ? 0 : i >= 0.48 ? 1 : i >= 0.12 ? 2 : 3;
+}
+
+export const TIP = 4;     // a pale growing tip
+export const GROOVE = 5;  // a dark groove, crack or opening
+const EMPTY = 255;
+
+export interface Sprite {
+  w: number; h: number;   // the grid
+  cx: number; cy: number; // where the anchor (the base) is on it
+  tone: Uint8Array;       // per pixel: a shade (0–3), TIP, GROOVE, or EMPTY
+  birth: Float32Array;    // per pixel: the growth (0–1) at which it appears
+  lift: number;           // how far its shadow falls (it stands this tall): 1–3
+}
+
+/**
+ * A sprite's colours: four shades lit from the top-left, then a pale tip and a
+ * dark groove. At night (bio → 1) the light parts are paler only a little, so
+ * a coral glows softly instead of shining white.
+ */
+export function tones(base: RGB, bio = 0): RGB[] {
+  const n = 1 - 0.6 * bio;
+  return [shade(base, 0.34 * n), shade(base, 0.13 * n), base, shade(base, -0.3), shade(base, 0.55 * (1 - 0.75 * bio)), shade(base, -0.52)];
+}
+
+/** A rock's colours, from the palette's four rock shades; its cracks a little darker than its shade. */
+export function rockTones(pal: Palette): RGB[] {
+  return [...pal.rock, pal.rock[0], shade(pal.rock[3], -0.18)];
+}
+
+/** A grid for a sprite reaching `r` pixels from its anchor (with room for the shadow). */
+function grid(r: number, lift: number): Sprite {
+  const R = Math.ceil(r) + 1;
+  const w = R * 2 + 1, h = R * 2 + 1;
+  return { w, h, cx: R, cy: R, tone: new Uint8Array(w * h).fill(EMPTY), birth: new Float32Array(w * h).fill(9), lift };
+}
+
+/** The first pixel to appear (a bud): the anchor, if the sprite covers it. */
+function bud(sp: Sprite): void {
+  const k = sp.cy * sp.w + sp.cx;
+  if (sp.tone[k] !== EMPTY) sp.birth[k] = 0;
+}
+
+/** Its shadow on the sand: down and to the right, softer further out. Draw every shadow before any sprite. */
+export function drawShadow(p: Paint, s: Sprite, x: number, y: number, g: number, k = 1): void {
+  const { w, h, cx, cy, birth, lift } = s;
+  const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy;
+  const on = (i: number, j: number) => i >= 0 && j >= 0 && i < w && j < h && birth[j * w + i] <= g;
+  for (let j = 0; j < h + lift; j++) {
+    for (let i = 0; i < w + lift; i++) {
+      if (on(i, j)) continue;
+      // straight down-right of the sprite: darker the closer; to the side: a soft edge
+      let d = 0;
+      for (let q = 1; q <= lift && !d; q++) if (on(i - q, j - q)) d = lift > 2 ? 0.4 : 0.34 - (q - 1) * 0.06;
+      if (!d && (on(i - 1, j) || on(i, j - 1))) d = 0.14;
+      if (d) p.darken(x0 + i, y0 + j, 1 - d * k);
+    }
+  }
+}
+
+/**
+ * The sprite itself, grown to `g`: each pixel in its shade; the newest growth
+ * is pale. At night (glow > 0) the tips glow softly.
+ */
+export function drawSprite(p: Paint, s: Sprite, x: number, y: number, g: number, cols: RGB[], a = 1, glow?: RGB, glowK = 0): void {
+  const { w, h, cx, cy, tone, birth } = s;
+  const x0 = Math.round(x) - cx, y0 = Math.round(y) - cy;
+  for (let j = 0, k = 0; j < h; j++) {
+    for (let i = 0; i < w; i++, k++) {
+      const b = birth[k];
+      if (b > g) continue;
+      const t = tone[k];
+      p.blend(x0 + i, y0 + j, g < 1 && g - b < 0.05 ? cols[TIP] : cols[t], a);
+      if (t === TIP && glow && glowK > 0) p.add(x0 + i, y0 + j, glow, glowK);
+    }
+  }
+}
+
+// ---------- coral ----------
+
+/**
+ * Branching (staghorn) coral, seen from above: three or four arms from the
+ * middle, each forking twice, every tip split in a little Y. The arms are
+ * rounded tubes (lit on their top-left side), thinning toward the pale tips.
+ */
+export function branchCoral(r: () => number, seed: number): Sprite {
+  interface Seg { x0: number; y0: number; dx: number; dy: number; len: number; r0: number; r1: number; d0: number; tip: boolean }
+  const segs: Seg[] = [];
+  const RAD = [1.55, 1.1, 0.72, 0.5];
+  const add = (x: number, y: number, a: number, len: number, depth: number, d0: number) => {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    segs.push({ x0: x, y0: y, dx, dy, len, r0: RAD[depth], r1: RAD[Math.min(3, depth + 1)], d0, tip: depth === 3 });
+    const x1 = x + dx * len, y1 = y + dy * len;
+    if (depth < 2) {
+      const spread = 0.4 + r() * 0.28;
+      add(x1, y1, a - spread, len * (0.66 + r() * 0.12), depth + 1, d0 + len);
+      add(x1, y1, a + spread * (0.8 + r() * 0.4), len * (0.66 + r() * 0.12), depth + 1, d0 + len);
+    } else if (depth === 2) {
+      for (const side of [-1, 1]) add(x1, y1, a + side * (0.5 + r() * 0.2), 1.3 + r() * 0.5, 3, d0 + len); // the forked tip
+    }
+  };
+  const arms = 3 + Math.floor(r() * 2), a0 = r() * TAU;
+  for (let i = 0; i < arms; i++) add(0, 0, a0 + (i / arms) * TAU + (r() - 0.5) * 0.7, 3.6 + r() * 1.6, 0, 0);
+  const reach = Math.max(...segs.map(s => Math.hypot(s.x0 + s.dx * s.len, s.y0 + s.dy * s.len)));
+  const maxD = Math.max(...segs.map(s => s.d0 + s.len));
+  const sp = grid(reach + 1, 2);
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy;
+      let best: Seg | null = null, bq = 1, bt = 0, bx = 0, by = 0;
+      for (const s of segs) {
+        const t = Math.max(0, Math.min(s.len, (px - s.x0) * s.dx + (py - s.y0) * s.dy));
+        const ox = px - (s.x0 + s.dx * t), oy = py - (s.y0 + s.dy * t);
+        const rad = s.r0 + (s.r1 - s.r0) * (t / s.len);
+        const q = Math.hypot(ox, oy) / rad;
+        if (q <= 1 && q < bq) { bq = q; best = s; bt = t; bx = ox; by = oy; }
+      }
+      if (!best) continue;
+      const k = j * sp.w + i;
+      // a rounded tube: the surface faces out from its middle line, and up
+      const m = Math.hypot(bx, by) || 1;
+      const nx = (bx / m) * bq, ny = (by / m) * bq, nz = Math.sqrt(Math.max(0, 1 - bq * bq));
+      sp.tone[k] = best.tip || (best.r1 === RAD[3] && bt > best.len * 0.75) ? TIP : toneOf(nx, ny, nz);
+      sp.birth[k] = Math.min(1, ((best.d0 + bt) / maxD) * 0.9 + hash(i, j, seed) * 0.1);
+    }
+  }
+  bud(sp);
+  return sp;
+}
+
+/**
+ * Brain coral: a low dome, lit from the top-left, its surface folded into a
+ * maze of winding grooves. It grows outward from the middle.
+ */
+export function brainCoral(r: () => number, R: number, seed: number): Sprite {
+  const sp = grid(R * 1.15, 2);
+  const ph = [r() * TAU, r() * TAU], rot = r() * TAU, cr = Math.cos(rot), sr = Math.sin(rot);
+  const radius = (a: number) => R * (1 + 0.08 * Math.sin(3 * a + ph[0]) + 0.05 * Math.sin(5 * a + ph[1]));
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy;
+      const rad = radius(Math.atan2(py, px)) + (hash(i, j, seed) - 0.5) * 0.6;
+      const q = Math.hypot(px, py) / rad;
+      if (q > 1) continue;
+      const k = j * sp.w + i;
+      const nx = (px / rad) * 0.92, ny = (py / rad) * 0.92;
+      sp.tone[k] = toneOf(nx, ny, Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)));
+      // the maze: stripes about three pixels apart, bent by noise into winding valleys
+      const u = px * cr + py * sr;
+      const w = u * 0.4 + fbm(i * 0.3, j * 0.3, seed, 2) * 3.4;
+      if (q < 0.88 && w - Math.floor(w) < 0.34) sp.tone[k] = GROOVE;
+      sp.birth[k] = Math.min(1, q * 0.88 + hash(i, j, seed + 1) * 0.12);
+    }
+  }
+  bud(sp);
+  return sp;
+}
+
+/**
+ * Sea fan: flat and lacy, ribs spreading from a short stem and joined by
+ * rings, with the sand showing through the holes; the growing rim is pale.
+ */
+export function fanCoral(r: () => number, len: number, seed: number): Sprite {
+  const sp = grid(len + 1, 1);
+  const a0 = r() * TAU, span = 0.8 + r() * 0.15, ribs = 6;
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy, rad = Math.hypot(px, py);
+      const da = Math.atan2(Math.sin(Math.atan2(py, px) - a0), Math.cos(Math.atan2(py, px) - a0));
+      const edge = len * (0.92 + 0.08 * Math.cos(da * 3)) + (hash(i, j, seed) - 0.5) * 0.8;
+      if (rad > edge || Math.abs(da) > span + 0.12) continue;
+      const k = j * sp.w + i;
+      // nearest rib, as a distance in pixels across it
+      const ra = Math.round(((da + span) / (2 * span)) * (ribs - 1)), ribA = -span + (ra / (ribs - 1)) * 2 * span;
+      const onRib = rad * Math.abs(Math.sin(da - ribA)) < 0.55 && Math.abs(da) <= span + 0.05;
+      const ring = rad / 3.2, onRing = Math.abs(ring - Math.round(ring)) * 3.2 < 0.5 && Math.round(ring) > 0 && hash(i, j, seed + 2) > 0.12;
+      const stem = rad < 1.6;
+      if (!onRib && !onRing && !stem) continue;
+      sp.tone[k] = stem ? 3 : rad > edge - 1.1 ? TIP : onRib ? (da < 0 ? 1 : 2) : 2;
+      sp.birth[k] = Math.min(1, (rad / len) * 0.9 + hash(i, j, seed + 1) * 0.1);
+    }
+  }
+  bud(sp);
+  return sp;
+}
+
+/**
+ * Table coral: a flat plate on a short stalk, standing off the sand, so its
+ * shadow falls further. Fine ridges run out from the middle; the edge toward
+ * the light is lit, the far edge in shade, and the growing rim is pale.
+ */
+export function tableCoral(r: () => number, R: number, seed: number): Sprite {
+  const sp = grid(R * 1.1, 3);
+  const ry = 0.78 + r() * 0.15, rot = r() * TAU, cr = Math.cos(rot), sr = Math.sin(rot), ph = r() * TAU;
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy;
+      const u = px * cr + py * sr, v = -px * sr + py * cr;
+      const a = Math.atan2(py, px);
+      const d = Math.hypot(u / R, v / (R * ry)) * (1 + 0.06 * Math.sin(4 * a + ph)) + (hash(i, j, seed) - 0.5) * 0.08;
+      if (d > 1) continue;
+      const k = j * sp.w + i;
+      const facing = (px * LX + py * LY) / (Math.hypot(px, py) || 1);
+      let t = Math.abs(Math.sin(a * 6 + ph)) < 0.28 && d > 0.2 ? 2 : d < 0.45 && Math.abs(Math.sin(a * 6 + ph + 1.6)) < 0.3 ? 0 : 1;
+      if (d > 0.8) t = facing > 0.2 ? 0 : facing < -0.3 ? 3 : t;
+      if (d > 0.88 && hash(i, j, seed + 3) > 0.55) t = TIP;
+      sp.tone[k] = t;
+      sp.birth[k] = Math.min(1, d * 0.9 + hash(i, j, seed + 1) * 0.1);
+    }
+  }
+  bud(sp);
+  return sp;
+}
+
+/**
+ * Tube coral: a cluster of upright tubes, each a round wall lit on its
+ * top-left with a dark round opening. They come up one after another.
+ */
+export function tubeCoral(r: () => number, R: number, seed: number): Sprite {
+  const tubes: { x: number; y: number; rr: number }[] = [];
+  const n = 4 + Math.floor(r() * 3);
+  for (let tries = 0; tubes.length < n && tries < 200; tries++) {
+    const a = r() * TAU, d = tubes.length ? r() * R : 0, rr = 1.4 + r() * 0.8;
+    const x = Math.cos(a) * d, y = Math.sin(a) * d;
+    if (tubes.every(t => Math.hypot(t.x - x, t.y - y) > t.rr + rr + 0.6)) tubes.push({ x, y, rr });
+  }
+  const sp = grid(R + 3, 2);
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy;
+      for (let t = 0; t < tubes.length; t++) {
+        const tb = tubes[t], dx = px - tb.x, dy = py - tb.y, d = Math.hypot(dx, dy);
+        if (d > tb.rr + 0.5) continue;
+        const k = j * sp.w + i, q = Math.min(1, d / (tb.rr + 0.5));
+        const open = d < tb.rr * 0.55;
+        sp.tone[k] = open ? GROOVE : toneOf((dx / (d || 1)) * q * 0.85, (dy / (d || 1)) * q * 0.85, 0.55);
+        sp.birth[k] = Math.min(1, (t / tubes.length) * 0.75 + (open ? 0.2 : q * 0.12) + hash(i, j, seed) * 0.05);
+        break;
+      }
+    }
+  }
+  bud(sp);
+  return sp;
+}
+
+/** An anemone's foot and mouth (its tentacles are drawn live, as they sway). */
+export function anemoneDisc(): Sprite {
+  const sp = grid(2, 1);
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy, d = Math.hypot(px, py);
+      if (d > 1.6) continue;
+      const k = j * sp.w + i;
+      sp.tone[k] = d < 0.5 ? GROOVE : px + py < 0 ? 1 : 2;
+      sp.birth[k] = d < 0.5 ? 0.3 : 0;
+    }
+  }
+  return sp;
+}
+
+/**
+ * An anemone's tentacles: an outer ring of long ones and an inner ring of
+ * short ones, each waving on its own beat, the side toward the light paler,
+ * the tips pale (and at night softly glowing), with a little shadow.
+ */
+export function drawTentacles(p: Paint, x: number, y: number, g: number, t: number, rot: number, gust: number, cols: RGB[], a = 1, glow?: RGB, glowK = 0): void {
+  x = Math.round(x); y = Math.round(y);
+  const rings: [number, number, number][] = [[12, 4.2, 0], [8, 2.4, 0.4]]; // count, length, angle offset
+  const pts: [number, number, number][] = [];
+  for (const [n, L, off] of rings) {
+    const len = L * g;
+    for (let i = 0; i < n; i++) {
+      const an = ((i + off) / n) * TAU + rot + Math.sin(t * 1.3 + i) * 0.3 + gust * 0.4;
+      for (let k = 1; k <= len; k++) {
+        const bend = Math.sin(t * 1.8 + i * 0.7 - k * 0.6) * 0.3;
+        const px = x + Math.cos(an + bend) * (1.2 + k), py = y + Math.sin(an + bend) * (1.2 + k);
+        const lit = Math.cos(an) * LX + Math.sin(an) * LY;
+        pts.push([px, py, k > len - 1 ? TIP : L < 3 ? 0 : lit > 0.2 ? 1 : 2]);
+      }
+    }
+  }
+  for (const [px, py] of pts) p.darken(px + 1, py + 1, 0.86);
+  for (const [px, py, c] of pts) {
+    p.blend(px, py, cols[c], a);
+    if (c === TIP && glow && glowK > 0) p.add(px, py, glow, glowK);
+  }
+}
+
+// ---------- rocks ----------
+
+/**
+ * A rock on the sand: a lumpy dome with an irregular outline, its top-left
+ * edge catching the light, its far side in shade, the surface mottled, and a
+ * few cracks running in from the edge.
+ */
+export function rockSprite(r: () => number, R: number, seed: number): Sprite {
+  const sp = grid(R * 1.3, 2);
+  const ph = [r() * TAU, r() * TAU, r() * TAU];
+  const radius = (a: number) => R * (1 + 0.1 * Math.sin(2 * a + ph[0]) + 0.09 * Math.sin(3 * a + ph[1]) + 0.06 * Math.sin(5 * a + ph[2]));
+  // a height for every pixel (0 outside): a dome, flattened on top
+  const H = new Float32Array(sp.w * sp.h);
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const px = i - sp.cx, py = j - sp.cy;
+      const q = Math.hypot(px, py) / (radius(Math.atan2(py, px)) + (hash(i, j, seed) - 0.5) * 0.9);
+      if (q < 1) H[j * sp.w + i] = Math.pow(1 - q * q, 0.45) * (0.85 + 0.3 * fbm(i * 0.35, j * 0.35, seed, 2));
+    }
+  }
+  const at = (i: number, j: number) => (i < 0 || j < 0 || i >= sp.w || j >= sp.h ? 0 : H[j * sp.w + i]);
+  for (let j = 0; j < sp.h; j++) {
+    for (let i = 0; i < sp.w; i++) {
+      const k = j * sp.w + i;
+      if (!H[k]) continue;
+      // which way it faces, from the slope of the height around it
+      const gx = (at(i + 1, j) - at(i - 1, j)) * R * 0.55, gy = (at(i, j + 1) - at(i, j - 1)) * R * 0.55;
+      const n = Math.hypot(gx, gy, 1);
+      let t = toneOf(-gx / n, -gy / n, 1 / n);
+      // mottling: patches a shade lighter or darker (never on the lit rim or in the shade)
+      const m = fbm(i * 0.5, j * 0.5, seed + 3, 2);
+      if (t === 1 || t === 2) t = Math.max(1, Math.min(2, t + (m > 0.6 ? -1 : m < 0.4 ? 1 : 0)));
+      sp.tone[k] = t;
+      sp.birth[k] = 0;
+    }
+  }
+  // cracks: thin wandering lines in from the edge, one pixel at a time
+  const cracks = 1 + Math.floor(r() * 2);
+  for (let c = 0; c < cracks; c++) {
+    const a = r() * TAU;
+    let x = Math.cos(a) * radius(a) * 0.9, y = Math.sin(a) * radius(a) * 0.9;
+    let dir = a + Math.PI + (r() - 0.5) * 0.7, last = -1;
+    for (let s = 0, n = Math.round(R * (0.5 + r() * 0.3)) * 2; s < n; s++) {
+      const i = Math.round(x) + sp.cx, j = Math.round(y) + sp.cy, k = j * sp.w + i;
+      if (k !== last) {
+        if (sp.tone[k] === EMPTY) { if (s > 2) break; } else {
+          sp.tone[k] = GROOVE;
+          const below = k + sp.w + 1; // the crack's far lip catches the light
+          if (sp.tone[below] !== EMPTY && sp.tone[below] !== GROOVE && sp.tone[below] > 1) sp.tone[below] = 1;
+        }
+        last = k;
+      }
+      dir += (r() - 0.5) * 0.5;
+      x += Math.cos(dir) * 0.5; y += Math.sin(dir) * 0.5;
+    }
+  }
+  return sp;
+}
+
+// ---------- kelp ----------
+
+export interface Strand { dx: number; dy: number; len: number; ph: number; ang: number }
+/** How the water moves the plants this frame. */
+export interface Sway { t: number; om: number; sway: number; flowA: number; flowK: number; gustX: number; gustY: number }
+
+const mixRGB = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+
+/**
+ * Kelp, rising from a holdfast on the sand toward the surface: each strand a
+ * stalk that sways in segments (a ripple runs up it), with wide blades on
+ * alternate sides, small round floats at the blades near the top, and a
+ * spray of blades where it reaches the surface. Dark and bluish at the base,
+ * brighter toward the top.
+ */
+export function drawKelp(p: Paint, x0: number, y0: number, strands: Strand[], g: number, f: Sway, pal: Palette, a = 1): void {
+  const deep = pal.ramp[2];
+  const [k0, k1] = pal.kelp;
+  const n = 1 - 0.45 * pal.bio; // at night the pale parts stay dim
+  const stalkLo = shade(k0, -0.35), bladeHi = shade(k1, 0.3 * n), bladeLo = mixRGB(k0, k1, 0.45);
+  const float = shade(k1, 0.5 * n), floatShade = shade(k0, -0.2);
+  // the deeper part of the plant takes on the water's colour
+  const tint = (c: RGB, u: number): RGB => mixRGB(c, deep, (1 - u) * 0.38);
+  const lean = 0.65;
+  for (const st of strands) {
+    let x = x0 + st.dx, y = y0 + st.dy;
+    const len = Math.round(st.len * g * (0.5 + 0.5 * g));
+    if (len < 1) continue;
+    // the holdfast
+    for (const [hx, hy] of [[-1, 0], [0, 0], [1, 0], [0, 1]]) p.blend(x + hx, y + hy, tint(stalkLo, 0), a);
+    const dx0 = Math.cos(st.ang) * (1 - lean) + Math.cos(f.flowA) * lean * (0.4 + f.flowK) + f.gustX;
+    const dy0 = Math.sin(st.ang) * (1 - lean) + Math.sin(f.flowA) * lean * (0.4 + f.flowK) + f.gustY;
+    const a0 = Math.atan2(dy0, dx0);
+    for (let k = 0; k < len; k++) {
+      const u = (k + 1) / len; // 0 at the sand … 1 at the surface
+      const ang = a0 + f.sway * Math.sin(f.t * f.om + st.ph - k * 0.38) * (0.3 + u);
+      const cx = Math.cos(ang), cy = Math.sin(ang);
+      x += cx * 1.1;
+      y += cy * 1.1;
+      p.blend(x, y, tint(mixRGB(stalkLo, k0, u), u), a);
+      if (u < 0.35) p.blend(x - cy, y + cx, tint(stalkLo, u), a); // a thicker stalk near the holdfast
+      if (k % 2 === 1 && k < len - 1) {
+        // a blade on alternate sides, streaming up beside the stalk: a long
+        // leaf, widest in the middle, its edge toward the light paler
+        const side = k % 4 === 1 ? 1 : -1;
+        const ba = ang + side * 0.42;
+        const bx = Math.cos(ba), by = Math.sin(ba);
+        // one pixel across the blade, toward its lit edge (and the other way)
+        const ex = -by * side, ey = bx * side;
+        const lit = ex * LX + ey * LY > 0 ? 1 : -1;
+        const [ox, oy] = Math.abs(ex) > Math.abs(ey) ? [Math.sign(ex) * lit, 0] : [0, Math.sign(ey) * lit];
+        const floated = u > 0.45;
+        if (floated) { // a float where the blade meets the stalk
+          p.blend(x + bx, y + by, float, a);
+          p.blend(x + bx - ox, y + by - oy, floatShade, a * 0.7);
+        }
+        const d0 = floated ? 2 : 1, bl = 3 + Math.round(2 * u);
+        for (let d = 0; d < bl; d++) {
+          const px = x + bx * (d0 + d), py = y + by * (d0 + d);
+          p.blend(px, py, tint(d === bl - 1 ? bladeHi : k1, u), a);
+          if (d > 0 && d < bl - 1) p.blend(px + ox, py + oy, tint(bladeHi, u), a);
+          if (bl >= 5 && d === bl >> 1) p.blend(px - ox, py - oy, tint(bladeLo, u), a);
+        }
+      }
+      if (k === len - 1) {
+        // at the surface: a spray of blades
+        for (const s of [-0.5, 0, 0.5]) {
+          const ba = ang + s;
+          for (let d = 1; d <= 3; d++) p.blend(x + Math.cos(ba) * d, y + Math.sin(ba) * d, d === 3 ? bladeHi : k1, a);
+        }
+      }
+    }
+  }
+}
+
+// ---------- seagrass and seaweed ----------
+
+/** A blade or frond of a clump: where it starts from the clump's middle, how long, its beat and its lean. */
+export interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
+
+/** Each strand leans its own way, with the current and with any gust. */
+function leanOf(b: Blade, f: Sway, lean: number): number {
+  const dx0 = Math.cos(b.ang) * (1 - lean) + Math.cos(f.flowA) * lean * (0.4 + f.flowK) + f.gustX;
+  const dy0 = Math.sin(b.ang) * (1 - lean) + Math.sin(f.flowA) * lean * (0.4 + f.flowK) + f.gustY;
+  return Math.atan2(dy0, dx0);
+}
+
+/**
+ * A clump of seagrass: many short blades, dark and bluish at the base, green
+ * up the middle, pale at the tips, so the clump reads as rising toward us.
+ * The blades in the middle are thicker at the base.
+ */
+export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
+  const [g0, g1] = pal.grass, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
+  const steps = [mixRGB(shade(g0, -0.32), deep, 0.3), mixRGB(g0, deep, 0.1), g0, mixRGB(g0, g1, 0.55), g1, shade(g1, 0.22 * n)];
+  for (const b of blades) {
+    let x = x0 + b.dx, y = y0 + b.dy;
+    const len = Math.round(b.len * g);
+    if (len < 1) continue;
+    const a0 = leanOf(b, f, 0.35), inner = Math.abs(b.dx) < 3 && Math.abs(b.dy) < 2.5;
+    p.blend(x, y, steps[0], a);
+    for (let k = 0; k < len; k++) {
+      const u = (k + 1) / len;
+      const an = a0 + f.sway * 0.6 * Math.sin(f.t * f.om + b.ph - k * 0.38) * (0.3 + u);
+      x += Math.cos(an) * 1.1; y += Math.sin(an) * 1.1;
+      p.blend(x, y, steps[Math.min(5, Math.round(u * 4) + (k === len - 1 && len > 2 ? 1 : 0))], a);
+      if (inner && k === 0) p.blend(x + 1, y, steps[1], a); // thicker at the base
+    }
+  }
+}
+
+/**
+ * Seaweed by the rocks: a few fronds, each a ribbon two pixels wide at the
+ * base with small leaflets on alternate sides, dark at the base, light at the
+ * tip, swaying in segments.
+ */
+export function drawWeed(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
+  const [w0, w1] = pal.weed, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
+  const lo = mixRGB(shade(w0, -0.18), deep, 0.25), tip = shade(w1, 0.3 * n);
+  for (const b of blades) {
+    let x = x0 + b.dx, y = y0 + b.dy;
+    const len = Math.round(b.len * g * (0.5 + 0.5 * g));
+    if (len < 1) continue;
+    const a0 = leanOf(b, f, 0.5);
+    p.blend(x, y, lo, a);
+    for (let k = 0; k < len; k++) {
+      const u = (k + 1) / len;
+      const an = a0 + f.sway * Math.sin(f.t * f.om + b.ph - k * 0.38) * (0.3 + u);
+      const cx = Math.cos(an), cy = Math.sin(an);
+      x += cx * 1.1; y += cy * 1.1;
+      const c = u < 0.3 ? mixRGB(lo, w0, u / 0.3) : mixRGB(w0, w1, (u - 0.3) / 0.7);
+      p.blend(x, y, k === len - 1 ? tip : c, a);
+      if (u < 0.4) p.blend(x - cy, y + cx, mixRGB(lo, w0, u), a); // a wider ribbon near the base
+      if (k % 3 === 2 && k < len - 1) { // a leaflet
+        const side = (k / 3) % 2 < 1 ? 1 : -1;
+        p.blend(x - cy * side * 1.2 + cx * 0.6, y + cx * side * 1.2 + cy * 0.6, mixRGB(c, tip, 0.5), a);
+      }
+    }
+  }
+}
+
+// ---------- crabs ----------
+
+/**
+ * A crab, seen from above: a rounded shell lit on top, eyes on stalks, two
+ * claws held forward, and legs that step as it walks; with a contact shadow.
+ * (side: which way it faces; 1 down the screen.)
+ */
+export function drawCrab(p: Paint, x: number, y: number, col: RGB, step: number, a = 1): void {
+  x = Math.round(x); y = Math.round(y);
+  const lit = shade(col, 0.32), dark = shade(col, -0.35), ink = shade(col, -0.62), claw = shade(col, 0.15);
+  const up = step > 0 ? 1 : 0;
+  const px: [number, number, RGB][] = [
+    [-1, 0, lit], [0, 0, lit], [1, 0, col], [-1, 1, col], [0, 1, dark], [1, 1, dark], // the shell
+    [-1, -1, ink], [1, -1, ink],                                                        // eyes
+    [-2, -1, claw], [-3, -2, lit], [2, -1, claw], [3, -2, lit],                          // claws
+    [-2, 1 - up, dark], [-3, 1 + up, dark], [2, up, dark], [3, 2 - up, dark],             // legs
+  ];
+  for (const [dx, dy] of px) p.darken(x + dx + 1, y + dy + 1, 0.78);
+  for (const [dx, dy, c] of px) p.blend(x + dx, y + dy, c, a);
+}

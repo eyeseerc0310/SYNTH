@@ -23,6 +23,7 @@ import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
 import { POKE, type Mix, type OceanEvent } from './life';
 import { Caustics } from './caustics';
+import { BAYER, fbm, hash, rng } from './noise';
 import { Life, swayOf, type Food, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
 export interface Frame {
@@ -41,40 +42,6 @@ export interface Frame {
   events: OceanEvent[];  // what the sound just did
   ambient: boolean;      // no sound yet: the picture makes its own small events
 }
-
-// ---------- small helpers ----------
-
-/** A repeatable random number generator (same seabed every time). */
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const hash = (x: number, y: number, s: number): number => {
-  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 982451653)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-};
-/** Smooth "value noise": random values on a grid, blended between. */
-function vnoise(x: number, y: number, s: number): number {
-  const ix = Math.floor(x), iy = Math.floor(y);
-  const fx = x - ix, fy = y - iy;
-  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-  const a = hash(ix, iy, s), b = hash(ix + 1, iy, s), c = hash(ix, iy + 1, s), d = hash(ix + 1, iy + 1, s);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-function fbm(x: number, y: number, s: number, oct = 4): number {
-  let v = 0, amp = 0.5, norm = 0;
-  for (let o = 0; o < oct; o++) { v += vnoise(x, y, s + o * 17) * amp; norm += amp; x *= 2.03; y *= 2.03; amp *= 0.5; }
-  return v / norm;
-}
-/** 4×4 ordered dither thresholds (0–1): mixes two palette colours in a fine pattern. */
-const BAYER = new Float32Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16));
 
 /** Three wave trains crossing at different angles; shorter ones move faster. */
 const WAVES = [
@@ -219,9 +186,10 @@ export class Scene implements Surface {
     this.depth = new Float32Array(W * H);
     this.crest = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
-    // caustic texels per pixel; with big pixels, draw the net's lines thicker so none slip between them
+    // caustic texels per pixel; the lines are about a pixel wide (a texel at
+    // Medium), and with big pixels a little wider in texels so none slip between them
     const cs = 240 / U;
-    this.causBase = 2.3 * Math.max(1, cs);
+    this.causBase = 1.05 * Math.max(1, cs);
     this.cu = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs));
     this.cv = Int32Array.from({ length: H }, (_, y) => Math.round(y * cs));
     this.cu2 = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs * 0.72));
@@ -622,7 +590,7 @@ export class Scene implements Surface {
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.4 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
+    const causAmt = pal.caustics * 0.5 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
     const lift = 0.12 * flash;                            // lightning lifts even the darkest water
@@ -643,7 +611,7 @@ export class Scene implements Surface {
     // (see caustics.ts); the waves only bend them, as they bend the sand.
     const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
     // under a crest the light is gathered: lines brighter and sharper; in a trough, wider and dimmer
-    const fk = (0.3 + 0.35 * f.swell) * wv;
+    const fk = (0.4 + 0.4 * f.swell) * wv;
     const rowA = new Int32Array(8), rowB = new Int32Array(8);
     for (let q = 0; q < 8; q++) {
       const w = this.causBase * (1.45 - 0.8 * ((q + 0.5) / 8));
@@ -692,8 +660,10 @@ export class Scene implements Surface {
         if (fo < 0) fo = 0; else if (fo > 0.999) fo = 0.999;
         const fq = (fo * 8) | 0;
         const a1 = LUT[rowA[fq] | q1], a2 = LUT[rowB[fq] | q2];
-        const c = (a1 + 0.4 * a2) * (0.4 + 1.2 * fo);
-        let L = sand[j] * (1 - d * 0.5) + c * causAmt * (1 - d * 0.6) + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
+        // the light: gathered under the crests passing over, faint in the troughs, and fading out in deep water
+        const sh = 1 - d;
+        const c = (a1 + 0.4 * a2) * (0.2 + 1.7 * fo * fo) * Math.min(1, sh * sh * 2);
+        let L = sand[j] * (1 - d * 0.5) + c * causAmt + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
         L = (L + (0.36 - L) * murk) * light + lift;
         const bay = BAYER[by | (x & 3)];
         let k = (L * top + bay) | 0;
