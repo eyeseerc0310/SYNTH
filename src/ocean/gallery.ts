@@ -76,11 +76,6 @@ function clearLife(): void {
   for (const c of life.crabs) { c.vis = 0; c.on = false; }
   for (const sc of life.schools) sc.fish = [];
 }
-function oldCrab(p: Plate, pal: Palette, x: number, y: number): void {
-  clearLife();
-  Object.assign(life.crabs[0], { x, y, vis: 1, on: true, walk: 0 });
-  life.drawFloor(p, frameFor(pal, 0));
-}
 function turtle(p: Plate, pal: Palette, x: number, y: number, t: number): void {
   clearLife();
   life.turtles = [{ x, y, a: -0.5, ph: t * 1.4, out: false }];
@@ -159,11 +154,11 @@ const SUBJECTS: Subject[] = [
     },
   },
   {
-    name: 'Turtle and crabs', note: 'The turtle as it is now (it gets its depth and shadow in fix 5). Crab: now (left) and new (right): a shell lit on top, eyes, claws, stepping legs, a contact shadow.', w: 80, h: 40, moves: true,
+    name: 'Turtle and crabs', note: 'The turtle. Crabs: a shell lit on top, eyes, claws, stepping legs, a contact shadow.', w: 80, h: 40, moves: true,
     draw(p, pal, t) {
       fish(p, pal, 4, 4);
       turtle(p, pal, 22, 22, t);
-      oldCrab(p, pal, 52, 24); drawCrab(p, 66, 24, pal.crab, Math.sin(t * 14));
+      drawCrab(p, 52, 24, pal.crab, Math.sin(t * 14 + 1)); drawCrab(p, 66, 24, pal.crab, Math.sin(t * 14));
     },
   },
 ];

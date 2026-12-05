@@ -143,7 +143,7 @@ export function drawSprite(p: Paint, s: Sprite, x: number, y: number, g: number,
  * middle, each forking twice, every tip split in a little Y. The arms are
  * rounded tubes (lit on their top-left side), thinning toward the pale tips.
  */
-export function branchCoral(r: () => number, seed: number): Sprite {
+export function branchCoral(r: () => number, seed: number, k = 1): Sprite {
   interface Seg { x0: number; y0: number; dx: number; dy: number; len: number; r0: number; r1: number; d0: number; tip: boolean }
   const segs: Seg[] = [];
   const RAD = [1.55, 1.1, 0.72, 0.5];
@@ -160,7 +160,7 @@ export function branchCoral(r: () => number, seed: number): Sprite {
     }
   };
   const arms = 3 + Math.floor(r() * 2), a0 = r() * TAU;
-  for (let i = 0; i < arms; i++) add(0, 0, a0 + (i / arms) * TAU + (r() - 0.5) * 0.7, 3.6 + r() * 1.6, 0, 0);
+  for (let i = 0; i < arms; i++) add(0, 0, a0 + (i / arms) * TAU + (r() - 0.5) * 0.7, (3.6 + r() * 1.6) * k, 0, 0);
   const reach = Math.max(...segs.map(s => Math.hypot(s.x0 + s.dx * s.len, s.y0 + s.dy * s.len)));
   const maxD = Math.max(...segs.map(s => s.d0 + s.len));
   const sp = grid(reach + 1, 2);
@@ -353,14 +353,14 @@ export function drawTentacles(p: Paint, x: number, y: number, g: number, t: numb
 export type CoralKind = 'branch' | 'brain' | 'fan' | 'table' | 'tube' | 'anemone';
 
 /** A coral head of a kind, its size and shape varying a little from head to head. */
-export function coralSprite(kind: CoralKind, r: () => number): Sprite {
+export function coralSprite(kind: CoralKind, r: () => number, k = 1): Sprite {
   const seed = Math.floor(r() * 1e6);
   switch (kind) {
-    case 'branch': return branchCoral(r, seed);
-    case 'brain': return brainCoral(r, 5 + r() * 1.6, seed);
-    case 'fan': return fanCoral(r, 10 + r() * 2.5, seed);
-    case 'table': return tableCoral(r, 6.5 + r() * 1.6, seed);
-    case 'tube': return tubeCoral(r, 3.5 + r() * 1.2, seed);
+    case 'branch': return branchCoral(r, seed, k);
+    case 'brain': return brainCoral(r, (5 + r() * 1.6) * k, seed);
+    case 'fan': return fanCoral(r, (10 + r() * 2.5) * k, seed);
+    case 'table': return tableCoral(r, (6.5 + r() * 1.6) * k, seed);
+    case 'tube': return tubeCoral(r, (3.5 + r() * 1.2) * k, seed);
     default: return anemoneDisc();
   }
 }
@@ -554,13 +554,13 @@ export interface Blade { dx: number; dy: number; len: number; ph: number; ang: n
  * up the middle, pale at the tips, so the clump reads as rising toward us.
  * The blades in the middle are thicker at the base.
  */
-export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
+export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1, sc = 1): void {
   const [g0, g1] = pal.grass, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
   const steps = [mixRGB(shade(g0, -0.32), deep, 0.3), mixRGB(g0, deep, 0.1), g0, mixRGB(g0, g1, 0.55), g1, shade(g1, 0.22 * n)];
   const amp = f.sway * 0.6, ph0 = f.t * f.om;
   for (const b of blades) {
-    const x = x0 + b.dx, y = y0 + b.dy;
-    const len = Math.round(b.len * g);
+    const x = x0 + b.dx * sc, y = y0 + b.dy * sc;
+    const len = Math.round(b.len * g * sc);
     if (len < 1) continue;
     const inner = Math.abs(b.dx) < 3 && Math.abs(b.dy) < 2.5, tip = len > 2 ? len - 1 : -1;
     leanOf(b, f, 0.35, L);
@@ -577,7 +577,7 @@ export function drawGrass(p: Paint, x0: number, y0: number, blades: Blade[], g: 
  * base with small leaflets on alternate sides, dark at the base, light at the
  * tip, swaying in segments.
  */
-export function drawWeed(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1): void {
+export function drawWeed(p: Paint, x0: number, y0: number, blades: Blade[], g: number, f: Sway, pal: Palette, a = 1, sc = 1): void {
   const [w0, w1] = pal.weed, deep = pal.ramp[2], n = 1 - 0.45 * pal.bio;
   const lo = mixRGB(shade(w0, -0.18), deep, 0.25), tip = shade(w1, 0.3 * n);
   // along the frond: lo → w0 by u 0.3, then → w1; the ribbon's edge lo → w0; a leaflet halfway to the tip
@@ -587,8 +587,8 @@ export function drawWeed(p: Paint, x0: number, y0: number, blades: Blade[], g: n
     body.push(c); edge.push(mixRGB(lo, w0, u)); leaf.push(mixRGB(c, tip, 0.5));
   }
   for (const b of blades) {
-    const x = x0 + b.dx, y = y0 + b.dy;
-    const len = Math.round(b.len * g * (0.5 + 0.5 * g));
+    const x = x0 + b.dx * sc, y = y0 + b.dy * sc;
+    const len = Math.round(b.len * g * (0.5 + 0.5 * g) * sc);
     if (len < 1) continue;
     leanOf(b, f, 0.5, L);
     p.blend(x, y, lo, a);
