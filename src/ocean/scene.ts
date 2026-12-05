@@ -140,6 +140,8 @@ export class Scene implements Surface {
   private foamBoost = 0;        // a wave just broke
   private bolts: { t0: number; v: number }[] = [];
   private flash = 0;            // lightning, 0–1+
+  /** Reduced motion: softer lightning. */
+  calm = false;
 
   constructor() {
     this.makeBlot();
@@ -295,10 +297,15 @@ export class Scene implements Surface {
     g.x = ease(g.x, g.tx, 0.35);
     g.y = ease(g.y, g.ty, 0.35);
     this.foamBoost *= Math.exp(-dt / 1.2);
-    // lightning: each bolt a sharp flash that dies away
+    // lightning: a soft swell of light that fades, never a sharp flash
+    // (someone may be asleep); calmer still with reduced motion
     this.flash = 0;
-    for (const b of this.bolts) if (f.t >= b.t0) this.flash += b.v * Math.exp(-(f.t - b.t0) / 0.07);
-    this.bolts = this.bolts.filter(b => f.t < b.t0 + 0.6);
+    for (const b of this.bolts) {
+      const a = f.t - b.t0;
+      if (a >= 0) this.flash += b.v * (1 - Math.exp(-a / 0.18)) * Math.exp(-a / 1.2);
+    }
+    if (this.calm) this.flash *= 0.5;
+    this.bolts = this.bolts.filter(b => f.t < b.t0 + 6);
 
     for (const s of this.scares) s.s *= Math.exp(-dt * 1.6);
     this.scares = this.scares.filter(s => s.s > 0.04);
@@ -434,8 +441,8 @@ export class Scene implements Surface {
       case 'whale':
         if (!this.giant || this.giant.kind === 'ray') this.startGiant('whale', f.t, e.pan);
         break;
-      case 'thunder': // lightning: a flash and a flicker; everything startles
-        this.bolts.push({ t0: e.t, v: e.vel }, { t0: e.t + 0.09 + r() * 0.12, v: e.vel * 0.6 });
+      case 'thunder': // lightning: the sky glows, and again more faintly; everything startles
+        this.bolts.push({ t0: e.t, v: e.vel }, { t0: e.t + 0.45 + r() * 0.3, v: e.vel * 0.45 });
         for (let s = 0; s < 3; s++) this.life.pluck(s, 0.6, f.t, W, H);
         for (const j of this.jellies) j.kick = 1;
         break;
@@ -485,9 +492,9 @@ export class Scene implements Surface {
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
     const causAmt = pal.caustics * 0.4 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
-    const flash = Math.min(1.2, this.flash);
-    const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.9 * flash);
-    const lift = 0.22 * flash;                            // lightning lifts even the darkest water
+    const flash = Math.min(1, this.flash);
+    const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
+    const lift = 0.12 * flash;                            // lightning lifts even the darkest water
     const murk = 0.3 * storm;                             // a storm stirs up the water
     // foam: thin, broken lines on the crests of the long waves (from ~20 up); a breaking wave adds more
     const foamAmt = Math.min(1, (smooth(0.2, 0.5, I) * 0.5 + storm * 0.5 + 0.3 * this.foamBoost * smooth(0.05, 0.3, I)) * f.mixWaves);

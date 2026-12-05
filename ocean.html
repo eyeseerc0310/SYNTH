@@ -13,7 +13,17 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap">
 </head>
 <body class="ocean idle">
-  <canvas id="sea" aria-label="A shallow sea seen from above"></canvas>
+  <canvas id="sea" role="img" aria-label="A shallow sea seen from above"></canvas>
+
+  <!-- first in the page, so it's the first thing Tab reaches -->
+  <div class="o-start" id="start-screen">
+    <div class="o-card">
+      <h1>SHALLOWS</h1>
+      <p>a shallow sea that grows as you add to it</p>
+      <button class="px-btn big" id="start" type="button">START</button>
+      <p class="o-hint">SPACE pause &nbsp;·&nbsp; F fullscreen</p>
+    </div>
+  </div>
 
   <header class="o-bar">
     <a class="px-btn" id="back" href="./" aria-label="Back to the synth"></a>
@@ -31,15 +41,8 @@
     <div class="o-panel-body" id="panel-body"><div class="o-panel-inner" id="controls"></div></div>
   </aside>
 
-  <div class="o-start" id="start-screen">
-    <div class="o-card">
-      <h1>SHALLOWS</h1>
-      <p>a shallow sea that grows as you add to it</p>
-      <button class="px-btn big" id="start" type="button">START</button>
-      <p class="o-hint">SPACE pause &nbsp;·&nbsp; F fullscreen</p>
-    </div>
-  </div>
-  <div class="o-paused" aria-live="polite">PAUSED</div>
+  <div class="o-paused" aria-hidden="true">PAUSED</div>
+  <p class="o-sr" id="announce" aria-live="polite"></p>
 
   <script type="module" src="./src/ocean/main.ts"></script>
 </body>

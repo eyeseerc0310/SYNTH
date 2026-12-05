@@ -46,9 +46,9 @@ export function slider(spec: SliderSpec): Slider {
   row.innerHTML = `<span class="o-label" id="${id}">${spec.led ? `<i class="o-led" style="--led:${spec.led}"></i>` : ''}${spec.label}</span>
     <div class="o-slider" role="slider" tabindex="0" aria-labelledby="${id}" aria-valuemin="0" aria-valuemax="100">
       <div class="o-track"><div class="o-fill"></div><div class="o-reach"></div></div><div class="o-thumb"></div>
-    </div><output></output>${spec.ends ? `<span class="o-ends"><i>${spec.ends[0]}</i><i>${spec.ends[1]}</i></span>` : ''}`;
+    </div><span class="o-val" aria-hidden="true"></span>${spec.ends ? `<span class="o-ends"><i>${spec.ends[0]}</i><i>${spec.ends[1]}</i></span>` : ''}`;
   const bar = row.querySelector<HTMLElement>('.o-slider')!;
-  const out = row.querySelector('output')!;
+  const out = row.querySelector('.o-val')!;   // (the slider itself tells screen readers its value)
   const led = row.querySelector<HTMLElement>('.o-led');
   let shownReach = -1;
   let rest = 0.16; // the light's resting brightness
@@ -135,7 +135,12 @@ export function slider(spec: SliderSpec): Slider {
   };
 }
 
-/** A row of choices, one of them on (key, palette, pixel size…). */
+/**
+ * A row of choices, one of them on (key, palette, pixel size…). It behaves
+ * like a set of radio buttons: one Tab stop, the arrow keys move the choice.
+ * `note` shows a small extra (the sleep countdown); it isn't read out as it
+ * changes.
+ */
 export function choice<T extends string | number>(
   label: string,
   options: { value: T; text: string }[],
@@ -144,23 +149,37 @@ export function choice<T extends string | number>(
 ): { el: HTMLElement; refresh(): void; note(text: string): void } {
   const row = document.createElement('div');
   row.className = 'o-row';
-  row.innerHTML = `<span class="o-label">${label}</span><output></output><div class="o-seg" role="radiogroup" aria-label="${label}"></div>`;
+  row.innerHTML = `<span class="o-label">${label}</span><span class="o-val"></span><div class="o-seg" role="radiogroup" aria-label="${label}"></div>`;
   const seg = row.querySelector('.o-seg')!;
-  const out = row.querySelector('output')!;
-  const buttons = options.map(o => {
+  const out = row.querySelector('.o-val')!;
+  const pick = (i: number) => { set(options[i].value); refresh(); };
+  const buttons = options.map((o, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = o.text;
     b.setAttribute('role', 'radio');
-    b.addEventListener('click', () => { set(o.value); refresh(); });
+    b.addEventListener('click', () => pick(i));
     seg.appendChild(b);
     return b;
   });
-  const refresh = () => buttons.forEach((b, i) => {
-    const on = options[i].value === get();
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', String(on));
+  seg.addEventListener('keydown', e => {
+    const k = (e as KeyboardEvent).key;
+    const i = options.findIndex(o => o.value === get());
+    const n = options.length;
+    const j = k === 'ArrowRight' || k === 'ArrowDown' ? (i + 1) % n : k === 'ArrowLeft' || k === 'ArrowUp' ? (i - 1 + n) % n : k === 'Home' ? 0 : k === 'End' ? n - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault();
+    pick(j);
+    buttons[j].focus();
   });
+  const refresh = () => {
+    const at = Math.max(0, options.findIndex(o => o.value === get()));
+    buttons.forEach((b, i) => {
+      b.classList.toggle('on', i === at);
+      b.setAttribute('aria-checked', String(i === at));
+      b.tabIndex = i === at ? 0 : -1;
+    });
+  };
   refresh();
   return { el: row, refresh, note: (text: string) => { if (out.textContent !== text) out.textContent = text; } };
 }

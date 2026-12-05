@@ -59,7 +59,7 @@ function load(): Settings {
     s.key = num(saved.key, 0, KEYS.length - 1);
     s.palette = num(saved.palette, 0, CYCLE);
     if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
-    if (SLEEPS.includes(saved.sleep)) s.sleep = saved.sleep;
+    // (the sleep timer is for one sitting: it never comes back on by itself next time)
     if (typeof saved.panelOpen === 'boolean') s.panelOpen = saved.panelOpen;
     if (['mix', 'sound', 'look'].includes(saved.tab)) s.tab = saved.tab;
   } catch { /* private mode, or nothing saved yet */ }
@@ -128,7 +128,8 @@ for (const [name, p] of Object.entries(PRESETS)) {
   b.title = name === 'Clear' ? 'Everything at zero: just sand and rocks. Then add things back.' : `${name}: set every layer at once`;
   b.addEventListener('click', () => {
     const v = typeof p === 'function' ? p() : p;
-    Object.assign(s, { intensity: v.intensity, palette: v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+    // a preset brings its own colours, unless you've chosen to cycle through them
+    Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
     refreshAll();
     changed();
   });
@@ -168,7 +169,12 @@ add(sound, slider({ label: 'Chord pace', ends: ['slow', 'quick'], get: () => s.p
 add(sound, slider({ label: 'Noise tone', ends: ['dark', 'bright'], get: () => s.noiseTone, set: v => { s.noiseTone = v; changed(); } }));
 add(sound, slider({ label: 'Reverb', get: () => s.reverb, set: v => { s.reverb = v; changed(); } }));
 add(sound, slider({ label: 'Echo', get: () => s.echo, set: v => { s.echo = v; changed(); } }));
-const sleepRow = add(sound, choice('Sleep', SLEEPS.map(m => ({ value: m, text: m ? String(m) : 'Off' })), () => s.sleep, v => { s.sleep = v; armSleep(); save(); }));
+const sleepRow = add(sound, choice('Sleep', SLEEPS.map(m => ({ value: m, text: m ? String(m) : 'Off' })), () => s.sleep, v => {
+  s.sleep = v;
+  armSleep();
+  save();
+  announce(v ? `Sleep timer: ${v} minutes` : 'Sleep timer off');
+}));
 
 // LOOK
 const look = tabBar.panes.look;
@@ -180,9 +186,11 @@ add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.cur
 
 const panel = $('panel');
 const head = $('panel-head');
+const panelBody = $('panel-body');
 function showPanel(): void {
   panel.classList.toggle('closed', !s.panelOpen);
   head.setAttribute('aria-expanded', String(s.panelOpen));
+  panelBody.inert = !s.panelOpen;   // folded away: out of the Tab order and hidden from screen readers
 }
 head.addEventListener('click', () => { s.panelOpen = !s.panelOpen; showPanel(); save(); });
 showPanel();
@@ -220,6 +228,16 @@ function ghost(): void {
 let resizeT = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = window.setTimeout(() => fit(), 120); });
 
+// ---------- telling screen readers what changed ----------
+const announcer = $('announce');
+let announceT = 0;
+function announce(text: string): void {
+  // cleared first, so the same words twice in a row are still read
+  announcer.textContent = '';
+  clearTimeout(announceT);
+  announceT = window.setTimeout(() => { announcer.textContent = text; }, 60);
+}
+
 // ---------- start, pause ----------
 let started = false;
 let paused = false;
@@ -239,6 +257,7 @@ async function start(): Promise<void> {
 function togglePause(): void {
   if (!started) { start(); return; }
   paused = !paused;
+  announce(paused ? 'Paused' : 'Playing');
   if (paused) audio.pause();
   else {
     // carry on from wherever the picture came to rest
@@ -294,6 +313,7 @@ function sleepTick(): void {
     sleepRow.refresh();
     save();
     if (!paused) togglePause();
+    announce('Sleep timer finished');
     setTimeout(() => setFade(1), 600); // full volume again next time you press play
   }
 }
@@ -335,20 +355,35 @@ function wake(): void {
 }
 window.addEventListener('pointermove', wake, { passive: true });
 window.addEventListener('pointerdown', wake, { passive: true });
+document.addEventListener('focusin', wake);   // a key that moves the focus brings the controls back too
 
 // ---------- keys ----------
+// Space plays and pauses, unless the focus is on something Space already
+// presses (a button, a link, a choice, a tab): then it does that.
+const PRESSABLE = 'button, a, [role="radio"], [role="tab"], input, select, textarea';
 window.addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.code === 'Space') {
-    e.preventDefault();   // no page scroll, no button press
-    if (!e.repeat) togglePause();
-  } else if (e.code === 'KeyF' && !e.repeat) {
-    toggleFull();
-  } else return;
   wake();
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const onPressable = e.target instanceof Element && !!e.target.closest(PRESSABLE);
+  if (e.code === 'Space' && !onPressable) {
+    e.preventDefault();   // no page scroll
+    if (!e.repeat) togglePause();
+  } else if (e.code === 'KeyF' && !e.repeat && !(e.target instanceof Element && e.target.closest('input, textarea'))) {
+    toggleFull();
+  }
 });
-// a focused button would also "click" on Space's release
-window.addEventListener('keyup', e => { if (e.code === 'Space') e.preventDefault(); });
+// A button clicked with a mouse or finger lets go of the focus afterwards,
+// so Space goes back to play/pause (a keyboard press keeps it, as it should).
+document.addEventListener('click', e => {
+  const b = e.target instanceof Element ? e.target.closest('button') : null;
+  if (b && e.detail > 0) b.blur();
+});
+
+// Reduced motion: the lightning glows more softly still.
+const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');
+const calmNow = () => { scene.calm = calmMQ.matches; };
+calmMQ.addEventListener?.('change', calmNow);
+calmNow();
 
 // ---------- the frame loop ----------
 let vt = performance.now() / 1000;   // scene time
