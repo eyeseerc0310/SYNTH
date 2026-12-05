@@ -22,6 +22,7 @@
 import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
 import type { Mix, OceanEvent } from './life';
+import { Caustics } from './caustics';
 import { Life, swayOf, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
 export interface Frame {
@@ -82,6 +83,9 @@ const WAVES = [
   { len: 0.095, dir: -0.25, mul: 2.1, off: 4, w: 0.15 },
 ];
 
+/** Line-width steps in the caustics' brightness table: 0.9 texels × 1.1^j. */
+const CW = 32;
+
 interface Jelly { x: number; y: number; vx: number; vy: number; r: number; ang: number; vis: number; kick: number; flash: number }
 interface Bubble { x: number; y: number; vx: number; vy: number; life: number; max: number }
 interface Spark { x: number; y: number; life: number; max: number; b: number }
@@ -97,7 +101,6 @@ export class Scene implements Surface {
   H = 0;
   /** The scene's size unit: about 240 at 240 × 135, the same for any shape of window. */
   U = 240;
-  private causW = 0;
   img!: ImageData;
   private px!: Uint32Array;
   private sand!: Float32Array;     // 0–1 brightness of the seabed
@@ -110,7 +113,9 @@ export class Scene implements Surface {
   private rowS: Float32Array[] = [];
   private rowC: Float32Array[] = [];
   private k: { kx: number; ky: number; gx: number; gy: number }[] = [];
-  private caus = new Float32Array(128 * 128);
+  private caus = new Caustics(rng(3));            // the net of light on the sand (it works itself out as it goes)
+  private causLUT = new Float32Array(CW * 256);    // how bright a line is at a distance from it, for each line width
+  private causBase = 2.3;                          // the lines' half-width in texels (wider with big pixels)
   private blot = new Float32Array(128 * 128);  // soft tileable noise (breaks the foam up)
   private cu!: Int32Array;   // caustic texel per column / row (same look at every pixel size)
   private cv!: Int32Array;
@@ -138,35 +143,18 @@ export class Scene implements Surface {
 
   constructor() {
     this.makeBlot();
+    this.makeCausLUT();
     this.life = new Life(rng(23));
     this.layout();
   }
 
   // ---------- setting up ----------
 
-  /** Caustics: the bright, wobbly net of lines sunlight makes on a sea
-   * floor. We draw the edges of a Voronoi pattern (points scattered on a
-   * 128 × 128 tile; a texel is bright where it's about equally close to its two
-   * nearest points), and bend the lookup with gentle waves so the lines curve.
-   * Every bend repeats every 128 texels, so the tile still wraps seamlessly. */
-  private makeCaustics(lineW: number): void {
-    const r = rng(3);
-    const N = 6, cell = 128 / N;
-    const pts: [number, number][] = [];
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) pts.push([(i + 0.15 + r() * 0.7) * cell, (j + 0.15 + r() * 0.7) * cell]);
-    const T = (Math.PI * 2) / 128;
-    const wrap = (d: number) => ((d % 128) + 192) % 128 - 64;
-    for (let y = 0; y < 128; y++) {
-      for (let x = 0; x < 128; x++) {
-        const u = x + 3.2 * Math.sin(T * 2 * y + 1.3) + 1.6 * Math.sin(T * 3 * (x + y));
-        const v = y + 3.2 * Math.sin(T * 2 * x + 0.4) + 1.6 * Math.sin(T * 3 * (x - y) + 2);
-        let f1 = 1e9, f2 = 1e9;
-        for (const [px, py] of pts) {
-          const d = Math.hypot(wrap(u - px), wrap(v - py));
-          if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) f2 = d;
-        }
-        this.caus[y * 128 + x] = Math.pow(Math.max(0, 1 - (f2 - f1) / lineW), 1.8);
-      }
+  /** How bright a caustic line is at a distance from it (1/16 texels), for each line width. */
+  private makeCausLUT(): void {
+    for (let j = 0; j < CW; j++) {
+      const w = 0.9 * Math.pow(1.1, j);
+      for (let q = 0; q < 256; q++) this.causLUT[(j << 8) | q] = Math.pow(Math.max(0, 1 - q / 16 / w), 1.8);
     }
   }
 
@@ -218,8 +206,7 @@ export class Scene implements Surface {
     this.foamAt = new Int32Array(W * H);
     // caustic texels per pixel; with big pixels, draw the net's lines thicker so none slip between them
     const cs = 240 / U;
-    const lineW = 2.3 * Math.max(1, cs);
-    if (lineW !== this.causW) { this.causW = lineW; this.makeCaustics(lineW); }
+    this.causBase = 2.3 * Math.max(1, cs);
     this.cu = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs));
     this.cv = Int32Array.from({ length: H }, (_, y) => Math.round(y * cs));
     this.cu2 = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs * 0.72));
@@ -289,6 +276,9 @@ export class Scene implements Surface {
     const cs = (2 + 7 * I + 8 * storm) * (0.15 + 1.7 * f.current);
     this.flowX = Math.cos(ca) * cs;
     this.flowY = Math.sin(ca) * cs;
+    // the light on the sand churns faster with faster, bigger, stormier waves
+    const wv = 0.25 + 0.75 * f.mixWaves;
+    this.caus.step(dt * (0.6 + 1.0 * f.waveSpeed) * (0.75 + 0.45 * I + 0.3 * storm) * (0.4 + 0.6 * wv) * (0.85 + 0.3 * f.swell));
 
     for (const e of f.events) this.react(e, f);
 
@@ -481,7 +471,7 @@ export class Scene implements Surface {
 
   /** The per-pixel pass: refraction, caustics, light, dithered palette colour, foam. */
   private water(f: Frame): void {
-    const { W, H, px, sand, depth, crest, caus, blot, foamAt, cu, cv, cu2, cv2 } = this;
+    const { W, H, px, sand, depth, crest, causLUT: LUT, blot, foamAt, cu, cv, cu2, cv2 } = this;
     const pal = f.pal;
     const ramp = Uint32Array.from(pal.ramp.map(pack));
     const top = ramp.length - 1;
@@ -494,7 +484,7 @@ export class Scene implements Surface {
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.42 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain);
+    const causAmt = pal.caustics * 0.4 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1.2, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.9 * flash);
     const lift = 0.22 * flash;                            // lightning lifts even the darkest water
@@ -510,8 +500,25 @@ export class Scene implements Surface {
     const glint = pal.caustics > 0.3 && I < 0.85 && f.mixWaves > 0.1;
     const slot = Math.floor(f.t * 6);
     const spd = 0.6 + 0.8 * f.waveSpeed;
-    const c1x = Math.floor(f.t * 3.1 * spd), c1y = Math.floor(f.t * 1.7 * spd);
-    const c2x = Math.floor(-f.t * 2.3 * spd), c2y = Math.floor(f.t * 2.9 * spd);
+    const b1x = Math.floor(f.t * 3.1 * spd), b2y = Math.floor(f.t * 2.9 * spd);  // the foam's breakup drifts
+    // Caustics travel with the waves (each net with one wave train) while
+    // they change shape by themselves (see caustics.ts).
+    const cs = 240 / this.U, TWO_PI = Math.PI * 2;
+    const tr0 = (f.phase * WAVES[0].mul * WAVES[0].len * this.U / TWO_PI) * 0.3 * cs;
+    const tr1 = (f.phase * WAVES[1].mul * WAVES[1].len * this.U / TWO_PI) * 0.3 * cs * 0.72;
+    // (looking up further back along the way the waves travel moves the light forward with them)
+    const c1x = -Math.floor(tr0 * Math.cos(WAVES[0].dir)), c1y = -Math.floor(tr0 * Math.sin(WAVES[0].dir));
+    const c2x = -Math.floor(tr1 * Math.cos(WAVES[1].dir)), c2y = -Math.floor(tr1 * Math.sin(WAVES[1].dir));
+    const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
+    // under a crest the light is gathered: lines brighter and sharper; in a trough, wider and dimmer
+    const fk = (0.3 + 0.35 * f.swell) * wv;
+    const rowA = new Int32Array(8), rowB = new Int32Array(8);
+    for (let q = 0; q < 8; q++) {
+      const w = this.causBase * (1.45 - 0.8 * ((q + 0.5) / 8));
+      const j = (w: number) => Math.max(0, Math.min(CW - 1, Math.round(Math.log(w / 0.9) / Math.log(1.1)))) << 8;
+      rowA[q] = j(w);
+      rowB[q] = j(w * 0.72);
+    }
     const [k0, k1, k2] = this.k;
     const [S0, S1, S2] = this.colS, [C0, C1, C2] = this.colC;
     const [RS0, RS1, RS2] = this.rowS, [RC0, RC1, RC2] = this.rowC;
@@ -542,10 +549,18 @@ export class Scene implements Surface {
         if (sy < 0) sy = 0; else if (sy >= H) sy = H - 1;
         const j = sy * W + sx;
         const d = depth[j];
-        // caustics: two nets of light, drifting differently and bent by the waves
-        const a1 = caus[((v1 + oy * 2) & 127) << 7 | ((cu[x] + c1x + ox * 2) & 127)];
-        const a2 = caus[((v2 - ox) & 127) << 7 | ((cu2[x] + c2x + oy) & 127)];
-        const c = a1 > a2 ? a1 : a2;
+        // caustics: the net, bent by the waves, blended from one step of its
+        // change to the next; and a fainter, bigger copy of it turned on its
+        // side (it reads as a second net), so the light flares where they cross
+        const i1 = ((v1 + oy * 2) & 127) << 7 | ((cu[x] + c1x + ox * 2) & 127);
+        const i2 = ((cu2[x] + c2x + oy) & 127) << 7 | ((v2 - ox) & 127);
+        const q1 = (CA[i1] * fa + CB[i1] * fb) >> 8;
+        const q2 = (CA[i2] * fa + CB[i2] * fb) >> 8;
+        let fo = 0.5 + (0.5 * s0 + 0.35 * s1 + 0.2 * s2) * fk;
+        if (fo < 0) fo = 0; else if (fo > 0.999) fo = 0.999;
+        const fq = (fo * 8) | 0;
+        const a1 = LUT[rowA[fq] | q1], a2 = LUT[rowB[fq] | q2];
+        const c = (a1 + 0.4 * a2) * (0.4 + 1.2 * fo);
         let L = sand[j] * (1 - d * 0.5) + c * causAmt * (1 - d * 0.6) + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
         L = (L + (0.36 - L) * murk) * light + lift;
         const bay = BAYER[by | (x & 3)];
@@ -566,7 +581,7 @@ export class Scene implements Surface {
           const d1 = 0.3 * s2 + 0.15 * s0, q1 = d1 * d1;
           const e1 = band1 > 0 ? 1 - (s1 * (1 - q1 * 0.5) + c1 * d1 * (1 - q1 / 6)) : 9;
           if (e0 < band0 * 2.2 || e1 < band1 * 2.2) {
-            const bw = blot[((y + (c2y >> 1)) & 127) << 7 | ((x - (c1x >> 1)) & 127)] * 1.9 - gaps;
+            const bw = blot[((y + (b2y >> 1)) & 127) << 7 | ((x - (b1x >> 1)) & 127)] * 1.9 - gaps;
             if (bw > 0) {
               const e = Math.min(e0 / band0, e1 / band1);
               if (e < bw * bw || (e < bw * bw * 2.2 && bay < 0.3)) foamAt[foamN++] = i;
