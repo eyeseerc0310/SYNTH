@@ -1,9 +1,9 @@
 {
-  "name": "orbit-groovebox",
+  "name": "ecosynth",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A touch-first synth, drum machine and 8-track loop sequencer for the browser.",
+  "description": "Generated pixel-art places with live ambient sound, in the browser.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

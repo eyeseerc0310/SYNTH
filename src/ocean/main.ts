@@ -20,7 +20,7 @@ import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
 import { PW, PH, paintPreviews, type Look } from './previews';
-import { pix } from '../ui/pix';
+import { pix } from '../shared/pix';
 
 // ---------- settings ----------
 type PixelSize = 'chunky' | 'medium' | 'fine';
@@ -123,7 +123,7 @@ const ICON = {
   panel: pix(['XXXXXXX', 'X...X.X', 'X...X.X', 'X...X.X', 'X...X.X', 'XXXXXXX']),
   moon: pix(['..XXX..', '.XX....', 'XX.....', 'XX.....', 'XX.....', '.XX....', '..XXX..']),
 };
-$('back').innerHTML = `${ICON.back}<span>SYNTH</span>`;
+$('back').innerHTML = `${ICON.back}<span>BACK</span>`;
 $('pin').innerHTML = ICON.pin;
 $('hide').innerHTML = ICON.hide;
 $('open').innerHTML = ICON.panel;

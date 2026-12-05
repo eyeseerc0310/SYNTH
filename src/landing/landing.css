@@ -1,0 +1,6 @@
+/* landing.css — the front page (placeholder until the sky and the cards arrive). */
+html, body { margin: 0; height: 100%; }
+body.landing { background: #7fb6d6; color: #fbf1d4; font-family: "Silkscreen", ui-monospace, monospace; display: grid; place-items: center; }
+.l-main { text-align: center; }
+.l-title { font-size: 28px; font-weight: 400; letter-spacing: .12em; margin: 0 0 24px; }
+.l-link { color: inherit; font-size: 16px; letter-spacing: .1em; }

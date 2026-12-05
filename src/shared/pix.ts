@@ -1,4 +1,4 @@
-// pix.ts — tiny pixel-art icons drawn from text. Each character is one pixel:
+// pix.ts — tiny pixel-art icons drawn from text (shared by the pages). Each character is one pixel:
 // '.' is empty, any other character is filled (its look comes from `fills`).
 // Neighbouring pixels in a row are merged into one rectangle.
 
@@ -19,14 +19,3 @@ export function pix(rows: string[], fills: Record<string, string> = {}): string 
   });
   return `<svg viewBox="0 0 ${w} ${rows.length}" width="${w * 2}" height="${rows.length * 2}" shape-rendering="crispEdges" aria-hidden="true">${body}</svg>`;
 }
-
-/** The little fish that leads to the ocean. */
-export const FISH = pix([
-  '.....+++....',
-  'X..XXXXXXX..',
-  'XX.XXXXXX.X.',
-  '.XXXXXXXXXXX',
-  'XX.XXXXXXXX.',
-  'X..XXXXXXX..',
-  '.....+++....',
-], { '+': 'fill="currentColor" fill-opacity=".6"' });
