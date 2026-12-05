@@ -195,8 +195,8 @@ export function choice<T extends string | number>(
   return { el: row, refresh, note: (text: string) => { if (out.textContent !== text) out.textContent = text; } };
 }
 
-/** Tabs: a row of buttons, each showing one pane. */
-export function tabs<T extends string>(names: { value: T; text: string }[], get: () => T, set: (v: T) => void): { bar: HTMLElement; panes: Record<T, HTMLElement>; refresh(): void } {
+/** Tabs: a row of buttons, each showing one pane. With icons, only the open tab shows its name. */
+export function tabs<T extends string>(names: { value: T; text: string; icon?: string }[], get: () => T, set: (v: T) => void): { bar: HTMLElement; panes: Record<T, HTMLElement>; refresh(): void } {
   const bar = document.createElement('div');
   bar.className = 'o-tabs';
   bar.setAttribute('role', 'tablist');
@@ -204,7 +204,11 @@ export function tabs<T extends string>(names: { value: T; text: string }[], get:
   const buttons = names.map(n => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = n.text;
+    if (n.icon) {
+      b.innerHTML = `${n.icon}<span class="o-tab-name">${n.text}</span>`;
+      b.setAttribute('aria-label', n.text);
+      b.title = n.text;
+    } else b.textContent = n.text;
     b.id = `o-tab-${n.value}`;
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-controls', `o-pane-${n.value}`);
