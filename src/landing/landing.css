@@ -1,5 +1,8 @@
 /* landing.css — the front page: a full-window pixel sky, the title over it,
-   and a mute button. (Colours, font and the pixel button: shared/pixel.css.) */
+   the place cards, a mute button, and SHALLOWS when we dive down to it.
+   (Colours, font and the pixel button: shared/pixel.css.)
+   Back to front: the sky (z 0), the title and cards (1), SHALLOWS (2), the
+   nearest clouds and the fog (3), the mute button (4). */
 
 @import '../shared/pixel.css';
 
@@ -21,11 +24,14 @@ body.landing {
   opacity: 0;
   transition: opacity 1.8s var(--o-ease);
 }
-.l-near { pointer-events: none; }
+.l-canvas { z-index: 0; }
+.l-near { z-index: 3; pointer-events: none; }
 body.lit .l-canvas { opacity: 1; }
+body.instant .l-canvas { transition: none; }   /* back from SHALLOWS' own page: already in the fog */
+body.at-sea .l-canvas, body.at-sea .l-mute, body.at-sea .l-main { visibility: hidden; }
 
 /* ---------- the title ---------- */
-.l-main { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.l-main { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
 /* the pixel font is sharp at multiples of 8 px */
 .l-title {
   margin: 0; font-size: 32px; font-weight: 400; letter-spacing: 4px;
@@ -123,9 +129,21 @@ body.lit .l-canvas { opacity: 1; }
 }
 @media (min-width: 1100px) and (min-height: 760px) { .l-label, .l-soon { font-size: 24px; } }
 
+/* choosing a place: the others fade; the chosen card swells away as we fall */
+body.leaving .l-places .l-card:not(.chosen) { opacity: 0; transition: opacity .45s var(--o-ease) 0s; }
+.l-card.chosen { animation: none; pointer-events: none; }
+.l-card.chosen .l-lift { animation: l-swell 1s cubic-bezier(.5, 0, .75, .3) forwards; }
+@keyframes l-swell { to { transform: scale(2.4); opacity: 0; } }
+
+/* ---------- SHALLOWS, dived down to ---------- */
+.l-ocean { position: fixed; inset: 0; z-index: 2; visibility: hidden; transform-origin: 50% 50%; }
+.l-ocean.on { visibility: visible; }
+/* its bar and panel wait until we've landed */
+.l-ocean.arriving .o-bar, .l-ocean.arriving .o-panel, .l-ocean.arriving .o-float, .l-ocean.arriving .o-edge { opacity: 0; pointer-events: none; }
+
 /* ---------- sound on / off ---------- */
 .l-mute {
-  position: fixed;
+  position: fixed; z-index: 4;
   top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
   opacity: 0; transition: opacity 1s var(--o-ease) 1.5s, transform .12s var(--o-ease), box-shadow .12s var(--o-ease), background .2s var(--o-ease);
 }
@@ -137,4 +155,6 @@ body.lit .l-mute { opacity: 1; }
   .l-soon { animation: none; opacity: .85; }
   .l-card.soon.wobble .l-lift { animation: none; }
   .l-card:not(.soon):hover .l-lift, .l-card:not(.soon):focus-visible .l-lift { transform: none; }
+  .l-card.chosen .l-lift { animation: l-fade .5s ease-out forwards; }
+  @keyframes l-fade { to { opacity: 0; } }
 }

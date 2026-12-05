@@ -1,7 +1,8 @@
 // sound.ts (landing) — a soft wind and, now and then, a bird's chirp, made
 // with Web Audio (no audio files). Nothing plays until the first click, tap
 // or key press; the mute button silences it (and is remembered). In a
-// background tab the sound stops.
+// background tab the sound stops. Diving through the clouds the wind rushes,
+// then gives way to the sea's sound; rising back, it returns.
 
 import { unlockAudio } from '../shared/audio';
 
@@ -15,6 +16,7 @@ export class SkySound {
   private band!: BiquadFilterNode;
   private nextChirp = 0;
   private gustLevel = 0;
+  private level = 1;      // 1 as normal; more while the wind rushes past; 0 while the sea plays
 
   constructor() {
     try { this.muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage blocked */ }
@@ -49,20 +51,30 @@ export class SkySound {
     this.wind.gain.value = 0.5;
     src.connect(this.band).connect(low).connect(this.wind).connect(this.out);
     src.start(t);
-    this.out.gain.setTargetAtTime(this.muted ? 0 : 0.5, t + 0.05, 1.5);
+    this.out.gain.setTargetAtTime(this.muted ? 0 : 0.5 * this.level, t + 0.05, 1.5);
     this.nextChirp = t + 3 + Math.random() * 5;
   }
 
-  /** Each frame: let the wind wander and gust; a chirp now and then where the birds are. */
-  update(t: number, gust: number, birdAt: number | null): void {
+  /** How loud overall (1 as normal), gliding over about 3 × `tc` seconds. */
+  setLevel(v: number, tc: number): void {
+    this.level = v;
+    if (this.ctx && !this.muted) this.out.gain.setTargetAtTime(0.5 * v, this.ctx.currentTime, tc);
+  }
+
+  /**
+   * Each frame: let the wind wander and gust; a chirp now and then where the
+   * birds are. `rush` (0–1): falling or rising through the clouds, the wind
+   * roars higher and louder.
+   */
+  update(t: number, gust: number, birdAt: number | null, rush = 0): void {
     const ctx = this.ctx;
     if (!ctx || this.muted || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     this.gustLevel += (Math.min(1, Math.abs(gust) / 40) - this.gustLevel) * 0.05;
     const swell = 0.5 + 0.25 * Math.sin(t * 0.13) + 0.15 * Math.sin(t * 0.31 + 1);
-    this.wind.gain.setTargetAtTime(0.35 + 0.35 * swell + 0.6 * this.gustLevel, now, 0.4);
-    this.band.frequency.setTargetAtTime(300 + 260 * swell + 500 * this.gustLevel, now, 0.5);
-    if (now > this.nextChirp) {
+    this.wind.gain.setTargetAtTime(0.35 + 0.35 * swell + 0.6 * this.gustLevel + 1.4 * rush, now, rush ? 0.15 : 0.4);
+    this.band.frequency.setTargetAtTime(300 + 260 * swell + 500 * this.gustLevel + 900 * rush, now, rush ? 0.15 : 0.5);
+    if (rush < 0.1 && this.level > 0.5 && now > this.nextChirp) {
       if (birdAt !== null) this.chirp(now, birdAt);
       this.nextChirp = now + 5 + Math.random() * 12;
     }
@@ -95,7 +107,7 @@ export class SkySound {
     try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch { /* storage blocked */ }
     if (!this.ctx) return;
     if (!m) void this.ctx.resume();
-    this.out.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.25);
+    this.out.gain.setTargetAtTime(m ? 0 : 0.5 * this.level, this.ctx.currentTime, 0.25);
   }
 
   /** Background tab: stop; back: carry on (unless muted). */

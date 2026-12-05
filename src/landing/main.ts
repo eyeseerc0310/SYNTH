@@ -11,6 +11,18 @@
 // at or focused, the card lifts and its sea quickens. The place still to come
 // shows drifting fog (fog.ts) and only wobbles when pressed.
 //
+// THE DIVE. Choosing SHALLOWS: the other card fades, the chosen one swells
+// away, and we fall: the clouds grow and rush up past us (the near ones
+// faster), the birds whip by, the wind roars, and white fog closes over
+// everything. Under the fog SHALLOWS is put in place on this same page (the
+// click that chose it is what lets its sound start: browsers only allow sound
+// to begin from a press), then the fog clears as we come down onto the reef,
+// slowing to a soft landing; the wind gives way to the sea's sound. The
+// address becomes ocean.html, so the browser's Back rises back up: the sea's
+// sound fades, the sea falls away into fog, we come up through the clouds and
+// the cards come back. SHALLOWS' own Back button does the same. With reduced
+// motion it's a plain crossfade through the fog both ways.
+//
 // TOUCH. Moving the mouse (or tilting a phone) shifts the cloud depths a
 // little against each other. Birds veer away from the cursor. A click or
 // tap on the sky makes a soft puff and scatters the birds nearby; dragging
@@ -30,6 +42,9 @@ import { SkySound } from './sound';
 import { buildCards } from './places';
 import { ReefPreview } from './preview';
 import { Fog } from './fog';
+import { unlockAudio } from '../shared/audio';
+import { BAYER } from '../ocean/noise';
+import type { OceanHandle } from '../ocean/main';
 
 // The synth that used to live here kept its settings under "orbit.*": clear them out once.
 try {
@@ -94,6 +109,7 @@ const toSky = (e: PointerEvent) => [(e.clientX / window.innerWidth) * W, (e.clie
 const onPage = (e: Event) => !(e.target as HTMLElement).closest('button, a, [role="button"]');
 
 window.addEventListener('pointermove', e => {
+  if (mode !== 'sky') return;
   if (e.pointerType === 'mouse') { aim.x = (e.clientX / window.innerWidth) * 2 - 1; aim.y = (e.clientY / window.innerHeight) * 2 - 1; }
   [cursor.x, cursor.y] = toSky(e);
   cursor.on = e.pointerType === 'mouse' || e.buttons > 0;
@@ -107,8 +123,9 @@ window.addEventListener('pointermove', e => {
 document.addEventListener('pointerleave', () => { cursor.on = false; });
 let drag: { id: number; x: number; t: number } | null = null;
 window.addEventListener('pointerdown', e => {
+  if (mode === 'sea') return;
   wake();
-  if (!onPage(e)) return;
+  if (mode !== 'sky' || !onPage(e)) return;
   const [x, y] = toSky(e);
   cursor.x = x; cursor.y = y; cursor.on = true;
   clouds.puff(x, y);
@@ -118,7 +135,7 @@ window.addEventListener('pointerdown', e => {
 const letGo = (e: PointerEvent) => { if (drag?.id === e.pointerId) drag = null; if (e.pointerType !== 'mouse') cursor.on = false; };
 window.addEventListener('pointerup', letGo);
 window.addEventListener('pointercancel', letGo);
-window.addEventListener('keydown', () => wake());
+window.addEventListener('keydown', () => { if (mode !== 'sea') wake(); });
 
 // a phone's tilt leans the view too (iPhone asks first, on the first tap)
 let tiltBase: { b: number; g: number } | null = null;
@@ -159,11 +176,19 @@ showMute();
 // ---------- the opening ----------
 // draw a first frame, then fade the sky in; the title follows, then leaves
 const title = $('title'), places = $('places');
-requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add('lit')));
 const showCards = () => { places.classList.add('in'); places.inert = false; };
-let seen = false;
-try { seen = sessionStorage.getItem('ecosynth.seen') === '1'; sessionStorage.setItem('ecosynth.seen', '1'); } catch { /* storage blocked */ }
-if (seen) { title.hidden = true; setTimeout(showCards, 900); }
+// back from SHALLOWS opened on its own page: we come up out of the fog
+let risen = false, seen = false;
+try {
+  risen = sessionStorage.getItem('ecosynth.rise') === '1';
+  sessionStorage.removeItem('ecosynth.rise');
+  seen = sessionStorage.getItem('ecosynth.seen') === '1';
+  sessionStorage.setItem('ecosynth.seen', '1');
+} catch { /* storage blocked */ }
+if (risen) body.classList.add('lit', 'instant');
+else requestAnimationFrame(() => requestAnimationFrame(() => body.classList.add('lit')));
+if (risen) title.hidden = true;
+else if (seen) { title.hidden = true; setTimeout(showCards, 900); }
 else {
   setTimeout(() => title.classList.add('in'), 1300);
   setTimeout(() => title.classList.add('out'), 4800);
@@ -183,8 +208,9 @@ for (const { place, card, canvas } of buildCards(places)) {
     card.addEventListener('focus', quick(true));
     card.addEventListener('blur', quick(false));
   } else pictures.push(new Fog(canvas));
-  card.addEventListener('click', () => {
-    if (place.href) { go(place.href); return; }
+  card.addEventListener('click', e => {
+    if (place.id === 'shallows') { dive(card, e.detail === 0); return; }
+    if (place.href) { location.href = place.href; return; }
     // not open yet: a little wobble (begun afresh on each press)
     card.classList.remove('wobble');
     void card.offsetWidth;
@@ -192,8 +218,148 @@ for (const { place, card, canvas } of buildCards(places)) {
   });
   card.addEventListener('animationend', e => { if (e.animationName === 'l-wobble') card.classList.remove('wobble'); });
 }
-/** Go to a place. (For now an ordinary page change; the dive comes next.) */
-function go(href: string): void { location.href = href; }
+const shallowsCard = places.querySelector<HTMLButtonElement>('[data-place="shallows"]')!;
+
+// ---------- the dive, and rising back ----------
+type Mode = 'sky' | 'diving' | 'sea' | 'rising';
+let mode: Mode = 'sky';
+/** Where the browser's history says we should be (Back and Forward can change it mid-way). */
+let want: 'sky' | 'sea' = 'sky';
+const wanted = () => want;   // (read afresh after a wait: Back may have changed it)
+/** How far down through the clouds (0–1), and how much white fog covers the screen (0–1). */
+const cam = { k: 0, fog: 0 };
+interface Tween { key: keyof typeof cam; to: number; dur: number; ease: (x: number) => number; t: number; from: number }
+let tweens: Tween[] = [];
+function tween(key: keyof typeof cam, to: number, dur: number, ease: (x: number) => number, delay = 0): void {
+  tweens = tweens.filter(w => w.key !== key);
+  tweens.push({ key, to, dur, ease, t: -delay, from: NaN });
+}
+const inCubic = (x: number) => x * x * x, outCubic = (x: number) => 1 - (1 - x) ** 3;
+const inOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const wait = (s: number) => new Promise<void>(r => setTimeout(r, s * 1000));
+const main = document.querySelector<HTMLElement>('.l-main')!;
+
+// SHALLOWS lives in its own part of the site; it's fetched once the cards are up
+// (so it's ready by the time anyone chooses it), and put in place under the fog.
+type OceanModule = typeof import('../ocean/main');
+let oceanMod: Promise<OceanModule> | null = null;
+const loadOcean = () => (oceanMod ??= import('../ocean/main'));
+let ocean: OceanHandle | null = null;
+const host = document.createElement('div');
+host.className = 'l-ocean';
+host.inert = true;
+front.before(host);
+/** SHALLOWS' bar and panel stay out of sight until we've landed, then fade in. */
+const OCEAN_UI = '.o-bar, .o-panel, .o-float, .o-edge';
+
+async function dive(card: HTMLElement, byKey: boolean, fromHistory = false): Promise<void> {
+  if (mode !== 'sky') return;
+  mode = 'diving';
+  want = 'sea';
+  // the press that chose SHALLOWS unlocks the sound (this has to happen now, inside it)
+  const ctx = unlockAudio();
+  if (!sound.started) sound.start();
+  const mod = loadOcean();
+  if (!fromHistory) history.pushState({ place: 'shallows' }, '', './ocean.html');
+  const still = reduced.matches;
+  body.classList.add('leaving');
+  card.classList.add('chosen');
+  places.inert = true;
+  if (still) tween('fog', 1, 0.6, inOut);
+  else {
+    tween('k', 1, 1.7, inCubic);
+    tween('fog', 1, 0.9, inOut, 0.75);
+  }
+  const ready = mod.catch(() => null);
+  await wait(still ? 0.65 : 1.7);
+  // under the fog: SHALLOWS in place, its sound starting as the wind dies away
+  const m = await ready;
+  if (!m) { location.href = './ocean.html'; return; }   // couldn't fetch it: go the plain way
+  host.classList.add('on', 'arriving');
+  if (!ocean) {
+    ocean = m.mountOcean(host, { embedded: true, onBack: () => { if (history.state?.place) history.back(); else void rise(); } });
+    ocean.enter();
+    ocean.begin(ctx);
+  } else ocean.enter();
+  sound.setLevel(0, 0.6);
+  reef?.pause(true);
+  const zoom = still
+    ? host.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out', fill: 'both' })
+    : host.animate([
+      { transform: 'scale(.3)', opacity: 0.4 },
+      { transform: 'scale(.62)', opacity: 1, offset: 0.3 },
+      { transform: 'scale(1.016)', offset: 0.84 },
+      { transform: 'scale(1)', opacity: 1 },
+    ], { duration: 2000, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
+  tween('fog', 0, still ? 0.6 : 1.4, outCubic, 0.1);
+  await zoom.finished.catch(() => {});
+  // landed: the sky rests underneath
+  host.classList.remove('arriving');
+  for (const el of host.querySelectorAll<HTMLElement>(OCEAN_UI)) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out' });
+  mode = 'sea';
+  cam.k = 0; cam.fog = 0; tweens = [];
+  body.classList.add('at-sea');
+  body.classList.remove('leaving');
+  card.classList.remove('chosen');
+  places.classList.remove('in');
+  main.inert = true;
+  muteBtn.inert = true;
+  if (byKey) host.querySelector<HTMLElement>('#back')?.focus();
+  if (wanted() === 'sky') void rise();
+}
+
+async function rise(): Promise<void> {
+  if (mode === 'diving') { want = 'sky'; return; }   // (rises once it has landed)
+  if (mode !== 'sea' && !(mode === 'sky' && risen)) return;
+  const fromPage = mode === 'sky';                   // back from SHALLOWS' own page: only the second half
+  mode = 'rising';
+  want = 'sky';
+  const still = reduced.matches;
+  const byKey = !!host.contains(document.activeElement) && document.activeElement !== document.body;
+  body.classList.remove('at-sea');
+  main.inert = false;
+  muteBtn.inert = false;
+  if (!fromPage && ocean) {
+    // the sea's sound fades and the sea falls away into the fog (its bar and panel go first)
+    host.classList.add('arriving');
+    cam.k = still ? 0 : 1; cam.fog = 0;
+    loop();
+    sound.setLevel(1, 0.5);
+    const leaving = ocean.leave();
+    const fall = still
+      ? host.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 700, fill: 'both' })
+      : host.animate([{ transform: 'scale(1)' }, { transform: 'scale(.45)' }], { duration: 1250, easing: 'cubic-bezier(.55, 0, .8, .45)', fill: 'both' });
+    tween('fog', 1, still ? 0.6 : 0.9, inOut, still ? 0 : 0.35);
+    await Promise.all([fall.finished.catch(() => {}), leaving, wait(still ? 0.65 : 1.25)]);
+    for (const a of host.getAnimations()) a.cancel();
+    host.classList.remove('on');
+    reef?.pause(false);
+  } else {
+    cam.k = still ? 0 : 1; cam.fog = 1;
+    loop();
+  }
+  // up through the clouds, out of the fog; the cards come back
+  if (!still) tween('k', 0, 1.9, outCubic);
+  tween('fog', 0, still ? 0.6 : 1.3, outCubic, 0.15);
+  await wait(still ? 0.4 : 0.9);
+  showCards();
+  if (byKey) shallowsCard.focus();
+  await wait(still ? 0.3 : 1.0);
+  mode = 'sky';
+  if (wanted() === 'sea') void dive(shallowsCard, false, true);
+}
+
+// Back and Forward
+window.addEventListener('popstate', () => {
+  want = history.state?.place ? 'sea' : 'sky';
+  if (want === 'sky' && mode === 'sea') void rise();
+  else if (want === 'sea' && mode === 'sky') void dive(shallowsCard, false, true);
+});
+// once the cards are up, fetch SHALLOWS in the background
+setTimeout(() => {
+  const idle = (window as Window & { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+  (idle ?? setTimeout)(() => { void loadOcean().catch(() => { oceanMod = null; }); });
+}, 7000);
 
 // ---------- the frame ----------
 let t = 0, last = performance.now(), lookT = 0;
@@ -211,41 +377,110 @@ function draw(dt: number): void {
   const tx = calm < 1 ? 0 : aim.x, ty = calm < 1 ? 0 : aim.y;
   lean.x += (tx - lean.x) * k; lean.y += (ty - lean.y) * k;
   const ox = -lean.x * PAR, oy = -lean.y * PAR * 0.6;
+  // the dive (or the rise): the clouds grow and slide up past us, and the fog
+  for (const w of tweens) {
+    w.t += dt;
+    if (w.t < 0) continue;
+    if (Number.isNaN(w.from)) w.from = cam[w.key];
+    const p = Math.min(1, w.t / w.dur);
+    cam[w.key] = w.from + (w.to - w.from) * w.ease(p);
+  }
+  tweens = tweens.filter(w => w.t < w.dur);
+  const dy = oy - cam.k * H * 2.4, zoom = 1 + cam.k * 1.8;
 
   for (const p of pictures) p.tick(dt);
   clouds.update(dt, t, calm);
   birds.update(dt, t, cursor);
   sky.step(t, lk, sun);
 
-  px.set(sky.bg);
-  sky.drawStars(px, t);
-  clouds.draw(px, 0, ox, oy);
-  birds.draw(px, false, lk.bird, lk.mid, ox, oy);
-  clouds.draw(px, 1, ox, oy);
-  clouds.draw(px, 2, ox, oy);
-  clouds.drawPuffs(px);
-  birds.draw(px, true, lk.bird, lk.mid, ox, oy);
-  gb.putImageData(img, 0, 0);
+  // while SHALLOWS is showing, it and the fog round it hide the sky completely:
+  // the sky rests (keeping its last picture) and only the fog is drawn over the sea
+  const seaOn = mode !== 'sky' && host.classList.contains('on');
+  if (!seaOn) {
+    px.set(sky.bg);
+    sky.drawStars(px, t);
+    clouds.draw(px, 0, ox, dy, zoom);
+    birds.draw(px, false, lk.bird, lk.mid, ox, dy, zoom);
+    clouds.draw(px, 1, ox, dy, zoom);
+    clouds.draw(px, 2, ox, dy, zoom);
+    clouds.drawPuffs(px);
+    birds.draw(px, true, lk.bird, lk.mid, ox, dy, zoom);
+    gb.putImageData(img, 0, 0);
+  }
 
   pxF.fill(0);
-  clouds.draw(pxF, 3, ox, oy);
+  if (!seaOn) clouds.draw(pxF, 3, ox, dy, zoom);
+  // while SHALLOWS is smaller than the screen (zooming in or away), the fog
+  // stays thick all round it: we see it only through an opening in the cloud
+  let open = 1;
+  if (seaOn) open = host.getBoundingClientRect().width / innerWidth;
+  if (cam.fog > 0.001 || open < 0.995) drawFog(cam.fog, open);
   gf.putImageData(imgF, 0, 0);
 
   const b = birds.any();
-  sound.update(t, clouds.gust, b ? (b.x / W) * 2 - 1 : null);
+  sound.update(t, clouds.gust, b ? (b.x / W) * 2 - 1 : null, mode === 'diving' || mode === 'rising' ? Math.sin(Math.PI * Math.min(1, cam.k)) : 0);
 }
 
-// up to 60 frames a second; in a background tab the browser stops this loop
+/**
+ * White fog over everything, thickening in an ordered dither (two tones, the
+ * thick part whitest). `open` < 1: SHALLOWS fills only that much of the
+ * screen, so the fog is thick outside it and thins towards the middle, in an
+ * opening that's round while small and squares up as it fills the screen.
+ */
+function drawFog(f: number, open = 1): void {
+  const c = lk.cloud[0], m = lk.cloud[1];
+  const pack = (r: number, g: number, b: number) => (0xff000000 | (b << 16) | (g << 8) | r) | 0;
+  const thick = pack((c[0] + 255) >> 1, (c[1] + 255) >> 1, (c[2] + 255) >> 1), thin = pack(m[0] | 0, m[1] | 0, m[2] | 0);
+  const hole = open < 0.995;
+  const hw = Math.max(1, open * W / 2), hh = Math.max(1, open * H / 2);
+  const band = 0.55 * (1 - open), round = 1 - open;
+  for (let y = 0; y < H; y++) {
+    const row = y * W, by = (y & 3) << 2;
+    const ey = Math.abs(y + 0.5 - H / 2) / hh;
+    for (let x = 0; x < W; x++) {
+      let g = f;
+      if (hole) {
+        const ex = Math.abs(x + 0.5 - W / 2) / hw;
+        const d = round * Math.sqrt(ex * ex + ey * ey) + (1 - round) * Math.max(ex, ey);
+        const e = d >= 1 ? 1 : d <= 1 - band ? 0 : (d - 1 + band) / band;
+        if (e > g) g = e;
+        if (g <= 0) continue;
+      }
+      const th = BAYER[by | (x & 3)];
+      if (g * 1.25 - 0.3 > th) pxF[row + x] = thick;
+      else if (g * 1.25 > th) pxF[row + x] = thin;
+    }
+  }
+}
+
+// up to 60 frames a second; in a background tab the browser stops this loop,
+// and while SHALLOWS is showing it rests
+let looping = false;
 function frame(now: number): void {
+  if (mode === 'sea') { looping = false; return; }
   requestAnimationFrame(frame);
   const dt = (now - last) / 1000;
   if (dt < 1 / 62) return;
   last = now;
   draw(Math.min(dt, 0.1));
 }
+function loop(): void {
+  if (looping) return;
+  looping = true;
+  last = performance.now();
+  requestAnimationFrame(frame);
+}
+if (risen) { cam.fog = 1; cam.k = reduced.matches ? 0 : 1; }
 draw(0);
-requestAnimationFrame(frame);
-document.addEventListener('visibilitychange', () => { sound.hidden(document.hidden); reef?.pause(document.hidden); last = performance.now(); });
+loop();
+if (risen) void rise();
+// a hidden tab: the sky's sound and the card's sea stop (SHALLOWS minds its own)
+document.addEventListener('visibilitychange', () => {
+  if (mode === 'sea') return;
+  sound.hidden(document.hidden);
+  reef?.pause(document.hidden);
+  last = performance.now();
+});
 
 // for testing from the browser console
-Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, reef, get W() { return W; }, get H() { return H; }, draw } });
+Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, reef, cam, get mode() { return mode; }, get ocean() { return ocean; }, get W() { return W; }, get H() { return H; }, draw } });

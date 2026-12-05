@@ -241,17 +241,39 @@ export class Clouds {
     }
   }
 
-  /** Draw one depth's clouds onto the frame (offset for parallax). */
-  draw(px: Int32Array, layer: number, ox: number, oy: number): void {
-    const W = this.W, H = this.H, z = LAYERS[layer].z;
+  /**
+   * Draw one depth's clouds onto the frame (offset for parallax). `zoom`
+   * (above 1 while diving through them) grows them from the middle of the
+   * screen, the nearer ones more.
+   */
+  draw(px: Int32Array, layer: number, ox: number, oy: number, zoom = 1): void {
+    const W = this.W, H = this.H, z = LAYERS[layer].z, s = 1 + (zoom - 1) * z;
     for (const c of this.clouds) {
       if (c.layer !== layer || !c.sw) continue;
       const x0 = Math.round(c.x + c.ox + ox * z), y0 = Math.round(c.y + c.oy + oy * z);
-      const xa = Math.max(0, -x0), xb = Math.min(c.sw, W - x0);
-      if (xa >= xb) continue;
-      for (let y = Math.max(0, -y0), ye = Math.min(c.sh, H - y0); y < ye; y++) {
-        const row = (y0 + y) * W + x0, srow = y * c.sw;
-        for (let x = xa; x < xb; x++) { const col = c.sprite[srow + x]; if (col !== 0) px[row + x] = col; }
+      if (s === 1) {
+        const xa = Math.max(0, -x0), xb = Math.min(c.sw, W - x0);
+        if (xa >= xb) continue;
+        for (let y = Math.max(0, -y0), ye = Math.min(c.sh, H - y0); y < ye; y++) {
+          const row = (y0 + y) * W + x0, srow = y * c.sw;
+          for (let x = xa; x < xb; x++) { const col = c.sprite[srow + x]; if (col !== 0) px[row + x] = col; }
+        }
+        continue;
+      }
+      // grown from the middle of the screen: each pixel on screen looks up its pixel on the sprite
+      const sx = W / 2 + (x0 - W / 2) * s, sy = H / 2 + (y0 - H / 2) * s;
+      const X0 = Math.max(0, Math.floor(sx)), X1 = Math.min(W, Math.ceil(sx + c.sw * s));
+      const Y0 = Math.max(0, Math.floor(sy)), Y1 = Math.min(H, Math.ceil(sy + c.sh * s));
+      for (let Y = Y0; Y < Y1; Y++) {
+        const v = Math.floor((Y + 0.5 - sy) / s);
+        if (v < 0 || v >= c.sh) continue;
+        const srow = v * c.sw, row = Y * W;
+        for (let X = X0; X < X1; X++) {
+          const u = Math.floor((X + 0.5 - sx) / s);
+          if (u < 0 || u >= c.sw) continue;
+          const col = c.sprite[srow + u];
+          if (col !== 0) px[row + X] = col;
+        }
       }
     }
   }

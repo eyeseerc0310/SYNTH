@@ -97,18 +97,18 @@ export class Birds {
     }
   }
 
-  /** Draw the near or the far birds onto the frame. */
-  draw(px: Int32Array, near: boolean, col: RGB, sky: RGB, ox: number, oy: number): void {
+  /** Draw the near or the far birds onto the frame (`zoom`: spread out from the middle while diving). */
+  draw(px: Int32Array, near: boolean, col: RGB, sky: RGB, ox: number, oy: number, zoom = 1): void {
     const W = this.W, H = this.H;
     const c = near ? col : [col[0] + (sky[0] - col[0]) * 0.4, col[1] + (sky[1] - col[1]) * 0.4, col[2] + (sky[2] - col[2]) * 0.4];
     const packed = (0xff000000 | ((c[2] | 0) << 16) | ((c[1] | 0) << 8) | (c[0] | 0)) | 0;
-    const z = near ? 0.8 : 0.45;
+    const z = near ? 0.8 : 0.45, s = 1 + (zoom - 1) * z;
     for (const f of this.flocks) {
       if (f.near !== near) continue;
       const shape = near ? BIG_C : SMALL_C, half = near ? 2 : 1;
       for (const b of f.birds) {
         const frame = b.flap > 0 ? FRAMES[Math.floor(b.ph) & 3] : 1;
-        const x0 = Math.round(b.x + ox * z) - half, y0 = Math.round(b.y + oy * z) - 1;
+        const x0 = Math.round(W / 2 + (b.x + ox * z - W / 2) * s) - half, y0 = Math.round(H / 2 + (b.y + oy * z - H / 2) * s) - 1;
         for (const [x, y] of shape[frame]) {
           const X = x0 + x, Y = y0 + y;
           if (X >= 0 && Y >= 0 && X < W && Y < H) px[Y * W + X] = packed;
