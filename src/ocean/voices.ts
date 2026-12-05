@@ -242,40 +242,48 @@ export function waveBreak(ctx: AC, dest: AudioNode, t: number, tc: number, size:
   out.p.pan.setValueAtTime(clampPan(pan), t);
   out.p.pan.linearRampToValueAtTime(clampPan(pan + (Math.random() < 0.5 ? -0.35 : 0.35)), tc + 4);
   const bright = 0.6 + 0.8 * tone;
-  // the body of the wave
+  // Every envelope starts at 0 and is set at the moment its sound starts. (A
+  // GainNode is at 1, full volume, until its first scheduled value: a sound
+  // started even a few milliseconds before that plays a loud burst. That was
+  // the "scratch" before each crash.)
+  const env = () => { const e = ctx.createGain(); e.gain.value = 0; return e; };
+  // the body of the wave: it swells and opens up as the wave rises, roars as
+  // it breaks (over a third of a second, not in a snap), then settles
+  const pre = Math.max(t + 0.05, tc - 0.3);
   const body = noiseSrc(ctx, pink, rnd(0.8, 1.15));
   const lp = filter(ctx, 'lowpass', 180, 0.6);
   lp.frequency.setValueAtTime(180, t);
-  lp.frequency.exponentialRampToValueAtTime(650 * bright, tc);
-  lp.frequency.exponentialRampToValueAtTime(2400 * bright * (0.6 + 0.4 * size), tc + 0.12);
-  lp.frequency.setTargetAtTime(380, tc + 0.15, 1.1);
-  const g = ctx.createGain();
+  lp.frequency.exponentialRampToValueAtTime(650 * bright, pre);
+  lp.frequency.setTargetAtTime(2000 * bright * (0.6 + 0.4 * size), pre, 0.16);
+  lp.frequency.setTargetAtTime(380, tc + 0.35, 1.1);
+  const g = env();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.3 * size, Math.max(t + 0.05, tc - 0.05));
-  g.gain.linearRampToValueAtTime(0.85 * size, tc + 0.1);
-  g.gain.setTargetAtTime(0, tc + 0.15, 0.7 + 0.9 * size);
+  g.gain.exponentialRampToValueAtTime(0.3 * size, pre);
+  g.gain.setTargetAtTime(0.85 * size, pre, 0.14);
+  g.gain.setTargetAtTime(0, tc + 0.35, 0.7 + 0.9 * size);
   body.connect(lp).connect(g).connect(out.g);
-  // the wash: foam fizzing as the water drains back
+  // the wash: foam fizzing in as the water spreads, then draining back
+  const ws = tc - 0.1;
   const wash = noiseSrc(ctx, pink, rnd(1.1, 1.4));
-  const hp = filter(ctx, 'highpass', 1400);
-  const lp2 = filter(ctx, 'lowpass', 4200 + 1500 * tone);
-  const g2 = ctx.createGain();
-  g2.gain.setValueAtTime(0, tc);
-  g2.gain.linearRampToValueAtTime(0.13 * size * (0.5 + tone), tc + 0.3);
-  g2.gain.setTargetAtTime(0, tc + 0.35, 1.3);
+  const hp = filter(ctx, 'highpass', 1200);
+  const lp2 = filter(ctx, 'lowpass', 3600 + 1400 * tone);
+  const g2 = env();
+  g2.gain.setValueAtTime(0, ws);
+  g2.gain.linearRampToValueAtTime(0.13 * size * (0.5 + tone), tc + 0.6);
+  g2.gain.setTargetAtTime(0, tc + 0.65, 1.3);
   wash.connect(hp).connect(lp2).connect(g2).connect(out.g);
   // the thump of the water landing
   const th = noiseSrc(ctx, brown, 1);
-  const lp3 = filter(ctx, 'lowpass', 220);
-  const g3 = ctx.createGain();
-  g3.gain.setValueAtTime(0, tc - 0.02);
-  g3.gain.linearRampToValueAtTime(0.7 * size, tc + 0.05);
-  g3.gain.setTargetAtTime(0, tc + 0.06, 0.35);
+  const lp3 = filter(ctx, 'lowpass', 200);
+  const g3 = env();
+  g3.gain.setValueAtTime(0, ws);
+  g3.gain.linearRampToValueAtTime(0.6 * size, tc + 0.1);
+  g3.gain.setTargetAtTime(0, tc + 0.12, 0.35);
   th.connect(lp3).connect(g3).connect(out.g);
   const end = tc + 7;
   body.start(t, Math.random() * 6);
-  wash.start(tc - 0.05, Math.random() * 6);
-  th.start(tc - 0.05, Math.random() * 6);
+  wash.start(ws, Math.random() * 6);
+  th.start(ws, Math.random() * 6);
   for (const s of [body, wash, th]) s.stop(end);
   out.done(body);
 }

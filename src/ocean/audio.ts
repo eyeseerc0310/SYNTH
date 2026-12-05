@@ -343,7 +343,9 @@ export class OceanAudio {
     if (a.waves < 0.02) return;
     const s = this.tide.swell(tc + this.offset);
     const size = half % 2 === 0 ? 0.55 + 0.45 * s : 0.25 + 0.35 * s; // every other wave is smaller
-    const rise = Math.max(0.3, Math.min(1.4 + size * 1.6, tc - now - 0.05));
+    // a wave needs time to build; one already about to break (just after Start) is skipped, not rushed
+    if (tc - now < 0.9) return;
+    const rise = Math.min(1.4 + size * 1.6, tc - now - 0.05);
     const pan = rnd(-0.8, 0.8);
     V.waveBreak(this.ctx!, this.bus.waves, tc - rise, tc, size, pan, this.p.noiseTone, this.buf.pink, this.buf.brown);
     this.emit('wave', tc, 0, size, pan);
