@@ -108,7 +108,7 @@ export class Sky {
     const { W, H, lk, sun, next } = this;
     const sx = sun.x * W, sy = sun.y * H, R = Math.max(W, H);
     const glowR = (0.18 + 0.45 * lk.glow) * R, rays = lk.rays * (sun.moon ? 0 : 0.5 + 0.5 * sun.up), rot = this.t * 0.01;
-    const discR = sun.moon ? 3.2 : 5.2, glowA = sun.moon ? 0.15 : 0.55 * lk.glow + 0.15;
+    const discR = sun.moon ? 4.4 : 7.6, glowA = sun.moon ? 0.15 : 0.55 * lk.glow + 0.15;
     const NB = Math.max(8, Math.round(H / 11));   // bands down the sky, each about 11 pixels tall
     for (let y = y0; y < y1; y++) {
       for (let x = 0; x < W; x++) {
@@ -129,7 +129,7 @@ export class Sky {
         k = ki * 0.07;
         // the disc itself, with a ring of light round it
         if (d < discR) k = 1;
-        else if (d < discR + 1.2) k = Math.max(k, 0.7);
+        else if (d < discR + 1.6) k = Math.max(k, 0.7);
         let r = base[0], g = base[1], b = base[2];
         if (k > 0) { r += (lk.sun[0] - r) * k; g += (lk.sun[1] - g) * k; b += (lk.sun[2] - b) * k; }
         next[y * W + x] = pack(r | 0, g | 0, b | 0);

@@ -11,7 +11,13 @@
 // so every clump's bright crest lies against the shaded underside of the one
 // behind it: tier on tier of layered cloud. The scallops swell and settle
 // slowly, and the clouds are drawn afresh in turn, so they change shape as
-// they go. Clicking makes a soft puff; dragging blows them along a little.
+// they go. Clouds come in kinds: towering heaps, long low ones, small round
+// puffs and plain ones, each at its own size. Clicking makes a soft puff;
+// dragging blows them along a little.
+//
+// Each depth moves as one (its own drift, plus the parallax): its clouds sit
+// on whole pixels, and draw() hands back the part of a pixel left over, so
+// each depth's canvas can be slid by it and they glide rather than step.
 
 import { rng } from '../ocean/noise';
 import type { RGB, SkyLook } from './sky';
@@ -52,8 +58,12 @@ export class Clouds {
   bits: Bit[] = [];
   /** Extra wind from dragging (pixels a second at the nearest depth); it dies away. */
   gust = 0;
+  /** … and the wind the clouds feel: it follows the gust smoothly. */
+  private wind = 0;
+  /** How far each depth has drifted (clouds' x are from here). */
+  private off = LAYERS.map(() => 0);
   private W = 0; private H = 0;
-  private r = rng(21);
+  private r = rng((Date.now() % 100000) + 1);   // a different sky each visit
   private turn = 0;
   private t = 0;
   private tones: Int32Array[] = [];   // per layer: lit, body, shade, underside (hazed toward the sky)
@@ -65,13 +75,14 @@ export class Clouds {
     this.W = W; this.H = H;
     // a new shape of screen: lay the clouds out afresh (their heights depend on it)
     if (!first) this.clouds = [];
+    this.off = LAYERS.map(() => 0);
     LAYERS.forEach((L, li) => {
       const n = L.count + (L.wisps ?? 0);
       let x = -20 - this.r() * 30;
       for (let i = 0; i < n; i++) {
         const c = this.make(li, 0, i >= L.count);
-        if (BANKED(li)) { c.x = x; x += c.w * (0.55 + this.r() * 0.2); }
-        else c.x = this.r() * (W + 60) - 30;
+        if (BANKED(li)) { c.x = Math.round(x); x += c.w * (0.55 + this.r() * 0.2); }
+        else c.x = Math.round(this.r() * (W + 60) - 30);
         this.clouds.push(c);
       }
     });
@@ -90,7 +101,7 @@ export class Clouds {
     const c: Cloud = { layer, x, y: 0, w: 0, h: 0, clumps: [], dashes: null, sprite: new Int32Array(0), sw: 0, sh: 0, ox: 0, oy: 0 };
     if (wisp) {
       // a thin streak: a few broken lines, the top one brightest
-      c.w = 30 + r() * 50; c.h = 3; c.y = H * (0.04 + r() * 0.3);
+      c.w = 24 + r() * 70; c.h = 3; c.y = Math.round(H * (0.04 + r() * 0.3));
       c.dashes = [];
       for (let row = 0; row < 3; row++) {
         let px = row * (2 + r() * 6);
@@ -103,18 +114,31 @@ export class Clouds {
       }
       return c;
     }
+    // its kind: a towering heap, a long low cloud, a small round puff, or a plain one
+    // (the bank is plain or heaped, so it stays joined up)
+    const roll = r();
+    const kind = !L.flat ? (roll < 0.45 ? 'heap' : 'plain')
+      : roll < 0.22 ? 'heap' : roll < 0.44 ? 'long' : roll < 0.62 ? 'puff' : 'plain';
+    const KW = { heap: 0.85, long: 1.5, puff: 0.5, plain: 1 }[kind], KH = { heap: 1.45, long: 0.7, puff: 0.85, plain: 1 }[kind];
     // on a narrow screen the clouds are narrower (the clumps keep their size)
     const ws = Math.min(1, this.W / 200);
-    const w = (L.w[0] + r() * (L.w[1] - L.w[0])) * ws, h = L.h[0] + r() * (L.h[1] - L.h[0]);
+    const w = (L.w[0] + r() * (L.w[1] - L.w[0])) * ws * KW, h = (L.h[0] + r() * (L.h[1] - L.h[0])) * KH;
     c.w = w; c.h = h;
     c.y = H * (L.band[0] + r() * (L.band[1] - L.band[0]));
     if (L.flat) c.y -= h; // the band says where its base sits
-    const R = L.r;
-    // the outline: a dome with a tower or two heaped on it, rounded underneath
-    const towers = Array.from({ length: 1 + Math.floor(r() * 2) }, () => ({ u: 0.15 + r() * 0.7, s: 0.1 + r() * 0.12, a: 0.25 + r() * 0.4 }));
+    c.y = Math.round(c.y);
+    // the clumps' size varies a little from cloud to cloud too
+    const R = L.r * (kind === 'puff' ? 0.8 : 0.85 + r() * 0.35);
+    // the outline: a dome with towers heaped on it (more on a heap, none on a long
+    // cloud), rounded underneath
+    const nT = kind === 'long' ? Math.floor(r() * 2) : kind === 'heap' ? 2 + Math.floor(r() * 2) : kind === 'puff' ? 0 : 1 + Math.floor(r() * 2);
+    const towers = Array.from({ length: nT }, () => ({
+      u: 0.15 + r() * 0.7, s: (kind === 'long' ? 0.06 : 0.1) + r() * 0.12, a: (kind === 'heap' ? 0.35 : kind === 'long' ? 0.15 : 0.25) + r() * 0.4,
+    }));
+    const dome = kind === 'puff' ? 0.75 : kind === 'long' ? 0.5 : 0.45, pw = kind === 'long' ? 0.35 : 0.7;
     const top = (u: number) => {
       // (the bank's ends stay full, so its clouds join up)
-      let k = (L.flat ? 0 : 0.35) + (L.flat ? 0.45 : 0.3) * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.7);
+      let k = (L.flat ? 0 : 0.35) + (L.flat ? dome : 0.3) * Math.pow(Math.max(0, Math.sin(Math.PI * u)), pw);
       for (const T of towers) k += T.a * Math.exp(-(((u - T.u) / T.s) ** 2));
       return h * (1 - Math.min(1, k));
     };
@@ -133,6 +157,8 @@ export class Clouds {
         c.clumps.push(this.clump(x + (r() - 0.5) * R * 1.5, Math.min(base, by), cw, ch, R));
       }
     }
+    // (one too thin for its clumps still gets one, in the middle)
+    if (!c.clumps.length) c.clumps.push(this.clump(w / 2, Math.round(h), Math.max(R * 4, w * 0.6), h * 0.8, R));
     // back to front: highest first, so each clump lies over the one behind
     c.clumps.sort((a, b) => a.base - b.base);
     return c;
@@ -208,10 +234,10 @@ export class Clouds {
     const W = this.W;
     this.t = t;
     this.gust *= Math.exp(-dt / 1.6);
+    this.wind += (this.gust - this.wind) * (1 - Math.exp(-dt / 0.35));
+    LAYERS.forEach((L, li) => { this.off[li] += (L.speed * calm + this.wind * L.z) * dt; });
     for (const c of this.clouds) {
-      const L = LAYERS[c.layer];
-      c.x += (L.speed * calm * (c.dashes ? 1.3 : 1) + this.gust * L.z) * dt;
-      const left = c.x + (c.sw ? c.ox : 0), right = left + (c.sw || c.w);
+      const left = c.x + this.off[c.layer] + (c.sw ? c.ox : 0), right = left + (c.sw || c.w);
       if (left > W + 30) this.respawn(c, -1);
       else if (right < -80) this.respawn(c, 1);
       if (!c.sw) this.paint(c);
@@ -223,13 +249,14 @@ export class Clouds {
 
   /** A cloud that has left by one side comes back in by the other as a new one. */
   private respawn(c: Cloud, side: -1 | 1): void {
-    const n = this.make(c.layer, 0, !!c.dashes);
+    const n = this.make(c.layer, 0, !!c.dashes), off = this.off[c.layer];
     if (BANKED(c.layer)) {
       // tuck in beside the cloud at that end of the bank, so the bank has no gaps
       const kin = this.clouds.filter(o => o !== c && o.layer === c.layer);
-      if (side < 0) n.x = Math.min(this.W, ...kin.map(o => o.x)) - n.w * (0.55 + this.r() * 0.2);
-      else n.x = Math.max(0, ...kin.map(o => o.x + o.w)) - n.w * (0.25 + this.r() * 0.2);
-    } else n.x = side < 0 ? -n.w - 20 - this.r() * 40 : this.W + 20 + this.r() * 40;
+      if (side < 0) n.x = Math.min(this.W - off, ...kin.map(o => o.x)) - n.w * (0.55 + this.r() * 0.2);
+      else n.x = Math.max(-off, ...kin.map(o => o.x + o.w)) - n.w * (0.25 + this.r() * 0.2);
+    } else n.x = (side < 0 ? -n.w - 20 - this.r() * 40 : this.W + 20 + this.r() * 40) - off;
+    n.x = Math.round(n.x);
     Object.assign(c, n);
   }
 
@@ -242,15 +269,17 @@ export class Clouds {
   }
 
   /**
-   * Draw one depth's clouds onto the frame (offset for parallax). `zoom`
-   * (above 1 while diving through them) grows them from the middle of the
-   * screen, the nearer ones more.
+   * Draw one depth's clouds onto the frame (offset for parallax), on whole
+   * pixels; returns the part of a pixel left over, to slide its canvas by.
+   * `zoom` (above 1 while diving through them) grows them from the middle of
+   * the screen, the nearer ones more.
    */
-  draw(px: Int32Array, layer: number, ox: number, oy: number, zoom = 1): void {
+  draw(px: Int32Array, layer: number, ox: number, oy: number, zoom = 1): { fx: number; fy: number } {
     const W = this.W, H = this.H, z = LAYERS[layer].z, s = 1 + (zoom - 1) * z;
+    const X = this.off[layer] + ox * z, Y = oy * z, ix = Math.floor(X), iy = Math.floor(Y);
     for (const c of this.clouds) {
       if (c.layer !== layer || !c.sw) continue;
-      const x0 = Math.round(c.x + c.ox + ox * z), y0 = Math.round(c.y + c.oy + oy * z);
+      const x0 = c.x + c.ox + ix, y0 = c.y + c.oy + iy;
       if (s === 1) {
         const xa = Math.max(0, -x0), xb = Math.min(c.sw, W - x0);
         if (xa >= xb) continue;
@@ -276,6 +305,7 @@ export class Clouds {
         }
       }
     }
+    return { fx: (X - ix) * s, fy: (Y - iy) * s };
   }
 
   /** The click puffs: small round bits that shrink away. */
