@@ -472,12 +472,20 @@ export class Life {
     }
     this.drawPlants(s, f, 'grass');
     this.drawPlants(s, f, 'weed'); // seaweed among the coral, under it
-    const cols = rockTones(pal);
-    this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1));
+    const cols = rockTones(pal), edge = 1 - pal.bio; // in daylight, a darker edge against the bright sand
+    this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, 1, edge));
     this.drawCoral(s, f);
     // the rocks on top: the coral grows up around them
     this.rocks.forEach((rk, i) => drawSprite(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, cols));
     for (const c of this.crabs) if (c.vis >= 0.03) drawCrab(s, c.x, c.y, pal.crab, c.walk > 0 ? Math.sin(c.ph) : 0, c.vis);
+  }
+
+  /** Where the reef is (rocks and coral, grown or not) in pixels at this size, and how far around it reaches. */
+  reefAt(W: number, H: number): { x: number; y: number; r: number }[] {
+    return [
+      ...this.rocks.map(rk => ({ x: rk.u * W, y: rk.v * H, r: rk.r * PX * 2.2 })),
+      ...this.coral.map(c => ({ x: c.u * W + c.ox * PX, y: c.v * H + c.oy * PX, r: 9 })),
+    ];
   }
 
   /** Kelp, rising from the sand toward the surface (drawn over the water: its blades are near the top). */
@@ -491,7 +499,8 @@ export class Life {
    */
   private drawCoral(s: Surface, f: LifeFrame): void {
     const pal = f.pal, glowK = 0.12 * pal.bio * (0.5 + f.level);
-    for (const c of this.coral) if (c.g >= 0.01) drawShadow(s, c.sp, c.x, c.y, c.g);
+    const edge = 1 - pal.bio; // in daylight, a darker edge against the bright sand
+    for (const c of this.coral) if (c.g >= 0.01) drawShadow(s, c.sp, c.x, c.y, c.g, 1, edge);
     const T = pal.coral.map(c => tones(c, pal.bio));
     for (const c of this.coral) {
       if (c.g < 0.01) continue;

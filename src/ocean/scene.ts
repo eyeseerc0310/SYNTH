@@ -291,6 +291,19 @@ export class Scene implements Surface {
         this.depth[y * W + x] = Math.min(1, Math.max(0, d));
       }
     }
+    // the sand under and around the reef is a little darker (shaded and grown
+    // over), so the reef stands out against it in daylight
+    const near = new Float32Array(W * H);
+    for (const sp of this.life.reefAt(W, H)) {
+      const R = sp.r;
+      for (let y = Math.max(0, Math.floor(sp.y - R)); y <= Math.min(H - 1, sp.y + R); y++) {
+        for (let x = Math.max(0, Math.floor(sp.x - R)); x <= Math.min(W - 1, sp.x + R); x++) {
+          const q = ((x - sp.x) ** 2 + (y - sp.y) ** 2) / (R * R);
+          if (q < 1 && 1 - q > near[y * W + x]) near[y * W + x] = 1 - q;
+        }
+      }
+    }
+    for (let i = 0; i < W * H; i++) this.sand[i] *= 1 - 0.1 * near[i] * (2 - near[i]);
   }
 
   /** The waves' height at a pixel as last drawn (for sparkles on the crests). */
