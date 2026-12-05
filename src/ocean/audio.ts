@@ -69,6 +69,7 @@ export class OceanAudio {
   private bus = {} as Record<Layer, GainNode>;
   private touchBus!: GainNode;      // your touches on the water
   private touches: number[] = [];   // when, lately (quick taps come out softer)
+  private stirV: { src: AudioBufferSourceNode; bp: BiquadFilterNode; g: GainNode; p: StereoPannerNode; last: number; sent: number } | null = null;
   private wetReturn!: GainNode;
   private echoOut!: GainNode;
   private echoFb: GainNode[] = [];
@@ -271,6 +272,7 @@ export class OceanAudio {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
+    if (this.stirV && now - this.stirV.last > 2) this.stirEnd(); // a lost finger
     const end = now + (document.hidden ? 4 : 0.6);
     const p = this.p, a = this.amt, I = p.intensity;
 
@@ -341,8 +343,8 @@ export class OceanAudio {
     return next;
   }
 
-  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number): void {
-    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y });
+  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number, dx?: number, dy?: number): void {
+    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y, dx, dy });
     if (this.events.length > 300) this.events.shift(); // nobody's watching (background tab)
   }
 
@@ -558,7 +560,6 @@ export class OceanAudio {
 
   // ---------- for the picture ----------
 
-  /** Events whose moment has come (in scene time); stale ones are dropped. */
   /**
    * You touched the water at (u, v), 0–1 across and down: a soft note from
    * the key (higher up the screen, higher the note), from where you touched,
@@ -577,6 +578,59 @@ export class OceanAudio {
     this.emit('touch', t, note, vel, pan, 0, u, v);
   }
 
+  /**
+   * You're stirring the water at (u, v), moving at (vx, vy) screens a second:
+   * a whoosh that follows your finger, louder and brighter the faster you go,
+   * settling when you hold still. One voice however many fingers.
+   */
+  stir(u: number, v: number, vx: number, vy: number): void {
+    if (!this.ctx || this.paused) return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const speed = Math.hypot(vx, vy);
+    const lvl = Math.min(1, speed / 2.5); // a brisk stroke
+    let s = this.stirV;
+    if (!s) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.buf.pink;
+      src.loop = true;
+      src.playbackRate.value = 0.8;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 320;
+      bp.Q.value = 1.1;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      const p = ctx.createStereoPanner();
+      src.connect(bp).connect(g).connect(p).connect(this.touchBus);
+      src.start(now, Math.random() * 6);
+      s = this.stirV = { src, bp, g, p, last: now, sent: -1 };
+    }
+    s.last = now;
+    const pan = Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4));
+    for (const prm of [s.g.gain, s.bp.frequency, s.p.pan]) prm.cancelScheduledValues(now);
+    s.g.gain.setTargetAtTime(0.4 * Math.sqrt(lvl), now, 0.12);
+    s.g.gain.setTargetAtTime(0, now + 0.25, 0.3); // a finger held still: the water settles
+    s.bp.frequency.setTargetAtTime(320 + 1000 * lvl, now, 0.2);
+    s.p.pan.setTargetAtTime(pan, now, 0.2);
+    if (now - s.sent >= 0.08) {
+      s.sent = now;
+      this.emit('stir', now, 0, lvl, pan, 0, u, v, speed ? vx / speed : 0, speed ? vy / speed : 0);
+    }
+  }
+
+  /** You let go: the whoosh dies away. */
+  stirEnd(): void {
+    const s = this.stirV;
+    if (!s || !this.ctx) return;
+    this.stirV = null;
+    const now = this.ctx.currentTime;
+    s.g.gain.cancelScheduledValues(now);
+    s.g.gain.setTargetAtTime(0, now, 0.3);
+    s.src.stop(now + 2.5);
+    s.src.onended = () => s.p.disconnect();
+  }
+
+  /** Events whose moment has come (in scene time); stale ones are dropped. */
   takeEvents(sceneNow: number): OceanEvent[] {
     if (!this.events.length) return [];
     const due: OceanEvent[] = [];

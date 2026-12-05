@@ -39,6 +39,7 @@ body.ocean {
 /* ---------- the sea ---------- */
 #sea, .o-ghost {
   position: fixed; left: 0; top: 0;
+  touch-action: none; /* a drag on the sea stirs it */
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   transition: filter 1.2s var(--o-ease);
