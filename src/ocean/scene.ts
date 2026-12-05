@@ -666,7 +666,7 @@ export class Scene implements Surface {
     const { W, H } = this;
     const r = this.rand;
     const side = pan ? Math.sign(pan) : r() < 0.5 ? -1 : 1;
-    const size = this.U * (kind === 'ray' ? 0.2 : 0.17);
+    const size = this.U * (kind === 'ray' ? 0.13 : 0.17);
     const m = size * 1.7;
     this.giant = { kind, size, t0: t, dur: kind === 'whale' ? 34 + r() * 10 : 26 + r() * 10, x0: side < 0 ? -m : W + m, x1: side < 0 ? W + m : -m, y0: H * (0.25 + r() * 0.5), y1: H * (0.25 + r() * 0.5), vis: 1 };
   }
@@ -905,13 +905,14 @@ export class Scene implements Surface {
     const flap = Math.sin(f.t * (g.kind === 'ray' ? 0.8 : 1.1));
     const x0 = Math.max(0, Math.floor(x - R)), x1 = Math.min(this.W - 1, Math.ceil(x + R));
     const y0 = Math.max(0, Math.floor(y - R)), y1 = Math.min(this.H - 1, Math.ceil(y + R));
+    if (g.kind === 'ray') { this.drawRay(x, y, hx, hy, S, flap, fade, x0, x1, y0, y1); return; }
     const edge = 1.6 / S; // soft edge, about 1.6 pixels
     for (let py = y0; py <= y1; py++) {
       for (let px = x0; px <= x1; px++) {
         const dx = px - x, dy = py - y;
         const u = (dx * hx + dy * hy) / S;             // along the body (head at +)
         const v = Math.abs(-dx * hy + dy * hx) / S;    // out to the side
-        const m = g.kind === 'ray' ? Scene.ray(u, v, flap) : Scene.whale(u, v, flap);
+        const m = Scene.whale(u, v, flap);
         if (m <= 0) continue;
         if (m < edge && m / edge < BAYER[((py & 3) << 2) | (px & 3)]) continue;
         this.darken(px, py, 1 - 0.4 * fade);
@@ -919,16 +920,43 @@ export class Scene implements Surface {
     }
   }
 
-  /** Manta ray seen from above: wide swept wings, a thin tail. >0 inside. */
-  private static ray(u: number, v: number, flap: number): number {
-    u += flap * 0.1 * v * v;                       // the wingtips rise and fall
+  /** The manta's shadow: a clean shape, the water's own blue-green over the sand
+   *  (not grey), with a paler pixel all round its edge. */
+  private drawRay(x: number, y: number, hx: number, hy: number, S: number, flap: number, fade: number, x0: number, x1: number, y0: number, y1: number): void {
+    const tail = 0.55 / S;   // the tail: about one pixel wide, whatever the size
+    const kr = 1 - 0.42 * fade, kg = 1 - 0.3 * fade, kb = 1 - 0.18 * fade;   // the core
+    const er = 1 - 0.22 * fade, eg = 1 - 0.15 * fade, eb = 1 - 0.09 * fade;  // the edge
+    const inside = (px: number, py: number) => {
+      const dx = px - x, dy = py - y;
+      return Scene.ray((dx * hx + dy * hy) / S, Math.abs(-dx * hy + dy * hx) / S, flap, tail) > 0;
+    };
+    for (let py = y0; py <= y1; py++) {
+      for (let px = x0; px <= x1; px++) {
+        if (!inside(px + 0.5, py + 0.5)) continue;
+        // on the edge if a neighbour is outside
+        const rim = !inside(px - 0.5, py + 0.5) || !inside(px + 1.5, py + 0.5) || !inside(px + 0.5, py - 0.5) || !inside(px + 0.5, py + 1.5);
+        const i = py * this.W + px, d = this.px[i];
+        const r = rim ? er : kr, gg = rim ? eg : kg, b = rim ? eb : kb;
+        this.px[i] = (0xff000000 | ((((d & 255) * r) | 0)) | (((((d >> 8) & 255) * gg) | 0) << 8) | (((((d >> 16) & 255) * b) | 0) << 16)) >>> 0;
+      }
+    }
+  }
+
+  /** Manta ray seen from above: curved wings swept back to pointed tips, two
+   *  small horns at the head, a thin tail. u along the body (head at +), v out
+   *  to the side, both in units of the half span. >0 inside. */
+  private static ray(u: number, v: number, flap: number, tail: number): number {
+    v /= 0.9 + 0.1 * flap;                         // the wings beat: the span breathes a little
+    u -= 0.06 * flap * v * v;                      // and the tips lift forward and back
     if (v <= 1) {
-      const front = 0.42 - 0.5 * Math.pow(v, 1.35);  // leading edge sweeps back to the tip
-      const back = -0.42 + 0.38 * Math.pow(v, 0.7);  // trailing edge
+      const front = 0.34 - 0.64 * Math.pow(v, 2.2);  // leading edge: full in front, swept back to the tip
+      const back = -0.36 + 0.06 * Math.sqrt(v);      // trailing edge: nearly straight across
       const m = Math.min(front - u, u - back, 1 - v);
       if (m > 0) return m;
+      // the two horns at the head
+      if (v > 0.1 && v < 0.2 && u > 0 && u < 0.46) return Math.min(0.46 - u, 0.05 - Math.abs(v - 0.15));
     }
-    if (u < -0.3 && u > -1.35) return 0.022 - v;   // the tail
+    if (u < -0.3 && u > -1.25) return tail - v;     // the tail
     return -1;
   }
 
