@@ -591,6 +591,13 @@ function showPause(): void {
   }
 }
 $('start').addEventListener('click', () => start());
+// Touching the water: a soft note from the key (higher up the screen, higher
+// the note) and a ring where you touched. Taps on the controls never get here.
+canvas.addEventListener('pointerdown', e => {
+  if (!started || paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const r = canvas.getBoundingClientRect();
+  audio.touch((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+});
 canvas.addEventListener('click', () => { if (!started) start(); });
 showPause();
 
@@ -787,7 +794,7 @@ function draw(dt: number): void {
   lvl += (target - lvl) * k(target > lvl ? 0.08 : 0.5);
   // what the sound just did: the picture acts it out, the panel's lights blink
   const events = audio.ctx ? audio.takeEvents(vt) : [];
-  for (const e of events) layerSliders[EVENT_LAYER[e.type]].pulse(e.vel);
+  for (const e of events) { const L = EVENT_LAYER[e.type]; if (L) layerSliders[L].pulse(e.vel); }
   for (const L of LAYERS) layerSliders[L].reach(amt[L]);
   const f: Frame = {
     t: vt, dt: dt * speed, I: iS, amt, mixWaves: mixS.waves,

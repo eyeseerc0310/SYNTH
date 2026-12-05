@@ -39,7 +39,7 @@ export function amounts(I: number, mix: Mix): Mix {
 export const zeroMix = (): Mix => ({ waves: 0, music: 0, melody: 0, chimes: 0, fish: 0, coral: 0, plants: 0, jelly: 0, whale: 0, rain: 0 });
 
 /** Things that happen, decided by the sound and shown by the picture. */
-export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'whale' | 'thunder';
+export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'whale' | 'thunder' | 'touch';
 export interface OceanEvent {
   t: number;        // scene time
   type: EventType;
@@ -47,10 +47,12 @@ export interface OceanEvent {
   vel: number;      // 0–1
   pan: number;      // −1 left … 1 right
   idx: number;      // which school / jellyfish / coral (or 0)
+  x?: number;       // where on the screen, 0–1 across and down (a touch)
+  y?: number;
 }
 
-/** Which layer each event belongs to (the panel's little lights). */
-export const EVENT_LAYER: Record<EventType, Layer> = {
+/** Which layer each event belongs to (the panel's little lights). A touch is yours: no layer. */
+export const EVENT_LAYER: Partial<Record<EventType, Layer>> = {
   wave: 'waves', chord: 'music', melody: 'melody', chime: 'chimes', pluck: 'fish',
   bloop: 'coral', gust: 'plants', jelly: 'jelly', whale: 'whale', thunder: 'rain',
 };

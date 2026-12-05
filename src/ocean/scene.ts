@@ -439,6 +439,12 @@ export class Scene implements Surface {
         this.bubble(at.x, at.y);
         break;
       }
+      case 'touch': { // you touched the water: a ring spreads from your finger (glowing at night), and the fish nearby dart off
+        const tx = (e.x ?? 0.5) * W, ty = (e.y ?? 0.5) * H;
+        this.rings.push({ x: tx, y: ty, life: 0, max: 2.6, r: 12 + e.vel * 10, a: 0.3 + e.vel * 0.35, glow: f.pal.bio > 0.5 });
+        this.scares.push({ x: tx, y: ty, s: 0.35 + e.vel * 0.4 });
+        break;
+      }
       case 'gust':
         this.gust.tx = e.pan * e.vel;
         this.gust.ty = (r() - 0.5) * 0.5 * e.vel;
