@@ -5,28 +5,40 @@
 //   1. the water: for every pixel, the waves bend the light (we look at the
 //      sand slightly off to one side — refraction), add moving caustic lines,
 //      and pick one of 9 palette colours with ordered dithering
-//   2. things on the sand: seaweed, starfish, shells, shadows, a passing giant
-//   3. things in the water: fish, jellyfish, bubbles, specks
-//   4. things on the surface: foam lines, rain rings, glints, sparkles
+//   2. the sea floor: shells, starfish, seagrass, coral, seaweed, kelp, crabs
+//      (creatures.ts), and the shadows of whatever swims above
+//   3. the water's life: turtles, three schools of fish, jellyfish, bubbles
+//   4. the surface: foam lines, rings from rain and melody, sparkles
+//
+// WHAT HAPPENS comes from the sound: the conductor (audio.ts) decides that a
+// wave breaks, a school turns, the coral lets go a stream of bubbles, a whale
+// sings, lightning strikes; it schedules the sound and queues an event, and
+// the picture acts each one out when its moment comes. So what you see and
+// what you hear are one thing.
 //
 // Everything has a position and a velocity and is pushed by gentle forces
 // (the current, the school, a scare), so it drifts and eases, never snaps.
 
-import { smooth, type ChimeEvent } from './audio';
+import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
+import type { Mix, OceanEvent } from './life';
+import { Life, swayOf, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
 export interface Frame {
   t: number;          // scene time, seconds
   dt: number;         // since the last frame
   I: number;          // intensity 0–1 (already smoothed)
+  amt: Mix;           // how much of each layer is present, 0–1 (smoothed)
+  mixWaves: number;   // the Waves slider, 0–1
   phase: number;      // the waves' phase
   swell: number;      // 0–1: how big the waves are right now
   breath: number;     // 0–1: the pads' breathing (jellyfish pulse with it)
   level: number;      // 0–1: how loud it is
   waveSpeed: number;  // 0–1
+  current: number;    // 0–1: how strong the current is
   pal: Palette;
-  chimes: ChimeEvent[];  // chimes that just rang
-  chord: boolean;        // a new chord just began
+  events: OceanEvent[];  // what the sound just did
+  ambient: boolean;      // no sound yet: the picture makes its own small events
 }
 
 // ---------- small helpers ----------
@@ -70,21 +82,17 @@ const WAVES = [
   { len: 0.095, dir: -0.25, mul: 2.1, off: 4, w: 0.15 },
 ];
 
-interface Fish { x: number; y: number; vx: number; vy: number; ph: number; col: number; th: number; vis: number }
-interface Jelly { x: number; y: number; vx: number; vy: number; r: number; ang: number; th: number; vis: number; kick: number; flash: number }
-// a clump of seaweed: anchored at (u·W, v·H) plus an offset (ox, oy)·W; px/py in pixels
-interface Weed { u: number; v: number; ox: number; oy: number; px: number; py: number; n: number; ang: number; len: number; ph: number; th: number }
+interface Jelly { x: number; y: number; vx: number; vy: number; r: number; ang: number; vis: number; kick: number; flash: number }
 interface Bubble { x: number; y: number; vx: number; vy: number; life: number; max: number }
 interface Spark { x: number; y: number; life: number; max: number; b: number }
 interface Speck { x: number; y: number; vx: number; vy: number; a: number; vis: number }
-interface Ring { x: number; y: number; life: number; max: number }
-interface Scare { x: number; y: number; s: number }
-interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number }
-interface Detail { u: number; v: number; kind: 'star' | 'shell'; rot: number }
+/** A ring on the water: a raindrop, a melody note, a singing bowl. */
+interface Ring { x: number; y: number; life: number; max: number; r: number; a: number; glow: boolean }
+interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
 
-const FISH = 18, JELLY = 6;
+const JELLY = 8;
 
-export class Scene {
+export class Scene implements Surface {
   W = 0;
   H = 0;
   /** The scene's size unit: about 240 at 240 × 135, the same for any shape of window. */
@@ -108,23 +116,29 @@ export class Scene {
   private cv!: Int32Array;
   private cu2!: Int32Array;  // the second, larger net
   private cv2!: Int32Array;
-  private fish: Fish[] = [];
+  readonly life: Life;
   private jellies: Jelly[] = [];
-  private weeds: Weed[] = [];
   private bubbles: Bubble[] = [];
   private sparks: Spark[] = [];
   private specks: Speck[] = [];
   private rings: Ring[] = [];
   private scares: Scare[] = [];
-  private details: Detail[] = [];
-  private rocks: { u: number; v: number; r: number }[] = [];
+  private rocks: Rock[] = [];
   private giant: Giant | null = null;
-  private nextGiant = 25;
+  private nextRay = 40;
   private prevBreath = 0;
   private rand = rng(7);
+  // what the sound set going
+  private flowX = 0;            // the current, px/s
+  private flowY = 0;
+  private gust = { x: 0, y: 0, tx: 0, ty: 0 };
+  private foamBoost = 0;        // a wave just broke
+  private bolts: { t0: number; v: number }[] = [];
+  private flash = 0;            // lightning, 0–1+
 
   constructor() {
     this.makeBlot();
+    this.life = new Life(rng(23));
     this.layout();
   }
 
@@ -176,45 +190,32 @@ export class Scene {
     }
   }
 
-  /** Where the rocks, seaweed, starfish and creatures start (in 0–1 units). */
+  /** Where the rocks are, and where everything that can live here will grow (in 0–1 units). */
   private layout(): void {
     const r = rng(11);
     this.rocks = Array.from({ length: 4 }, () => ({ u: 0.1 + r() * 0.8, v: 0.12 + r() * 0.76, r: 0.016 + r() * 0.024 }));
-    this.details = [
-      ...Array.from({ length: 3 }, () => ({ u: 0.06 + r() * 0.88, v: 0.08 + r() * 0.84, kind: 'star' as const, rot: r() })),
-      ...Array.from({ length: 7 }, () => ({ u: r(), v: r(), kind: 'shell' as const, rot: r() })),
-    ];
-    // seaweed grows around the rocks, plus a few loose clumps
-    this.weeds = [];
-    for (const rock of this.rocks) {
-      for (let i = 0; i < 2; i++) {
-        const a = r() * Math.PI * 2;
-        this.weeds.push({ u: rock.u, v: rock.v, ox: Math.cos(a) * rock.r * 1.4, oy: Math.sin(a) * rock.r * 1.6, px: 0, py: 0, n: 3 + Math.floor(r() * 3), ang: r() * Math.PI * 2, len: 6 + r() * 6, ph: r() * 6, th: r() });
-      }
-    }
-    for (let i = 0; i < 4; i++) this.weeds.push({ u: r(), v: r(), ox: 0, oy: 0, px: 0, py: 0, n: 2 + Math.floor(r() * 3), ang: r() * Math.PI * 2, len: 5 + r() * 5, ph: r() * 6, th: r() });
-    // creatures (positions in 0–1, turned into pixels by resize)
-    this.fish = Array.from({ length: FISH }, (_, i) => ({ x: 0.3 + r() * 0.4, y: 0.3 + r() * 0.4, vx: r() - 0.5, vy: r() - 0.5, ph: r() * 6, col: i % 4 === 3 ? 1 : 0, th: 0.2 + (0.28 * i) / FISH, vis: 0 }));
-    this.jellies = Array.from({ length: JELLY }, (_, i) => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, th: 0.5 + (0.28 * i) / JELLY, vis: 0, kick: 0, flash: 0 }));
+    this.life.layout(this.rocks);
+    this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
   }
 
   /** New size (window or pixel size changed): rebuild the seabed, keep the creatures where they were. */
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
-    for (const o of [...this.fish, ...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
+    for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
     for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares]) { o.x *= sx; o.y *= sy; }
     if (this.giant) { const g = this.giant; g.x0 *= sx; g.x1 *= sx; g.y0 *= sy; g.y1 *= sy; g.size *= Math.sqrt(sx * sy); }
+    const first = !this.W;
     this.W = W;
     this.H = H;
     const U = (this.U = (Math.sqrt(W * H) * 4) / 3);
+    this.life.resize(this, first ? 1 : sx, first ? 1 : sy);
     this.img = new ImageData(W, H);
     this.px = new Uint32Array(this.img.data.buffer);
     this.sand = new Float32Array(W * H);
     this.depth = new Float32Array(W * H);
     this.crest = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
-    for (const w of this.weeds) { w.px = w.u * W + w.ox * U; w.py = w.v * H + w.oy * U; }
     // caustic texels per pixel; with big pixels, draw the net's lines thicker so none slip between them
     const cs = 240 / U;
     const lineW = 2.3 * Math.max(1, cs);
@@ -264,110 +265,96 @@ export class Scene {
     }
   }
 
+  /** How deep the water is at a pixel (0 shallow … 1 deep). */
+  depthAt(x: number, y: number): number {
+    const xi = Math.max(0, Math.min(this.W - 1, Math.floor(x))), yi = Math.max(0, Math.min(this.H - 1, Math.floor(y)));
+    return this.depth[yi * this.W + xi];
+  }
+
   // ---------- moving ----------
+
+  /** Storminess: the top of the intensity, as far as the waves are up. */
+  private storm(f: Frame): number { return smooth(0.8, 1, f.I) * f.mixWaves; }
 
   update(f: Frame): void {
     const { W, H } = this;
     const dt = Math.min(0.1, f.dt);
-    const I = f.I;
-    const storm = smooth(0.8, 1, I);
+    const I = f.I, a = f.amt;
+    const storm = this.storm(f);
     const area = (W * H) / 32400;
     const r = this.rand;
+    const ease = (v: number, to: number, tc: number) => v + (to - v) * (1 - Math.exp(-dt / tc));
     // the current slowly turns; stronger as intensity rises
     const ca = f.t * 0.03 + Math.sin(f.t * 0.05) * 1.2;
-    const cs = 2 + 7 * I + 8 * storm;
-    const cx = Math.cos(ca) * cs, cy = Math.sin(ca) * cs;
-    const ease = (v: number, to: number, tc: number) => v + (to - v) * (1 - Math.exp(-dt / tc));
+    const cs = (2 + 7 * I + 8 * storm) * (0.15 + 1.7 * f.current);
+    this.flowX = Math.cos(ca) * cs;
+    this.flowY = Math.sin(ca) * cs;
 
-    // chimes: fish scatter away, sparkles burst, jellyfish flash
-    for (const c of f.chimes) {
-      const x = W * (0.5 + c.pan * 0.42), y = H * (0.2 + r() * 0.6);
-      this.scares.push({ x, y, s: c.vel });
-      for (let i = 0; i < 10 + c.vel * 14; i++) {
-        const a = r() * Math.PI * 2, d = 2 + r() * 10 * c.vel;
-        this.sparks.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, life: 0, max: 0.5 + r() * 0.9, b: 0.6 + c.vel * 0.6 });
-      }
-      for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + c.vel);
+    for (const e of f.events) this.react(e, f);
+
+    // before the sound starts, the coral breathes out a bubble now and then by itself
+    if (f.ambient && r() < (a.coral * 1.2 + a.plants * 0.25) * area * dt) {
+      const at = this.life.coralSpot(Math.floor(r() * 16)) ?? this.life.plantSpot();
+      if (at) this.bubble(at.x, at.y);
     }
+
+    // a gust leans everything over, then lets go
+    const g = this.gust;
+    g.tx *= Math.exp(-dt / 1.8);
+    g.ty *= Math.exp(-dt / 1.8);
+    g.x = ease(g.x, g.tx, 0.35);
+    g.y = ease(g.y, g.ty, 0.35);
+    this.foamBoost *= Math.exp(-dt / 1.2);
+    // lightning: each bolt a sharp flash that dies away
+    this.flash = 0;
+    for (const b of this.bolts) if (f.t >= b.t0) this.flash += b.v * Math.exp(-(f.t - b.t0) / 0.07);
+    this.bolts = this.bolts.filter(b => f.t < b.t0 + 0.6);
+
     for (const s of this.scares) s.s *= Math.exp(-dt * 1.6);
     this.scares = this.scares.filter(s => s.s > 0.04);
 
-    // specks: drifting bits in the water
-    const nSpecks = Math.min(this.specks.length, Math.round((12 + 50 * I) * Math.min(1.4, area)));
+    // specks: drifting bits in the water (none in a still sea)
+    const nSpecks = Math.min(this.specks.length, Math.round(62 * I * (0.4 + 0.6 * f.mixWaves) * Math.min(1.4, area)));
     this.specks.forEach((p, i) => {
       p.vis = ease(p.vis, i < nSpecks ? 1 : 0, 2);
-      p.vx = ease(p.vx, cx * 0.6 + Math.sin(f.t * 0.3 + i) * 1.5, 1.5);
-      p.vy = ease(p.vy, cy * 0.6 + Math.cos(f.t * 0.27 + i * 1.7) * 1.5, 1.5);
+      p.vx = ease(p.vx, this.flowX * 0.6 + g.x * 14 + Math.sin(f.t * 0.3 + i) * 1.5, 1.5);
+      p.vy = ease(p.vy, this.flowY * 0.6 + g.y * 14 + Math.cos(f.t * 0.27 + i * 1.7) * 1.5, 1.5);
       p.x = (p.x + p.vx * dt + W) % W;
       p.y = (p.y + p.vy * dt + H) % H;
     });
 
-    // fish: a school (boids, simplified) following a slowly wandering point
-    const tx = W * (0.5 + 0.32 * Math.sin(f.t * 0.071 + 1)), ty = H * (0.5 + 0.3 * Math.sin(f.t * 0.053 + 2));
-    let mx = 0, my = 0, mvx = 0, mvy = 0, n = 0;
-    for (const p of this.fish) {
-      p.vis = ease(p.vis, I > p.th ? 1 : 0, 1.6);
-      if (p.vis > 0.02) { mx += p.x; my += p.y; mvx += p.vx; mvy += p.vy; n++; }
-    }
-    if (n) { mx /= n; my /= n; mvx /= n; mvy /= n; }
-    for (const p of this.fish) {
-      let ax = (tx - p.x) * 0.25 + (mx - p.x) * 0.3 + (mvx - p.vx) * 0.8 + cx * 0.3;
-      let ay = (ty - p.y) * 0.25 + (my - p.y) * 0.3 + (mvy - p.vy) * 0.8 + cy * 0.3;
-      ax += Math.sin(f.t * 1.3 + p.ph * 3) * 6;
-      ay += Math.cos(f.t * 1.1 + p.ph * 2) * 6;
-      for (const q of this.fish) {
-        if (q === p) continue;
-        const dx = p.x - q.x, dy = p.y - q.y, d2 = dx * dx + dy * dy;
-        if (d2 < 100 && d2 > 0.01) { ax += (dx / d2) * 90; ay += (dy / d2) * 90; }
-      }
-      let fright = 0;
-      for (const s of this.scares) {
-        const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy) || 1;
-        if (d < 60) { const k = s.s * (1 - d / 60) * 260; ax += (dx / d) * k; ay += (dy / d) * k; fright = Math.max(fright, s.s); }
-      }
-      p.vx += ax * dt; p.vy += ay * dt;
-      const sp = Math.hypot(p.vx, p.vy), max = 18 + 10 * I + 60 * fright, min = 4;
-      if (sp > max) { p.vx *= max / sp; p.vy *= max / sp; }
-      else if (sp < min && sp > 0) { p.vx *= min / sp; p.vy *= min / sp; }
-      p.vx *= 1 - 0.4 * dt; p.vy *= 1 - 0.4 * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt;
-      p.ph += dt * (5 + sp * 0.5);
-    }
+    // coral, plants, fish, turtles, crabs
+    this.life.update(this.lifeFrame(f), this, this.scares);
 
-    // jellyfish: drift, and push off when they contract (in time with the pads)
+    // jellyfish: as many as the layer asks; they drift, and push off when they contract (with the pads)
+    const nJ = a.jelly > 0.03 ? Math.ceil(a.jelly * JELLY) : 0;
     const dBreath = (f.breath - this.prevBreath) / Math.max(dt, 1e-3);
     this.prevBreath = f.breath;
-    for (const j of this.jellies) {
-      j.vis = ease(j.vis, I > j.th ? 1 : 0, 2.5);
-      if (f.chord) j.kick = 1;
+    this.jellies.forEach((j, i) => {
+      j.vis = ease(j.vis, i < nJ ? 1 : 0, 2.5);
       j.kick *= Math.exp(-dt * 1.4);
       j.flash *= Math.exp(-dt * 2);
       j.ang += Math.sin(f.t * 0.2 + j.r) * 0.25 * dt;
       const thrust = Math.max(0, dBreath) * 5 + j.kick * 6;
-      j.vx += (Math.cos(j.ang) * thrust + cx * 0.25 - j.vx * 0.6) * dt;
-      j.vy += (Math.sin(j.ang) * thrust + cy * 0.25 - j.vy * 0.6) * dt;
+      j.vx += (Math.cos(j.ang) * thrust + this.flowX * 0.25 + g.x * 4 - j.vx * 0.6) * dt;
+      j.vy += (Math.sin(j.ang) * thrust + this.flowY * 0.25 + g.y * 4 - j.vy * 0.6) * dt;
       j.x += j.vx * dt; j.y += j.vy * dt;
       const m = j.r + 12;
       if (j.x < -m) j.x += W + 2 * m; else if (j.x > W + m) j.x -= W + 2 * m;
       if (j.y < -m) j.y += H + 2 * m; else if (j.y > H + m) j.y -= H + 2 * m;
-    }
+    });
 
-    // bubbles rise from the rocks and seaweed (from intensity ~50)
-    const bRate = smooth(0.5, 0.8, I) * (2.5 + 6 * storm) * area;
-    if (r() < bRate * dt) {
-      const w = this.weeds[Math.floor(r() * this.weeds.length)];
-      this.bubbles.push({ x: w.px + (r() - 0.5) * 4, y: w.py + (r() - 0.5) * 4, vx: 0, vy: 0, life: 0, max: 2.5 + r() * 3 });
-    }
+    // bubbles rise toward us, drift with the current, and pop
     for (const b of this.bubbles) {
       b.life += dt;
-      b.vx = ease(b.vx, cx * 0.8 + Math.sin(b.life * 3 + b.max) * 2, 0.8);
-      b.vy = ease(b.vy, cy * 0.8 - 1, 0.8);
+      b.vx = ease(b.vx, this.flowX * 0.8 + g.x * 10 + Math.sin(b.life * 3 + b.max) * 2, 0.8);
+      b.vy = ease(b.vy, this.flowY * 0.8 + g.y * 10 - 1, 0.8);
       b.x += b.vx * dt; b.y += b.vy * dt;
     }
-    this.bubbles = this.bubbles.filter(b => b.life < b.max + 0.15).slice(-80);
+    this.bubbles = this.bubbles.filter(b => b.life < b.max + 0.15).slice(-120);
 
     // sparkles: bioluminescence on the wave crests (storm, or night)
-    const sRate = (smooth(0.8, 1, I) * 45 + f.pal.bio * smooth(0.25, 0.6, I) * 14) * area;
+    const sRate = (storm * 45 + f.pal.bio * smooth(0.25, 0.6, I) * 14 * f.mixWaves) * area;
     let want = sRate * dt;
     while (want > 0) {
       if (r() < want) {
@@ -378,31 +365,116 @@ export class Scene {
       }
       want -= 1;
     }
-    for (const s of this.sparks) { s.life += dt; s.x += cx * 0.3 * dt; s.y += cy * 0.3 * dt; }
+    for (const s of this.sparks) { s.life += dt; s.x += this.flowX * 0.3 * dt; s.y += this.flowY * 0.3 * dt; }
     this.sparks = this.sparks.filter(s => s.life < s.max).slice(-260);
 
-    // rain rings in a storm
-    if (r() < storm * 14 * area * dt) this.rings.push({ x: r() * W, y: r() * H, life: 0, max: 0.45 + r() * 0.3 });
-    for (const g of this.rings) g.life += dt;
-    this.rings = this.rings.filter(g => g.life < g.max);
-
-    // a giant shadow passes underneath, now and then, near 100
-    if (!this.giant && storm > 0.4 && f.t > this.nextGiant) {
-      const side = r() < 0.5 ? -1 : 1;
-      const kind = r() < 0.5 ? 'ray' : 'whale';
-      const size = this.U * (kind === 'ray' ? 0.2 : 0.17);
-      const m = size * 1.7;
-      this.giant = { kind, size, t0: f.t, dur: 26 + r() * 10, x0: side < 0 ? -m : W + m, x1: side < 0 ? W + m : -m, y0: H * (0.25 + r() * 0.5), y1: H * (0.25 + r() * 0.5) };
+    // rain rings on the surface
+    let drops = Math.pow(a.rain, 1.5) * 40 * area * dt; // a few first drops, then a downpour
+    while (drops > 0) {
+      if (r() < drops) this.rings.push({ x: r() * W, y: r() * H, life: 0, max: 0.45 + r() * 0.3, r: 4, a: 0.55, glow: false });
+      drops -= 1;
     }
-    if (this.giant && f.t > this.giant.t0 + this.giant.dur) { this.giant = null; this.nextGiant = f.t + 40 + r() * 40; }
-    if (storm < 0.05 && f.t > this.nextGiant - 30) this.nextGiant = f.t + 15;
+    for (const ring of this.rings) ring.life += dt;
+    this.rings = this.rings.filter(ring => ring.life < ring.max);
+
+    // a manta ray glides by now and then between the whales' songs
+    if (!this.giant && a.whale > 0.15 && f.t > this.nextRay) this.startGiant('ray', f.t);
+    if (this.giant) this.giant.vis = ease(this.giant.vis, a.whale > 0.02 ? 1 : 0, 1.2); // turned off: it fades into the deep
+    if (this.giant && (f.t > this.giant.t0 + this.giant.dur || this.giant.vis < 0.02)) { this.giant = null; this.nextRay = f.t + 50 + r() * 60; }
+    if (a.whale < 0.15 && f.t > this.nextRay - 20) this.nextRay = f.t + 20;
+  }
+
+  private lifeFrame(f: Frame): LifeFrame {
+    return {
+      t: f.t, dt: f.dt, I: f.I, amt: f.amt, pal: f.pal, level: f.level,
+      flowX: this.flowX, flowY: this.flowY, gustX: this.gust.x, gustY: this.gust.y,
+      sway: swayOf(f.I, f.swell) * (0.4 + 0.6 * f.mixWaves), waveSpeed: f.waveSpeed,
+    };
+  }
+
+  /** Act out one thing the sound did. */
+  private react(e: OceanEvent, f: Frame): void {
+    const { W, H } = this;
+    const r = this.rand;
+    const x = W * (0.5 + e.pan * 0.42);
+    switch (e.type) {
+      case 'wave': // more foam on the crests for a moment
+        this.foamBoost = Math.max(this.foamBoost, e.vel);
+        break;
+      case 'chord': // the jellyfish push off together
+        for (const j of this.jellies) j.kick = Math.max(j.kick, 0.8);
+        break;
+      case 'melody': { // each note leaves a ring on the water: higher notes, further up
+        const y = H * (0.78 - Math.max(0, Math.min(1, (e.note - 62) / 19)) * 0.56);
+        this.rings.push({ x: x + (r() - 0.5) * 10, y, life: 0, max: 2.2, r: 9 + e.vel * 6, a: 0.35, glow: false });
+        break;
+      }
+      case 'chime':
+        if (e.idx === 1) { // a singing bowl: a wide, slow ring of light; the jellyfish glow
+          this.rings.push({ x, y: H * (0.3 + r() * 0.4), life: 0, max: 3.2, r: 20, a: 0.35, glow: true });
+          for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + 0.5);
+        } else { // a bell (a burst) or a wind chime (a few points); fish dart away from a bell
+          const y = H * (0.2 + r() * 0.6);
+          const n = e.idx === 2 ? 2 + Math.floor(e.vel * 4) : 10 + e.vel * 14;
+          if (e.idx === 0) { this.scares.push({ x, y, s: e.vel }); for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + e.vel); }
+          for (let i = 0; i < n; i++) {
+            const a = r() * Math.PI * 2, d = 2 + r() * (e.idx === 2 ? 5 : 10 * e.vel);
+            this.sparks.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, life: 0, max: 0.5 + r() * 0.9, b: 0.6 + e.vel * 0.6 });
+          }
+        }
+        break;
+      case 'pluck': // a school turns on its notes
+        this.life.pluck(e.idx, e.vel, f.t, W, H);
+        break;
+      case 'bloop': { // a bubble rises from a coral head on each note
+        const at = this.life.coralSpot(e.idx) ?? { x: this.rocks[e.idx % 4].u * W, y: this.rocks[e.idx % 4].v * H };
+        this.bubble(at.x, at.y);
+        break;
+      }
+      case 'gust':
+        this.gust.tx = e.pan * e.vel;
+        this.gust.ty = (r() - 0.5) * 0.5 * e.vel;
+        break;
+      case 'jelly': { // one jellyfish glows on its note
+        const vis = this.jellies.filter(j => j.vis > 0.3);
+        const j = vis[e.idx % Math.max(1, vis.length)];
+        if (j) { j.flash = Math.min(1.6, j.flash + 0.6 + e.vel * 0.6); j.kick = Math.max(j.kick, 0.5); }
+        break;
+      }
+      case 'whale':
+        if (!this.giant || this.giant.kind === 'ray') this.startGiant('whale', f.t, e.pan);
+        break;
+      case 'thunder': // lightning: a flash and a flicker; everything startles
+        this.bolts.push({ t0: e.t, v: e.vel }, { t0: e.t + 0.09 + r() * 0.12, v: e.vel * 0.6 });
+        for (let s = 0; s < 3; s++) this.life.pluck(s, 0.6, f.t, W, H);
+        for (const j of this.jellies) j.kick = 1;
+        break;
+    }
+  }
+
+  private bubble(x: number, y: number): void {
+    const r = this.rand;
+    this.bubbles.push({ x: x + (r() - 0.5) * 3, y: y + (r() - 0.5) * 3, vx: 0, vy: 0, life: 0, max: 2.5 + r() * 3 });
+  }
+
+  private startGiant(kind: 'ray' | 'whale', t: number, pan = 0): void {
+    const { W, H } = this;
+    const r = this.rand;
+    const side = pan ? Math.sign(pan) : r() < 0.5 ? -1 : 1;
+    const size = this.U * (kind === 'ray' ? 0.2 : 0.17);
+    const m = size * 1.7;
+    this.giant = { kind, size, t0: t, dur: kind === 'whale' ? 34 + r() * 10 : 26 + r() * 10, x0: side < 0 ? -m : W + m, x1: side < 0 ? W + m : -m, y0: H * (0.25 + r() * 0.5), y1: H * (0.25 + r() * 0.5), vis: 1 };
   }
 
   // ---------- drawing ----------
 
   render(f: Frame): void {
     this.water(f);
-    this.seabedThings(f);
+    const lf = this.lifeFrame(f);
+    this.life.drawFloor(this, lf);
+    if (this.giant) this.drawGiant(f);
+    this.shadows();
+    this.life.drawSwimmers(this, lf);
     this.creatures(f);
     this.surface(f);
   }
@@ -413,26 +485,29 @@ export class Scene {
     const pal = f.pal;
     const ramp = Uint32Array.from(pal.ramp.map(pack));
     const top = ramp.length - 1;
-    const I = f.I, storm = smooth(0.8, 1, I);
-    const sw = 0.6 + 0.8 * f.swell;                       // the swell lifts every wave
+    const I = f.I, storm = this.storm(f);
+    const wv = 0.25 + 0.75 * f.mixWaves;                  // the Waves slider calms or stirs the surface
+    const sw = (0.6 + 0.8 * f.swell) * wv;                // the swell lifts every wave
     const scale = this.U / 240;
     // how far the waves bend the view of the sand, in pixels
-    const refr = (0.5 + 1.8 * I + 1.4 * storm) * (0.75 + 0.5 * f.swell) * scale;
+    const refr = (0.5 + 1.8 * I + 1.4 * storm) * (0.75 + 0.5 * f.swell) * scale * wv;
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.42 * (1 - 0.6 * storm);
-    const light = pal.light * (1 - 0.28 * storm);
+    const causAmt = pal.caustics * 0.42 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain);
+    const flash = Math.min(1.2, this.flash);
+    const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.9 * flash);
+    const lift = 0.22 * flash;                            // lightning lifts even the darkest water
     const murk = 0.3 * storm;                             // a storm stirs up the water
-    // foam: thin, broken lines on the crests of the long waves (from ~20 up)
-    const foamAmt = smooth(0.2, 0.5, I) * 0.5 + storm * 0.5;
+    // foam: thin, broken lines on the crests of the long waves (from ~20 up); a breaking wave adds more
+    const foamAmt = Math.min(1, (smooth(0.2, 0.5, I) * 0.5 + storm * 0.5 + 0.3 * this.foamBoost * smooth(0.05, 0.3, I)) * f.mixWaves);
     // a crest line's half-width in pixels → how close to 1 its sine must be
     const half = (px: number, len: number) => 1 - Math.cos((2 * Math.PI * px) / (len * this.U));
-    const lift = 0.35 + 0.9 * f.swell;
-    const band0 = foamAmt > 0.01 ? half((0.5 + 1.6 * foamAmt) * lift * scale, WAVES[0].len) : -1;
-    const band1 = storm > 0.01 ? half(1.1 * storm * lift * scale, WAVES[1].len) : -1;  // in a storm the middle waves break too
+    const swl = 0.35 + 0.9 * f.swell;
+    const band0 = foamAmt > 0.01 ? half((0.5 + 1.6 * foamAmt) * swl * scale, WAVES[0].len) : -1;
+    const band1 = storm > 0.01 ? half(1.1 * storm * swl * scale, WAVES[1].len) : -1;  // in a storm the middle waves break too
     const gaps = 0.95 - 0.6 * foamAmt;    // calmer water: more broken lines
-    const glint = pal.caustics > 0.3 && I < 0.85;
+    const glint = pal.caustics > 0.3 && I < 0.85 && f.mixWaves > 0.1;
     const slot = Math.floor(f.t * 6);
     const spd = 0.6 + 0.8 * f.waveSpeed;
     const c1x = Math.floor(f.t * 3.1 * spd), c1y = Math.floor(f.t * 1.7 * spd);
@@ -472,7 +547,7 @@ export class Scene {
         const a2 = caus[((v2 - ox) & 127) << 7 | ((cu2[x] + c2x + oy) & 127)];
         const c = a1 > a2 ? a1 : a2;
         let L = sand[j] * (1 - d * 0.5) + c * causAmt * (1 - d * 0.6) + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
-        L = (L + (0.36 - L) * murk) * light;
+        L = (L + (0.36 - L) * murk) * light + lift;
         const bay = BAYER[by | (x & 3)];
         let k = (L * top + bay) | 0;
         if (k < 0) k = 0; else if (k > top) k = top;
@@ -503,72 +578,37 @@ export class Scene {
     this.foamN = foamN;
   }
 
-  // ---- pixel plotting ----
-  private blend(x: number, y: number, c: RGB, a: number): void {
+  // ---- pixel plotting (creatures.ts draws through these too) ----
+  blend(x: number, y: number, c: RGB, a: number): void {
     x = Math.floor(x); y = Math.floor(y);
-    if (x < 0 || y < 0 || x >= this.W || y >= this.H || a <= 0) return;
+    if (x < 0 || y < 0 || x >= this.W || y >= this.H || !(a > 0)) return;
     if (a > 1) a = 1;
     const i = y * this.W + x, d = this.px[i];
     const r = d & 255, g = (d >> 8) & 255, b = (d >> 16) & 255;
     this.px[i] = (0xff000000 | ((b + (c[2] - b) * a) << 16) | ((g + (c[1] - g) * a) << 8) | (r + (c[0] - r) * a)) >>> 0;
   }
-  private add(x: number, y: number, c: RGB, a: number): void {
+  add(x: number, y: number, c: RGB, a: number): void {
     x = Math.floor(x); y = Math.floor(y);
-    if (x < 0 || y < 0 || x >= this.W || y >= this.H || a <= 0) return;
+    if (x < 0 || y < 0 || x >= this.W || y >= this.H || !(a > 0)) return;
     const i = y * this.W + x, d = this.px[i];
     const r = Math.min(255, (d & 255) + c[0] * a), g = Math.min(255, ((d >> 8) & 255) + c[1] * a), b = Math.min(255, ((d >> 16) & 255) + c[2] * a);
     this.px[i] = (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
   }
-  private darken(x: number, y: number, k: number): void {
+  darken(x: number, y: number, k: number): void {
     x = Math.floor(x); y = Math.floor(y);
     if (x < 0 || y < 0 || x >= this.W || y >= this.H) return;
     const i = y * this.W + x, d = this.px[i];
     this.px[i] = (0xff000000 | (((((d >> 16) & 255) * k) | 0) << 16) | (((((d >> 8) & 255) * k) | 0) << 8) | (((d & 255) * k) | 0)) >>> 0;
   }
 
-  private seabedThings(f: Frame): void {
-    const { W, H } = this;
-    const pal = f.pal, I = f.I, storm = smooth(0.8, 1, I);
-    // starfish and shells
-    for (const d of this.details) {
-      const x = Math.floor(d.u * W), y = Math.floor(d.v * H);
-      const dim = 1 - this.depth[Math.min(H - 1, y) * W + Math.min(W - 1, x)] * 0.6;
-      if (d.kind === 'shell') { this.blend(x, y, pal.ramp[8], 0.7 * dim); this.blend(x + 1, y, pal.ramp[7], 0.5 * dim); continue; }
-      const arms = d.rot < 0.5 ? [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] : [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]];
-      this.blend(x, y, pal.star, dim);
-      for (const [ax, ay] of arms) { this.blend(x + ax, y + ay, pal.star, 0.85 * dim); this.blend(x + ax / 2, y + ay / 2, pal.star, dim); }
-    }
-    // seaweed: strands that stream with the current and sway with the waves
-    const grow = smooth(0.48, 0.78, I);
-    if (grow > 0.01) {
-      const curA = f.t * 0.03 + Math.sin(f.t * 0.05) * 1.2;
-      const sway = 0.18 + 0.3 * I + 0.35 * storm;
-      const om = 0.7 + 1.3 * f.waveSpeed;
-      for (const w of this.weeds) {
-        const g = Math.min(1, grow * 1.4 - w.th * 0.4);
-        if (g <= 0) continue;
-        const bx = w.px, by = w.py;
-        for (let s = 0; s < w.n; s++) {
-          let x = bx + s - w.n / 2, y = by + (s % 2);
-          const base = w.ang + (s - w.n / 2) * 0.5;
-          const len = Math.round(w.len * g);
-          for (let k = 0; k < len; k++) {
-            // each segment leans toward the current and waves a little later than the one before
-            const a = base * 0.55 + curA * 0.45 + sway * Math.sin(f.t * om + w.ph + s * 0.7 - k * 0.38);
-            x += Math.cos(a) * 1.15; y += Math.sin(a) * 1.15;
-            this.blend(x, y, pal.weed[(k + s) % 3 === 0 ? 1 : 0], 0.9 * g);
-          }
-        }
-      }
-    }
-    // shadows of what swims above (deeper things cast softer, further shadows)
-    for (const p of this.fish) if (p.vis > 0.05) this.fishShape(p, 2, 3, null, 1 - 0.22 * p.vis);
+  /** Shadows on the sand of what swims above (deeper things cast softer, further shadows). */
+  private shadows(): void {
+    this.life.drawShadows(this);
     for (const j of this.jellies) {
       if (j.vis < 0.05) continue;
       const r = j.r + 1;
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) this.darken(j.x + dx + 3, j.y + dy + 5, 1 - 0.12 * j.vis);
     }
-    if (this.giant) this.drawGiant(f);
   }
 
   /** The giant (ray or whale) as a soft, dithered shadow gliding under everything. */
@@ -576,7 +616,7 @@ export class Scene {
     const g = this.giant!;
     const k = Math.min(1, Math.max(0, (f.t - g.t0) / g.dur));
     const e = k * k * (3 - 2 * k); // ease in and out
-    const fade = Math.min(1, k * 5, (1 - k) * 5) * (0.35 + 0.65 * smooth(0.8, 1, f.I));
+    const fade = Math.min(1, k * 5, (1 - k) * 5) * 0.9 * g.vis;
     const x = g.x0 + (g.x1 - g.x0) * e, y = g.y0 + (g.y1 - g.y0) * e + Math.sin(k * Math.PI * 2) * g.size * 0.15;
     let hx = g.x1 - g.x0, hy = g.y1 - g.y0;
     const hl = Math.hypot(hx, hy) || 1;
@@ -624,19 +664,7 @@ export class Scene {
     return m;
   }
 
-  /** A little fish: head, body, a wagging tail (or its shadow when col is null). */
-  private fishShape(p: Fish, ox: number, oy: number, col: RGB[] | null, shade: number): void {
-    const sp = Math.hypot(p.vx, p.vy) || 1;
-    const dx = p.vx / sp, dy = p.vy / sp;
-    const wag = Math.sin(p.ph) * 0.9;
-    const pts: [number, number][] = [[1.6, 0], [0.6, 0], [-0.4, 0], [-1.6, wag]];
-    pts.forEach(([o, side], k) => {
-      const x = p.x + dx * o - dy * side + ox, y = p.y + dy * o + dx * side + oy;
-      if (!col) this.darken(x, y, shade);
-      else this.blend(x, y, col[k], shade);
-    });
-  }
-
+  /** In the water: specks, jellyfish, bubbles. */
   private creatures(f: Frame): void {
     const pal = f.pal;
     const glowBoost = f.level;
@@ -645,16 +673,6 @@ export class Scene {
       if (p.vis < 0.02) continue;
       if (pal.bio > 0.3) this.add(p.x, p.y, pal.glow, p.a * p.vis * pal.bio * (0.4 + glowBoost));
       else this.blend(p.x, p.y, pal.speck, p.a * p.vis * 0.7);
-    }
-    // fish: warm accents that brighten when it's loud
-    for (const p of this.fish) {
-      if (p.vis < 0.03) continue;
-      const base = pal.fish[p.col], head = pal.fish[2];
-      const lift = Math.min(1, 0.1 + glowBoost * 0.9) * 0.45;  // louder → brighter
-      const lit = (c: RGB): RGB => [c[0] + (255 - c[0]) * lift, c[1] + (255 - c[1]) * lift, c[2] + (255 - c[2]) * lift];
-      const dark: RGB = [base[0] * 0.75, base[1] * 0.75, base[2] * 0.75];
-      this.fishShape(p, 0, 0, [lit(head), lit(base), base, dark], p.vis);
-      if (pal.bio > 0.3) this.add(p.x, p.y, pal.glow, 0.25 * pal.bio * p.vis * (0.3 + glowBoost));
     }
     // jellyfish: translucent bells that pulse with the pads and glow with the music
     for (const j of this.jellies) {
@@ -682,11 +700,12 @@ export class Scene {
         }
       }
       this.blend(j.x, j.y, pal.foam, 0.35 * glow * j.vis);
-      if (pal.bio > 0.2) {
+      if (pal.bio > 0.2 || j.flash > 0.3) {
         const H2 = R + 3;
+        const k = 0.08 * glow * Math.max(pal.bio, j.flash * 0.5) * j.vis;
         for (let dy = -H2; dy <= H2; dy++) for (let dx = -H2; dx <= H2; dx++) {
           const d2 = dx * dx + dy * dy;
-          if (d2 > r * r && d2 <= H2 * H2 && BAYER[(((j.y + dy) & 3) << 2) | ((j.x + dx) & 3)] < 0.5) this.add(j.x + dx, j.y + dy, pal.glow, 0.08 * glow * pal.bio * j.vis);
+          if (d2 > r * r && d2 <= H2 * H2 && BAYER[((Math.floor(j.y + dy) & 3) << 2) | (Math.floor(j.x + dx) & 3)] < 0.5) this.add(j.x + dx, j.y + dy, pal.glow, k);
         }
       }
     }
@@ -711,10 +730,17 @@ export class Scene {
     const fc: RGB = [pal.foam[0] + (pal.glow[0] - pal.foam[0]) * pal.bio * 0.5, pal.foam[1] + (pal.glow[1] - pal.foam[1]) * pal.bio * 0.5, pal.foam[2] + (pal.glow[2] - pal.foam[2]) * pal.bio * 0.5];
     const foam = pack(fc);
     for (let i = 0; i < this.foamN; i++) this.px[this.foamAt[i]] = foam;
-    // rain rings
+    // rings: raindrops, melody notes, singing bowls
     for (const g of this.rings) {
-      const k = g.life / g.max, r = 0.5 + k * 3.5, n = Math.max(4, Math.ceil(r * 6));
-      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; this.blend(g.x + Math.cos(a) * r, g.y + Math.sin(a) * r, pal.foam, 0.55 * (1 - k)); }
+      const k = g.life / g.max;
+      const e = 1 - (1 - k) * (1 - k); // fast, then slowing
+      const r = 0.5 + e * g.r, n = Math.max(4, Math.ceil(r * 6));
+      const a = g.a * (1 - k) * Math.min(1, g.life * 8);
+      for (let i = 0; i < n; i++) {
+        const t = (i / n) * Math.PI * 2;
+        if (g.glow) this.add(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.glow, a);
+        else this.blend(g.x + Math.cos(t) * r, g.y + Math.sin(t) * r, pal.foam, a);
+      }
     }
     // sparkles: flickering points of light
     for (const s of this.sparks) {

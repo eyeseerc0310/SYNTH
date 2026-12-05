@@ -1,0 +1,399 @@
+// voices.ts — the sea's instruments, each one built live from oscillators and
+// noise every time it plays (no sound files). A voice is a small, short-lived
+// patch of nodes: it plays at time t, fades away, and disconnects itself when
+// its last oscillator stops, so nothing piles up over hours.
+//
+// STRUCK SOUNDS (bells, chimes, kalimba, marimba, glass) are sums of sine
+// "partials". Real bells and bars ring at a few frequencies that are NOT whole
+// multiples of the note (2.76×, 5.4×…); that's what makes them sound like
+// metal or wood instead of a plain tone. High partials die first, like in life.
+
+type AC = AudioContext;
+type Part = [ratio: number, amp: number, decay: number];
+
+const clampPan = (p: number) => Math.max(-1, Math.min(1, p));
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+
+/** A voice's way out: gain → stereo position → destination. */
+function outlet(ctx: AC, dest: AudioNode, level: number, pan: number) {
+  const g = ctx.createGain();
+  g.gain.value = level;
+  const p = ctx.createStereoPanner();
+  p.pan.value = clampPan(pan);
+  g.connect(p).connect(dest);
+  return {
+    g, p,
+    /** clean up when this (the longest-playing) source ends */
+    done(src: AudioScheduledSourceNode) { src.onended = () => { g.disconnect(); p.disconnect(); }; },
+  };
+}
+
+function osc(ctx: AC, type: OscillatorType, f: number): OscillatorNode {
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.value = f;
+  return o;
+}
+
+function noiseSrc(ctx: AC, buf: AudioBuffer, rate = 1): AudioBufferSourceNode {
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.loop = true;
+  s.playbackRate.value = rate;
+  return s;
+}
+
+function filter(ctx: AC, type: BiquadFilterType, f: number, q = 0.7): BiquadFilterNode {
+  const b = ctx.createBiquadFilter();
+  b.type = type;
+  b.frequency.value = f;
+  b.Q.value = q;
+  return b;
+}
+
+/** A struck sound: each partial jumps up and fades away exponentially. */
+function struck(ctx: AC, dest: AudioNode, t: number, f: number, parts: Part[], level: number, pan: number, attack = 0.004, detune = 0): void {
+  const out = outlet(ctx, dest, level, pan);
+  let longest: OscillatorNode | null = null;
+  let maxEnd = 0;
+  for (const [r, a, d] of parts) {
+    if (f * r > 15000) continue;
+    const o = osc(ctx, 'sine', f * r);
+    if (detune) o.detune.value = rnd(-detune, detune);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, t);
+    e.gain.linearRampToValueAtTime(a, t + attack);
+    e.gain.setTargetAtTime(0, t + attack, d / 4); // after `d` seconds it's 2% of the start
+    o.connect(e).connect(out.g);
+    const end = t + attack + d * 1.6;
+    o.start(t);
+    o.stop(end);
+    if (end > maxEnd) { maxEnd = end; longest = o; }
+  }
+  if (longest) out.done(longest);
+}
+
+// ---------- struck and plucked ----------
+
+/** A small bell. */
+export const bell = (ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, f, [[1, 1, 3.6], [2, 0.35, 2.2], [2.76, 0.3, 1.6], [5.4, 0.12, 0.7]], vel, pan);
+
+/** One tube of a wind chime: brighter, quicker, a little out of tune with itself. */
+export const windChime = (ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, f, [[1, 1, 2.6], [2.76, 0.42, 1.3], [5.4, 0.2, 0.6], [8.93, 0.07, 0.3]], vel, pan, 0.002, 4);
+
+/** Kalimba (thumb piano): a round tone with a short metallic "tine" on top. The small fish. */
+export const kalimba = (ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, f, [[1, 1, 1.4], [2.01, 0.1, 0.5], [5.9, 0.16, 0.12]], vel, pan, 0.003);
+
+/** Marimba: wooden, the 4× overtone of a tuned bar. The blue fish. */
+export const marimba = (ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, f, [[1, 1, 0.75], [3.93, 0.28, 0.16], [9.2, 0.06, 0.05]], vel, pan, 0.003);
+
+/** Glass: thin and high. The silver fish. */
+export const glass = (ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number) =>
+  struck(ctx, dest, t, f, [[1, 1, 0.9], [2, 0.18, 0.45], [3, 0.05, 0.2]], vel, pan, 0.006);
+
+/**
+ * Singing bowl: each partial is two sines a hair apart, so they "beat"
+ * (the slow wah-wah-wah of a real bowl). Long and low.
+ */
+export function bowl(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let last: OscillatorNode | null = null;
+  for (const [r, a, d] of [[1, 1, 10], [2.71, 0.42, 6], [4.98, 0.16, 3.5]] as Part[]) {
+    const beat = rnd(0.6, 2.2);
+    for (const df of [0, beat]) {
+      const o = osc(ctx, 'sine', f * r + df);
+      const e = ctx.createGain();
+      e.gain.setValueAtTime(0, t);
+      e.gain.linearRampToValueAtTime(a / 2, t + 0.06);
+      e.gain.setTargetAtTime(0, t + 0.06, d / 4);
+      o.connect(e).connect(out.g);
+      o.start(t);
+      o.stop(t + d * 1.7);
+      if (r === 1) last = o;
+    }
+  }
+  if (last) out.done(last);
+}
+
+/** A jellyfish's note: a soft glassy swell, no strike. */
+export function jellyTone(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let last: OscillatorNode | null = null;
+  for (const [r, a] of [[1, 1], [2, 0.25], [3.01, 0.08]]) {
+    const o = osc(ctx, 'sine', f * r);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, t);
+    e.gain.linearRampToValueAtTime(a, t + 0.35);
+    e.gain.setTargetAtTime(0, t + 0.4, 0.9);
+    o.connect(e).connect(out.g);
+    o.start(t);
+    o.stop(t + 6);
+    last = o;
+  }
+  if (last) out.done(last);
+}
+
+/**
+ * A bubble: a sine that quickly slides UP in pitch while it fades (a real
+ * bubble's ring rises as it reaches the surface). Tuned to the key, so a
+ * stream of bubbles plays a little tune.
+ */
+export function bloop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const len = rnd(0.05, 0.1);
+  const o = osc(ctx, 'sine', f);
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.exponentialRampToValueAtTime(f * rnd(1.7, 2.4), t + len);
+  const e = ctx.createGain();
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(1, t + 0.004);
+  e.gain.setTargetAtTime(0, t + 0.006, len * 0.55);
+  o.connect(e).connect(out.g);
+  o.start(t);
+  o.stop(t + len * 5);
+  out.done(o);
+}
+
+// ---------- breath and voice ----------
+
+/** The melody: a soft flute or ocarina, with breath noise and a vibrato that blooms late. */
+export function flute(ctx: AC, dest: AudioNode, t: number, f: number, dur: number, vel: number, pan: number, noise: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const lp = filter(ctx, 'lowpass', Math.min(9000, f * 6));
+  lp.connect(out.g);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(1, t + 0.14);
+  env.gain.linearRampToValueAtTime(0.8, t + dur);
+  env.gain.setTargetAtTime(0, t + dur, 0.3);
+  env.connect(lp);
+  const o1 = osc(ctx, 'sine', f);
+  const o2 = osc(ctx, 'triangle', f * 2);
+  const g2 = ctx.createGain();
+  g2.gain.value = 0.1;
+  o1.connect(env);
+  o2.connect(g2).connect(env);
+  const lfo = osc(ctx, 'sine', 5.2);
+  const vib = ctx.createGain();
+  vib.gain.setValueAtTime(0, t);
+  vib.gain.linearRampToValueAtTime(f * 0.007, t + Math.min(0.6, dur));
+  lfo.connect(vib);
+  vib.connect(o1.frequency);
+  vib.connect(o2.frequency);
+  const br = noiseSrc(ctx, noise, 1.3);
+  const bp = filter(ctx, 'bandpass', f, 6);
+  const bg = ctx.createGain();
+  bg.gain.setValueAtTime(0.7, t);
+  bg.gain.setTargetAtTime(0.18, t + 0.08, 0.2);
+  br.connect(bp).connect(bg).connect(env);
+  const end = t + dur + 1.8;
+  for (const s of [o1, o2, lfo]) { s.start(t); s.stop(end); }
+  br.start(t, Math.random() * 4);
+  br.stop(end);
+  out.done(o1);
+}
+
+/** A whale's call: a long, sliding moan through a resonant filter, with a ghostly octave above. */
+export function whaleCall(ctx: AC, dest: AudioNode, t: number, base: number, dur: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const o = osc(ctx, 'sawtooth', base);
+  const o2 = osc(ctx, 'sine', base * 2);
+  const shape = [[0, 0.85], [0.4, 1.45], [0.65, 1.25], [1, 0.7]].map(([k, m]) => [t + k * dur, m] as const);
+  for (const [at, m] of shape) {
+    if (at === t) { o.frequency.setValueAtTime(base * m, at); o2.frequency.setValueAtTime(base * 2 * m, at); }
+    else { o.frequency.exponentialRampToValueAtTime(base * m, at); o2.frequency.exponentialRampToValueAtTime(base * 2 * m, at); }
+  }
+  const lfo = osc(ctx, 'sine', rnd(3.5, 5));
+  const v1 = ctx.createGain(); v1.gain.value = base * 0.015;
+  const v2 = ctx.createGain(); v2.gain.value = base * 0.03;
+  lfo.connect(v1).connect(o.frequency);
+  lfo.connect(v2).connect(o2.frequency);
+  const lp = filter(ctx, 'lowpass', base * 3, 4);
+  lp.frequency.setValueAtTime(base * 2.2, t);
+  lp.frequency.linearRampToValueAtTime(base * 4, t + dur * 0.45);
+  lp.frequency.linearRampToValueAtTime(base * 2, t + dur);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(1, t + dur * 0.3);
+  env.gain.setValueAtTime(1, t + dur * 0.7);
+  env.gain.setTargetAtTime(0, t + dur * 0.7, dur * 0.12);
+  const g2 = ctx.createGain(); g2.gain.value = 0.22;
+  o.connect(lp).connect(env);
+  o2.connect(g2).connect(env);
+  env.connect(out.g);
+  const end = t + dur * 1.4;
+  for (const s of [o, o2, lfo]) { s.start(t); s.stop(end); }
+  out.done(o);
+}
+
+// ---------- water and weather ----------
+
+/**
+ * One wave breaking. It builds (filtered noise swelling and opening up as the
+ * wave rises), crashes at `tc` (a burst, a low thump), then washes away as a
+ * soft fizz of foam, drifting across the stereo field as it goes.
+ */
+export function waveBreak(ctx: AC, dest: AudioNode, t: number, tc: number, size: number, pan: number, tone: number, pink: AudioBuffer, brown: AudioBuffer): void {
+  const out = outlet(ctx, dest, 1, pan);
+  out.p.pan.setValueAtTime(clampPan(pan), t);
+  out.p.pan.linearRampToValueAtTime(clampPan(pan + (Math.random() < 0.5 ? -0.35 : 0.35)), tc + 4);
+  const bright = 0.6 + 0.8 * tone;
+  // the body of the wave
+  const body = noiseSrc(ctx, pink, rnd(0.8, 1.15));
+  const lp = filter(ctx, 'lowpass', 180, 0.6);
+  lp.frequency.setValueAtTime(180, t);
+  lp.frequency.exponentialRampToValueAtTime(650 * bright, tc);
+  lp.frequency.exponentialRampToValueAtTime(2400 * bright * (0.6 + 0.4 * size), tc + 0.12);
+  lp.frequency.setTargetAtTime(380, tc + 0.15, 1.1);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.3 * size, Math.max(t + 0.05, tc - 0.05));
+  g.gain.linearRampToValueAtTime(0.85 * size, tc + 0.1);
+  g.gain.setTargetAtTime(0, tc + 0.15, 0.7 + 0.9 * size);
+  body.connect(lp).connect(g).connect(out.g);
+  // the wash: foam fizzing as the water drains back
+  const wash = noiseSrc(ctx, pink, rnd(1.1, 1.4));
+  const hp = filter(ctx, 'highpass', 1400);
+  const lp2 = filter(ctx, 'lowpass', 4200 + 1500 * tone);
+  const g2 = ctx.createGain();
+  g2.gain.setValueAtTime(0, tc);
+  g2.gain.linearRampToValueAtTime(0.13 * size * (0.5 + tone), tc + 0.3);
+  g2.gain.setTargetAtTime(0, tc + 0.35, 1.3);
+  wash.connect(hp).connect(lp2).connect(g2).connect(out.g);
+  // the thump of the water landing
+  const th = noiseSrc(ctx, brown, 1);
+  const lp3 = filter(ctx, 'lowpass', 220);
+  const g3 = ctx.createGain();
+  g3.gain.setValueAtTime(0, tc - 0.02);
+  g3.gain.linearRampToValueAtTime(0.7 * size, tc + 0.05);
+  g3.gain.setTargetAtTime(0, tc + 0.06, 0.35);
+  th.connect(lp3).connect(g3).connect(out.g);
+  const end = tc + 7;
+  body.start(t, Math.random() * 6);
+  wash.start(tc - 0.05, Math.random() * 6);
+  th.start(tc - 0.05, Math.random() * 6);
+  for (const s of [body, wash, th]) s.stop(end);
+  out.done(body);
+}
+
+/** A gust of current through the plants: a hollow whoosh sweeping across. */
+export function swish(ctx: AC, dest: AudioNode, t: number, vel: number, dir: number, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, -dir * 0.7);
+  out.p.pan.linearRampToValueAtTime(clampPan(dir * 0.7), t + 3.2);
+  const s = noiseSrc(ctx, pink, 0.7);
+  const bp = filter(ctx, 'bandpass', 400, 1.4);
+  bp.frequency.setValueAtTime(400, t);
+  bp.frequency.exponentialRampToValueAtTime(1400, t + 1.4);
+  bp.frequency.exponentialRampToValueAtTime(500, t + 3.2);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.5, t + 1.3);
+  g.gain.setTargetAtTime(0, t + 1.6, 0.6);
+  s.connect(bp).connect(g).connect(out.g);
+  s.start(t, Math.random() * 6);
+  s.stop(t + 5.5);
+  out.done(s);
+}
+
+/**
+ * The plants sing: a gust through the seagrass and kelp, like wind through
+ * the strings of an aeolian harp. A few soft notes of the chord swell up with
+ * the gust and fade with it, each wavering a little as the strands sway.
+ */
+export function aeolian(ctx: AC, dest: AudioNode, t: number, freqs: number[], vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const lp = filter(ctx, 'lowpass', 1800, 0.5);
+  lp.connect(out.g);
+  let last: OscillatorNode | null = null;
+  let maxEnd = 0;
+  freqs.forEach((f, i) => {
+    const at = t + 0.3 + i * rnd(0.15, 0.4);
+    const dur = rnd(3, 5);
+    const o = osc(ctx, 'triangle', f);
+    const o2 = osc(ctx, 'sine', f * 2.002);   // a soft octave, a hair sharp: it shimmers
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.24 / Math.sqrt(freqs.length), at + rnd(0.9, 1.5));
+    g.gain.setTargetAtTime(0, at + dur * 0.45, dur * 0.22);
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.35;
+    const vib = osc(ctx, 'sine', rnd(3.5, 5.5)); // the waver
+    const vd = ctx.createGain();
+    vd.gain.value = f * 0.004;
+    vib.connect(vd);
+    vd.connect(o.frequency);
+    vd.connect(o2.frequency);
+    o.connect(g);
+    o2.connect(g2).connect(g);
+    g.connect(lp);
+    const end = at + dur + 1.5;
+    for (const n of [o, o2, vib]) { n.start(at); n.stop(end); }
+    if (end > maxEnd) { maxEnd = end; last = o; }
+  });
+  if (last) out.done(last);
+}
+
+/** Distant thunder: a deep rolling rumble (and a crack, if it's close). */
+export function thunder(ctx: AC, dest: AudioNode, t: number, vel: number, brown: AudioBuffer, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, rnd(-0.5, 0.5));
+  const r = noiseSrc(ctx, brown, rnd(0.45, 0.65));
+  const lp = filter(ctx, 'lowpass', rnd(150, 260));
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(1, t + rnd(0.5, 1.1));
+  g.gain.setTargetAtTime(0, t + 1.3, rnd(1.6, 2.6));
+  const roll = ctx.createGain();
+  roll.gain.value = 0.75;
+  const lfo = osc(ctx, 'sine', rnd(1.6, 2.6));
+  const depth = ctx.createGain();
+  depth.gain.value = 0.25;
+  lfo.connect(depth).connect(roll.gain);
+  r.connect(lp).connect(g).connect(roll).connect(out.g);
+  const end = t + 11;
+  r.start(t, Math.random() * 6);
+  r.stop(end);
+  lfo.start(t);
+  lfo.stop(end);
+  if (vel > 0.6) {
+    const c = noiseSrc(ctx, pink, 1);
+    const hp = filter(ctx, 'highpass', 600);
+    const gc = ctx.createGain();
+    gc.gain.setValueAtTime(0, t);
+    gc.gain.linearRampToValueAtTime(0.18, t + 0.02);
+    gc.gain.setTargetAtTime(0, t + 0.05, 0.25);
+    c.connect(hp).connect(gc).connect(out.g);
+    c.start(t, Math.random() * 6);
+    c.stop(t + 2);
+  }
+  out.done(r);
+}
+
+/** One chord of the pads: every note two slightly detuned oscillators, slow in, slow out. */
+export function padChord(ctx: AC, dest: AudioNode, t: number, notes: number[], dur: number, hz: (n: number) => number): void {
+  const attack = 4.5, release = 7;
+  notes.forEach((n, i) => {
+    const bass = i === 0;
+    const f = hz(n);
+    const o1 = osc(ctx, bass ? 'sine' : 'triangle', f);
+    const o2 = osc(ctx, bass ? 'triangle' : 'sawtooth', f);
+    o2.detune.value = rnd(-7, 7);
+    const m2 = ctx.createGain();
+    m2.gain.value = bass ? 0.25 : 0.12;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.setTargetAtTime(bass ? 0.32 : 0.16, t, attack / 3);
+    env.gain.setTargetAtTime(0, t + dur, release / 4);
+    const out = outlet(ctx, dest, 1, bass ? 0 : (i % 2 ? -1 : 1) * rnd(0.25, 0.65));
+    o1.connect(env);
+    o2.connect(m2).connect(env);
+    env.connect(out.g);
+    const end = t + dur + release * 1.6;
+    o1.start(t); o2.start(t);
+    o1.stop(end); o2.stop(end);
+    out.done(o1);
+  });
+}
