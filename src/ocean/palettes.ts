@@ -73,7 +73,7 @@ export const PALETTES: Palette[] = [
     foam: hex('#62f0d3'), glint: hex('#a8fff0'), speck: hex('#6ce8cf'),
     fish: hexes('#ff9e78', '#ffbf7a', '#ffe39b'), tang: hexes('#3f6fd0', '#7ea4f0', '#e0c25a'), silver: hex('#b4f0f4'),
     jelly: hex('#89e6ff'), weed: [hex('#0f3229'), hex('#1b4a3a')], grass: [hex('#164a3a'), hex('#22604a')], kelp: [hex('#2a3622'), hex('#3c4a2c')],
-    coral: hexes('#d86a74', '#d08a4c', '#9a72cc', '#cdb862', '#d65c8a'), rock: hexes('#466466', '#344d51', '#273b42', '#1a2a32'), turtle: [hex('#3a2e20'), hex('#4f6a54')], crab: hex('#a8463a'),
+    coral: hexes('#a86b71', '#a8815e', '#856ea0', '#b0a474', '#a5617b'), rock: hexes('#466466', '#344d51', '#273b42', '#1a2a32'), turtle: [hex('#3a2e20'), hex('#4f6a54')], crab: hex('#a8463a'),
     bubble: hex('#8ef5ff'), glow: hex('#76ffde'), star: hex('#b0573a'),
     caustics: 0.14, light: 0.85, bio: 1,
     uiBg: hex('#040a15'), uiLine: hex('#4a9585'), uiText: hex('#cdeee6'), uiDim: hex('#7cc0ae'),
