@@ -186,9 +186,10 @@ export class Scene implements Surface {
     this.depth = new Float32Array(W * H);
     this.crest = new Float32Array(W * H);
     this.foamAt = new Int32Array(W * H);
-    // caustic texels per pixel; with big pixels, draw the net's lines thicker so none slip between them
+    // caustic texels per pixel; the lines are about a pixel wide (a texel at
+    // Medium), and with big pixels a little wider in texels so none slip between them
     const cs = 240 / U;
-    this.causBase = 2.3 * Math.max(1, cs);
+    this.causBase = 1.05 * Math.max(1, cs);
     this.cu = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs));
     this.cv = Int32Array.from({ length: H }, (_, y) => Math.round(y * cs));
     this.cu2 = Int32Array.from({ length: W }, (_, x) => Math.round(x * cs * 0.72));
@@ -589,7 +590,7 @@ export class Scene implements Surface {
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
     const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
     const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.4 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
+    const causAmt = pal.caustics * 0.5 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
     const lift = 0.12 * flash;                            // lightning lifts even the darkest water
@@ -610,7 +611,7 @@ export class Scene implements Surface {
     // (see caustics.ts); the waves only bend them, as they bend the sand.
     const CA = this.caus.a, CB = this.caus.b, fb = this.caus.mix, fa = 256 - fb;
     // under a crest the light is gathered: lines brighter and sharper; in a trough, wider and dimmer
-    const fk = (0.3 + 0.35 * f.swell) * wv;
+    const fk = (0.4 + 0.4 * f.swell) * wv;
     const rowA = new Int32Array(8), rowB = new Int32Array(8);
     for (let q = 0; q < 8; q++) {
       const w = this.causBase * (1.45 - 0.8 * ((q + 0.5) / 8));
@@ -659,8 +660,10 @@ export class Scene implements Surface {
         if (fo < 0) fo = 0; else if (fo > 0.999) fo = 0.999;
         const fq = (fo * 8) | 0;
         const a1 = LUT[rowA[fq] | q1], a2 = LUT[rowB[fq] | q2];
-        const c = (a1 + 0.4 * a2) * (0.4 + 1.2 * fo);
-        let L = sand[j] * (1 - d * 0.5) + c * causAmt * (1 - d * 0.6) + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
+        // the light: gathered under the crests passing over, faint in the troughs, and fading out in deep water
+        const sh = 1 - d;
+        const c = (a1 + 0.4 * a2) * (0.2 + 1.7 * fo * fo) * Math.min(1, sh * sh * 2);
+        let L = sand[j] * (1 - d * 0.5) + c * causAmt + h * crestK + (gx * 0.55 - gy * 0.83) * slopeK;
         L = (L + (0.36 - L) * murk) * light + lift;
         const bay = BAYER[by | (x & 3)];
         let k = (L * top + bay) | 0;
