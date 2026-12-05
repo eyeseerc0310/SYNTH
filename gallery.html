@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SHALLOWS · sprite gallery</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 16px 20px 40px; background: #15171a; color: #d8dde2; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    h1 { font-size: 16px; margin: 0 0 4px; letter-spacing: .08em; }
+    h2 { font-size: 14px; margin: 28px 0 6px; letter-spacing: .06em; color: #fff; }
+    p { margin: 0 0 10px; color: #9aa4ad; max-width: 80ch; }
+    .size { margin: 10px 0 4px; color: #9aa4ad; }
+    .row { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; padding-bottom: 4px; }
+    figure { margin: 0; flex: none; }
+    figcaption { color: #7d8790; margin-top: 2px; }
+    canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  </style>
+</head>
+<body>
+  <h1>SHALLOWS · SPRITE GALLERY</h1>
+  <p>Debug page: the reef's sprites on plain sand, in each palette, at each pixel size (one sea pixel shown as 10, 6 and 4 screen pixels, as on a 1440 × 900 screen). Fish are drawn at the top of each plate for scale.</p>
+  <div id="gallery"></div>
+  <script type="module" src="/src/ocean/gallery.ts"></script>
+</body>
+</html>
