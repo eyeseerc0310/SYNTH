@@ -1,0 +1,42 @@
+/* pixel.css (shared) — what the pages have in common: the colour tokens,
+   the pixel font, and the pixel button (square edges, a 2 px border, a hard
+   drop shadow). SHALLOWS sets the colours from its palette as it glides. */
+
+:root {
+  /* SHALLOWS' Day colours (its controls follow the sea's palette) */
+  --o-bg: 13, 58, 68;        /* the glass, as r, g, b */
+  --o-line: #e9dcb4;
+  --o-text: #fbf1d4;
+  --o-dim: #bcdcc4;
+  --o-acc: #ff9a5a;
+  --o-ink: #0d3a44;
+  --o-fill: #8cc0a0;
+  --o-fill-dim: #3f7c70;
+  /* pixel glass: the palette's deepest colour, see-through, with a fine dither */
+  --o-glass: repeating-conic-gradient(rgba(255, 255, 255, .045) 0 25%, transparent 0 50%) 0 0 / 4px 4px, rgba(var(--o-bg), .86);
+  --o-shadow: rgba(2, 12, 16, .55);
+  --o-px: "Silkscreen", ui-monospace, "SF Mono", Menlo, monospace;
+  --o-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;  /* small helper text (the pixel font blurs below 16 px) */
+  --o-ease: cubic-bezier(.45, 0, .2, 1);  /* slow, fast, slow */
+}
+
+.px-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 14px;
+  border: 2px solid var(--o-line);
+  border-radius: 0;
+  background: var(--o-glass);
+  color: var(--o-text);
+  font: 16px/1 var(--o-px);
+  text-decoration: none;
+  box-shadow: 0 4px 0 var(--o-shadow);
+  cursor: pointer;
+  transition: transform .12s var(--o-ease), box-shadow .12s var(--o-ease), background .2s var(--o-ease);
+}
+.px-btn.icon { width: 44px; padding: 0; }
+.px-btn svg { display: block; fill: currentColor; }
+.px-btn:hover, .px-btn:focus-visible { background: rgb(var(--o-bg)); }
+.px-btn:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
+.px-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--o-shadow); }
+.px-btn[hidden] { display: none; }
+

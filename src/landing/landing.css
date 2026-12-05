@@ -1,6 +1,51 @@
-/* landing.css — the front page (placeholder until the sky and the cards arrive). */
-html, body { margin: 0; height: 100%; }
-body.landing { background: #7fb6d6; color: #fbf1d4; font-family: "Silkscreen", ui-monospace, monospace; display: grid; place-items: center; }
-.l-main { text-align: center; }
-.l-title { font-size: 28px; font-weight: 400; letter-spacing: .12em; margin: 0 0 24px; }
-.l-link { color: inherit; font-size: 16px; letter-spacing: .1em; }
+/* landing.css — the front page: a full-window pixel sky, the title over it,
+   and a mute button. (Colours, font and the pixel button: shared/pixel.css.) */
+
+@import '../shared/pixel.css';
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body.landing {
+  background: #000;
+  color: var(--o-text);
+  font: 16px/1.2 var(--o-px);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none; /* dragging blows the clouds; no scrolling or zooming */
+  user-select: none; -webkit-user-select: none;
+}
+
+/* ---------- the sky ---------- */
+.l-canvas {
+  position: fixed; left: 0; top: 0;
+  image-rendering: pixelated; image-rendering: crisp-edges;
+  opacity: 0;
+  transition: opacity 1.8s var(--o-ease);
+}
+.l-near { pointer-events: none; }
+body.lit .l-canvas { opacity: 1; }
+
+/* ---------- the title ---------- */
+.l-main { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
+/* the pixel font is sharp at multiples of 8 px */
+.l-title {
+  margin: 0; font-size: 32px; font-weight: 400; letter-spacing: 4px;
+  color: var(--o-text);
+  text-shadow: 0 4px 0 var(--o-shadow);
+  opacity: 0; transform: translateY(8px);
+  transition: opacity 1.4s var(--o-ease), transform 1.8s var(--o-ease);
+}
+@media (min-width: 700px) { .l-title { font-size: 64px; letter-spacing: 8px; text-shadow: 0 8px 0 var(--o-shadow); } }
+.l-title.in { opacity: 1; transform: none; }
+.l-title.out { opacity: 0; transform: translateY(-8px); transition-duration: 1.2s, 1.6s; }
+
+/* ---------- sound on / off ---------- */
+.l-mute {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  opacity: 0; transition: opacity 1s var(--o-ease) 1.5s, transform .12s var(--o-ease), box-shadow .12s var(--o-ease), background .2s var(--o-ease);
+}
+body.lit .l-mute { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .l-title, .l-title.in, .l-title.out { transform: none; }
+}

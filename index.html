@@ -5,17 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ECOSYNTH</title>
   <meta name="description" content="Generated pixel-art places with live ambient sound.">
-  <meta name="theme-color" content="#7fb6d6">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap">
 </head>
 <body class="landing">
+  <!-- the sky (behind), and the nearest clouds (in front; they never take clicks) -->
+  <canvas id="sky" class="l-canvas" aria-hidden="true"></canvas>
   <main class="l-main">
-    <h1 class="l-title">ECOSYNTH</h1>
-    <a class="l-link" href="./ocean.html">SHALLOWS</a>
+    <h1 class="l-title" id="title">ECOSYNTH</h1>
   </main>
+  <canvas id="near" class="l-canvas l-near" aria-hidden="true"></canvas>
+  <button class="px-btn icon l-mute" id="mute" type="button"></button>
   <script type="module" src="./src/landing/main.ts"></script>
 </body>
 </html>

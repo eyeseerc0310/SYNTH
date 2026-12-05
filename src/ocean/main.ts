@@ -11,6 +11,7 @@
 // speed down to a stop; resuming picks the audio clock up from wherever the
 // picture stopped.
 
+import '../shared/pixel.css';
 import '../styles/ocean.css';
 import { OceanAudio, type OceanParams } from './audio';
 import { Tide, breath, swellPeriod } from './tide';
