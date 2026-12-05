@@ -79,15 +79,23 @@ body.quiet { cursor: none; }
   transition: opacity .8s var(--o-ease);
 }
 .o-bar > * { pointer-events: auto; }
-.o-title {
-  display: flex; align-items: center; min-height: 44px; padding: 0 14px;
-  font-size: 16px; letter-spacing: 2px;
+/* the status: on glass, so it reads over bright sand */
+.o-status {
+  display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 0 12px;
+  font-size: 16px; letter-spacing: 1px; white-space: nowrap;
   color: var(--o-text);
-  background: var(--o-glass);   /* on glass, so it reads over bright sand */
+  background: var(--o-glass);
   border: 2px solid var(--o-line);
   box-shadow: 0 4px 0 var(--o-shadow);
   pointer-events: none;
+  transition: opacity .8s var(--o-ease);
 }
+.o-name { letter-spacing: 2px; }
+.o-chip { display: inline-flex; align-items: center; gap: 6px; }
+.o-chip[hidden] { display: none; }
+.o-chip svg { display: block; fill: currentColor; }
+.o-scene { color: var(--o-dim); }
+.o-chip-paused { color: var(--o-acc); }
 .o-right { display: flex; gap: 10px; margin-left: auto; }
 
 /* ---------- the panel: a sheet on phones, a side panel when there's room ---------- */
@@ -341,22 +349,6 @@ body.side-away .o-float, body.side-away .o-edge { transition: opacity .5s var(--
 .o-card .o-hint { font-size: 12px; }
 @media (hover: none) { .o-hint { display: none; } }
 
-/* ---------- paused: a label in the middle of the top bar (clear of the panel) ---------- */
-.o-paused {
-  position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top));
-  transform: translateX(-50%);
-  display: flex; align-items: center; min-height: 44px;
-  padding: 0 14px;
-  border: 2px solid var(--o-line);
-  background: var(--o-glass);
-  box-shadow: 4px 4px 0 var(--o-shadow);
-  font-size: 16px; letter-spacing: 3px;
-  opacity: 0; pointer-events: none;
-  transition: opacity .6s var(--o-ease);
-}
-body.paused .o-paused { opacity: 1; }
-body.side-open .o-paused { left: calc((100vw - 384px) / 2); }
-
 /* for screen readers only */
 .o-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -367,9 +359,15 @@ body.idle .o-right, body.idle .o-panel, body.idle .o-float, body.idle .o-edge { 
 /* fullscreen: the controls step aside while nobody's touching anything */
 body.quiet .o-bar, body.quiet .o-bar > *, body.quiet .o-panel, body.quiet .o-float, body.quiet .o-edge { opacity: 0; pointer-events: none; }
 
-/* phones: the title gives way */
+/* phones: the name and the back button's word give way to the chips */
 @media (max-width: 520px) {
-  .o-title { display: none; }
+  .o-name { display: none; }
+  .o-status.empty { opacity: 0; }
+  #back { width: 44px; padding: 0; }
+  #back span { display: none; }
+  .o-status { gap: 10px; padding: 0 8px; }
+  /* very narrow and everything showing: the scene's name waits */
+  .o-status:has(#st-sleep:not([hidden])):has(#st-paused:not([hidden])) .o-scene { display: none; }
   .o-card h1 { font-size: 24px; letter-spacing: 3px; }
   .o-card { padding: 22px 20px 18px; }
 }

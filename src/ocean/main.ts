@@ -39,6 +39,8 @@ interface Settings {
   sideOpen: boolean;                   // wider screens: the side panel is out
   pinned: boolean;                     // … and stays out (or hides itself when you leave it)
   tab: Tab;
+  scene: string;                       // the preset last picked ('' = none)
+  sceneSig: string;                    // … and what it set, to tell when you've changed it since
   version: number;                     // of the saved layout, for moving old saves forward
 }
 const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
@@ -47,7 +49,7 @@ const DEFAULTS: Settings = {
   key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
   palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
   sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
-  version: 3,
+  scene: '', sceneSig: '', version: 3,
 };
 const CYCLE = 3;
 const SLEEPS = [0, 15, 30, 60, 90];
@@ -73,13 +75,14 @@ function load(): Settings {
     if (typeof saved.sideOpen === 'boolean') s.sideOpen = saved.sideOpen;
     else if (typeof saved.panelOpen === 'boolean') s.sideOpen = saved.panelOpen;
     if (typeof saved.pinned === 'boolean') s.pinned = saved.pinned;
+    if (typeof saved.scene === 'string' && typeof saved.sceneSig === 'string') { s.scene = saved.scene.slice(0, 24); s.sceneSig = saved.sceneSig; }
     if (['mix', 'sound', 'look'].includes(saved.tab)) s.tab = saved.tab;
   } catch { /* private mode, or nothing saved yet */ }
   return s;
 }
 const s = load();
 let saveT = 0;
-const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
+const save = () => { showStatus(); clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
 const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, s.mix[L] / 100])) as Mix;
 const params = (): OceanParams => ({
   intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
@@ -109,6 +112,7 @@ const ICON = {
   pin: pix(['.XXXXX.', '..XXX..', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...']),
   hide: pix(['XX..X..', '.XX..X.', '..XX..X', '.XX..X.', 'XX..X..']),
   panel: pix(['XXXXXXX', 'X...X.X', 'X...X.X', 'X...X.X', 'X...X.X', 'XXXXXXX']),
+  moon: pix(['..XXX..', '.XX....', 'XX.....', 'XX.....', 'XX.....', '.XX....', '..XXX..']),
 };
 $('back').innerHTML = `${ICON.back}<span>SYNTH</span>`;
 $('pin').innerHTML = ICON.pin;
@@ -120,6 +124,23 @@ const controls = $('controls');
 const refreshers: (() => void)[] = [];
 const add = <C extends { el: HTMLElement; refresh(): void }>(parent: HTMLElement, c: C): C => { parent.appendChild(c.el); refreshers.push(c.refresh); return c; };
 const refreshAll = () => refreshers.forEach(f => f());
+
+// ---------- the status along the top ----------
+// The scene you picked (with * once you've changed it since), the sleep
+// countdown, and PAUSED. Not a live region: the countdown would be read out
+// every second (pausing and the timer are announced once instead).
+const sceneSig = () => JSON.stringify([s.intensity, s.palette, s.key, s.pace, LAYERS.map(L => s.mix[L])]);
+const statusEl = $('status');
+const stScene = $('st-scene'), stSleep = $('st-sleep'), stPaused = $('st-paused');
+function chip(el: HTMLElement, html: string): void {
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.hidden = !html;
+}
+function showStatus(): void {
+  chip(stScene, s.scene ? s.scene.toUpperCase() + (sceneSig() === s.sceneSig ? '' : '*') : '');
+  statusEl.classList.toggle('empty', stScene.hidden && stSleep.hidden && stPaused.hidden);
+}
+showStatus();
 
 // presets: a whole scene at once
 interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
@@ -147,6 +168,8 @@ for (const [name, p] of Object.entries(PRESETS)) {
     const v = typeof p === 'function' ? p() : p;
     // a preset brings its own colours, unless you've chosen to cycle through them
     Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+    s.scene = name;
+    s.sceneSig = sceneSig();
     refreshAll();
     changed();
   });
@@ -466,6 +489,8 @@ function togglePause(): void {
 }
 function showPause(): void {
   body.classList.toggle('paused', paused);
+  stPaused.hidden = !paused;
+  showStatus();
   for (const { play } of minis) {
     play.innerHTML = paused ? ICON.play : ICON.pause;
     play.setAttribute('aria-label', paused ? 'Play (space)' : 'Pause (space)');
@@ -502,10 +527,13 @@ function setFade(f: number): void {
   audio.setFade(f);
 }
 function sleepTick(): void {
-  if (!sleepEnd) { setFade(1); sleepRow.note(''); return; }
+  if (!sleepEnd) { setFade(1); sleepRow.note(''); chip(stSleep, ''); showStatus(); return; }
   const left = (sleepEnd - Date.now()) / 1000;
   setFade(Math.min(1, Math.max(0, left / Math.min(180, s.sleep * 15))));
-  sleepRow.note(left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '');
+  const clock = left > 0 ? `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}` : '';
+  sleepRow.note(clock);
+  chip(stSleep, clock && `${ICON.moon}${clock}`);
+  showStatus();
   if (left <= 0) {
     sleepEnd = 0;
     s.sleep = 0;
