@@ -547,6 +547,59 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // with a finger there's no "leaving": a touch on the sea puts it away
   canvas.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && autoHides()) setSide(false); });
 
+  // The panel's own scrollbar, in the frame's style (the browser's is hidden):
+  // a cream thumb on a thin line; drag it, or tap the line to jump there.
+  {
+    const inner = $('controls');
+    const bar = document.createElement('div');
+    bar.className = 'o-scroll';
+    bar.setAttribute('aria-hidden', 'true');   // (the panel scrolls with a finger, the wheel and the keyboard as before)
+    bar.innerHTML = '<i class="o-scroll-thumb"></i>';
+    panelBody.appendChild(bar);
+    const thumb = bar.firstElementChild as HTMLElement;
+    let raf = 0, th = 0, room = 0;
+    const place = () => {
+      raf = 0;
+      const H = inner.clientHeight, S = inner.scrollHeight, show = S > H + 1;
+      if (bar.hidden === show) bar.hidden = !show;
+      if (!show) return;
+      const T = bar.clientHeight;
+      th = Math.max(32, Math.round((T * H) / S / 2) * 2);   // (whole art pixels)
+      room = Math.max(1, T - th);
+      const y = Math.round((room * inner.scrollTop) / (S - H) / 2) * 2;
+      thumb.style.height = `${th}px`;
+      thumb.style.transform = `translateY(${y}px)`;
+    };
+    const soon = () => { if (!raf) raf = requestAnimationFrame(place); };
+    inner.addEventListener('scroll', soon, { passive: true });
+    const ro = new ResizeObserver(soon);
+    ro.observe(inner);
+    for (const c of inner.children) ro.observe(c);   // (a tab switch changes how much there is)
+    let grip: { id: number; y0: number; top0: number } | null = null;
+    bar.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      const r = thumb.getBoundingClientRect();
+      const span = inner.scrollHeight - inner.clientHeight;
+      if (e.clientY < r.top || e.clientY > r.bottom) {
+        // on the line: the thumb's middle comes to where you pressed
+        const br = bar.getBoundingClientRect();
+        inner.scrollTop = ((e.clientY - br.top - th / 2) / room) * span;
+      }
+      grip = { id: e.pointerId, y0: e.clientY, top0: inner.scrollTop };
+      bar.classList.add('drag');
+      try { bar.setPointerCapture(e.pointerId); } catch { /* gone */ }
+    });
+    bar.addEventListener('pointermove', e => {
+      if (!grip || e.pointerId !== grip.id) return;
+      inner.scrollTop = grip.top0 + ((e.clientY - grip.y0) / room) * (inner.scrollHeight - inner.clientHeight);
+    });
+    const ungrip = (e: PointerEvent) => { if (grip && e.pointerId === grip.id) { grip = null; bar.classList.remove('drag'); } };
+    bar.addEventListener('pointerup', ungrip);
+    bar.addEventListener('pointercancel', ungrip);
+    soon();
+  }
+
   sheetMQ.addEventListener?.('change', layout);
   layout();
   document.fonts?.ready.then(layout);
