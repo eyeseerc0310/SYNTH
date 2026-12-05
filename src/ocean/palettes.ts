@@ -27,6 +27,15 @@ export interface Palette {
   caustics: number;   // how strong the light patterns on the sand are
   light: number;      // overall brightness of the scene
   bio: number;        // how much things glow (night)
+  // the controls' colours, so the panel turns with the sea
+  uiBg: RGB;          // the glass (drawn see-through)
+  uiLine: RGB;        // borders, the chosen tab
+  uiText: RGB;
+  uiDim: RGB;         // labels
+  uiAcc: RGB;         // Intensity, focus rings, START
+  uiInk: RGB;         // text on light fills
+  uiFill: RGB;        // a slider's fill (what you hear)
+  uiFillDim: RGB;     // a layer's setting beyond what you hear
 }
 
 const hex = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
@@ -42,6 +51,8 @@ export const PALETTES: Palette[] = [
     coral: hexes('#ff7a6b', '#ffa94d', '#b77de0', '#ffd45e', '#ff5d8f'), turtle: [hex('#7a5530'), hex('#8f9a5c')], crab: hex('#e0533a'),
     bubble: hex('#ecfdff'), glow: hex('#8ff7e4'), star: hex('#f47b4a'),
     caustics: 0.55, light: 1, bio: 0,
+    uiBg: hex('#0d3a44'), uiLine: hex('#e9dcb4'), uiText: hex('#fbf1d4'), uiDim: hex('#bcdcc4'),
+    uiAcc: hex('#ff9a5a'), uiInk: hex('#0d3a44'), uiFill: hex('#8cc0a0'), uiFillDim: hex('#3f7c70'),
   },
   {
     name: 'Dusk',
@@ -52,6 +63,8 @@ export const PALETTES: Palette[] = [
     coral: hexes('#ff8576', '#ffb067', '#c48ad8', '#ffd98a', '#ff6f9b'), turtle: [hex('#5e4230'), hex('#a09a74')], crab: hex('#ee6a48'),
     bubble: hex('#ffe9f0'), glow: hex('#a3efff'), star: hex('#ff8a5c'),
     caustics: 0.38, light: 0.95, bio: 0.25,
+    uiBg: hex('#1a1c38'), uiLine: hex('#f0c79c'), uiText: hex('#ffe8c8'), uiDim: hex('#d4b2a8'),
+    uiAcc: hex('#ffb067'), uiInk: hex('#1a1c38'), uiFill: hex('#dcae8c'), uiFillDim: hex('#6e5d74'),
   },
   {
     name: 'Night',
@@ -62,6 +75,8 @@ export const PALETTES: Palette[] = [
     coral: hexes('#d86a74', '#d08a4c', '#9a72cc', '#cdb862', '#d65c8a'), turtle: [hex('#3a2e20'), hex('#4f6a54')], crab: hex('#a8463a'),
     bubble: hex('#8ef5ff'), glow: hex('#76ffde'), star: hex('#b0573a'),
     caustics: 0.14, light: 0.85, bio: 1,
+    uiBg: hex('#040a15'), uiLine: hex('#4a9585'), uiText: hex('#cdeee6'), uiDim: hex('#7cc0ae'),
+    uiAcc: hex('#76ffde'), uiInk: hex('#040a15'), uiFill: hex('#4a9585'), uiFillDim: hex('#1f4a4a'),
   },
 ];
 
