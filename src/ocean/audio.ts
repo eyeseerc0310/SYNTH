@@ -29,7 +29,7 @@
 // bubbles rise on their bloops, lightning flashes before the thunder).
 
 import { Tide, breath, smooth, swellPeriod } from './tide';
-import { LAYERS, amounts, type EventType, type Layer, type Mix, type OceanEvent } from './life';
+import { LAYERS, POKE, amounts, type EventType, type Layer, type Mix, type OceanEvent } from './life';
 import { KEYS, chordNotes, midiHz, pick, scaleNotes } from './music';
 import * as V from './voices';
 
@@ -346,8 +346,8 @@ export class OceanAudio {
     return next;
   }
 
-  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number, dx?: number, dy?: number): void {
-    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y, dx, dy });
+  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number, dx?: number, dy?: number, who?: number): void {
+    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y, dx, dy, who });
     if (this.events.length > 300) this.events.shift(); // nobody's watching (background tab)
   }
 
@@ -631,6 +631,67 @@ export class OceanAudio {
     s.g.gain.setTargetAtTime(0, now, 0.3);
     s.src.stop(now + 2.5);
     s.src.onended = () => s.p.disconnect();
+  }
+
+  /**
+   * You touched a creature (what kind, which one, where it is): it answers in
+   * its own voice, on its own layer's channel. A jellyfish sings and glows,
+   * coral breathes a few bubbles, a crab clicks and scuttles off, a turtle
+   * gives a low wooden note and turns away, a starfish or shell rings like
+   * glass, a school plays its notes, the whale (or ray) calls softly.
+   */
+  poke(kind: number, who: number, u: number, v: number): void {
+    if (!this.ctx || this.paused) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    const pan = Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4));
+    const ev = (at: number, note: number, vel: number) => this.emit('poke', at, note, vel, pan, kind, u, v, undefined, undefined, who);
+    switch (kind) {
+      case POKE.jelly: {
+        const note = pick(chordNotes(this.chordNow, 72, 88));
+        V.jellyTone(ctx, this.bus.jelly, t, hz(note), 0.9, pan);
+        ev(t, note, 0.9);
+        break;
+      }
+      case POKE.coral: { // a little run of bubbles up the chord, one bubble each
+        const notes = chordNotes(this.chordNow, 67, 91);
+        let i = Math.floor(Math.random() * Math.max(1, notes.length - 4)), at = t;
+        for (let k = 0, n = 3 + Math.floor(Math.random() * 3); k < n; k++, i++, at += rnd(0.08, 0.18)) {
+          const note = notes[Math.min(notes.length - 1, i)], vel = rnd(0.5, 0.85);
+          V.bloop(ctx, this.bus.coral, at, hz(note), vel, pan + rnd(-0.1, 0.1));
+          ev(at, note, vel);
+        }
+        break;
+      }
+      case POKE.crab: {
+        let at = t;
+        for (let k = 0, n = 3 + Math.floor(Math.random() * 3); k < n; k++, at += rnd(0.05, 0.11)) V.claw(ctx, this.bus.coral, at, rnd(0.35, 0.6), pan);
+        ev(t, 0, 0.6);
+        break;
+      }
+      case POKE.turtle: { // the key's root, low, and its fifth a moment later
+        const root = scaleNotes(this.key, 48, 60)[0];
+        V.marimba(ctx, this.bus.fish, t, hz(root), 0.8, pan);
+        V.marimba(ctx, this.bus.fish, t + 0.18, hz(root + 7), 0.45, pan);
+        ev(t, root, 0.8);
+        break;
+      }
+      case POKE.star: {
+        const note = pick(scaleNotes(this.key, 84, 96));
+        V.glass(ctx, this.touchBus, t, hz(note), 0.5, pan);
+        ev(t, note, 0.5);
+        break;
+      }
+      case POKE.fish: // the school plays its run (and turns); the fish nearest dart off
+        this.pluckRun(t, who, 0);
+        ev(t, 0, 0.6);
+        break;
+      case POKE.giant: {
+        const root = 45 + (this.chordNow[0] % 12);
+        V.whaleCall(ctx, this.bus.whale, t, hz(root + 12), 2.5, 0.6, pan);
+        ev(t, root + 12, 0.6);
+        break;
+      }
+    }
   }
 
   /**

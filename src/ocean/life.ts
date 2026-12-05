@@ -39,7 +39,7 @@ export function amounts(I: number, mix: Mix): Mix {
 export const zeroMix = (): Mix => ({ waves: 0, music: 0, melody: 0, chimes: 0, fish: 0, coral: 0, plants: 0, jelly: 0, whale: 0, rain: 0 });
 
 /** Things that happen, decided by the sound and shown by the picture. */
-export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'whale' | 'thunder' | 'touch' | 'stir' | 'feed' | 'nibble';
+export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'whale' | 'thunder' | 'touch' | 'stir' | 'feed' | 'nibble' | 'poke';
 export interface OceanEvent {
   t: number;        // scene time
   type: EventType;
@@ -51,7 +51,16 @@ export interface OceanEvent {
   y?: number;
   dx?: number;      // which way (a stir): a unit vector on the screen
   dy?: number;
+  who?: number;     // which creature you touched (a poke; idx says what kind)
 }
+
+/** The creatures you can touch (a poke's idx). */
+export const POKE = { jelly: 0, turtle: 1, crab: 2, coral: 3, star: 4, fish: 5, giant: 6 } as const;
+/** Each one's layer (a starfish or shell is yours: no layer). */
+const POKE_LAYER: (Layer | undefined)[] = ['jelly', 'fish', 'coral', 'coral', undefined, 'fish', 'whale'];
+
+/** Which layer an event belongs to (the panel's little lights), if any. */
+export const layerOf = (e: OceanEvent): Layer | undefined => (e.type === 'poke' ? POKE_LAYER[e.idx] : EVENT_LAYER[e.type]);
 
 /** Which layer each event belongs to (the panel's little lights). A touch is yours: no layer. */
 export const EVENT_LAYER: Partial<Record<EventType, Layer>> = {

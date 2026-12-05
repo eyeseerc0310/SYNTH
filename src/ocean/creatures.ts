@@ -12,7 +12,7 @@
 
 import { smooth } from './tide';
 import { shade, type Palette, type RGB } from './palettes';
-import type { Mix } from './life';
+import { POKE, type Mix } from './life';
 
 /** What the creatures draw onto. */
 export interface Surface {
@@ -55,7 +55,7 @@ interface Blade { dx: number; dy: number; len: number; ph: number; ang: number }
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[] }
 interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
-interface Turtle { x: number; y: number; a: number; ph: number; out: boolean }
+interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 
@@ -232,6 +232,34 @@ export class Life {
   }
 
   /**
+   * The creatures you could be touching at (x, y): each is offered with its
+   * kind, which one it is, where it is and its size (the scene keeps the nearest).
+   */
+  hits(offer: (kind: number, who: number, x: number, y: number, size: number) => void): void {
+    this.coral.forEach((c, i) => { if (c.g > 0.4) offer(POKE.coral, i, c.x, c.y, 4); });
+    this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 6); });
+    this.crabs.forEach((c, i) => { if (c.on && c.vis > 0.5) offer(POKE.crab, i, c.x, c.y, 3); });
+    this.details.forEach((d, i) => { if (d.vis > 0.5) offer(POKE.star, i, d.x, d.y, 2); });
+    this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
+  }
+
+  /** A crab or a turtle you touched hurries away from (x, y). */
+  poke(kind: number, who: number, x: number, y: number): void {
+    if (kind === POKE.crab) {
+      const c = this.crabs[who];
+      if (!c) return;
+      c.dir = Math.sign(c.x - x) || 1;
+      c.walk = 1 + this.r() * 0.6;
+      c.pause = 0;
+    } else if (kind === POKE.turtle) {
+      const t = this.turtles[who];
+      if (!t) return;
+      t.fleeA = Math.atan2(t.y - y, t.x - x);
+      t.flee = 1;
+    }
+  }
+
+  /**
    * A fish goes for a flake: of the flakes near (x, y) that nobody's after,
    * the one with a free fish closest to it. That fish flashes and darts to
    * it, and takes it when it gets there (the flake is then marked eaten).
@@ -319,7 +347,12 @@ export class Life {
         const want = Math.min(t.x, W - t.x) < Math.min(t.y, H - t.y) ? (ex < 0 ? Math.PI : 0) : ey < 0 ? -Math.PI / 2 : Math.PI / 2;
         t.a += Math.atan2(Math.sin(want - t.a), Math.cos(want - t.a)) * Math.min(1, dt * 1.5);
       }
-      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1); // pushes with each stroke
+      if (t.flee && t.fleeA !== undefined) { // touched: it turns away and paddles off, then calms down
+        t.a += Math.atan2(Math.sin(t.fleeA - t.a), Math.cos(t.fleeA - t.a)) * Math.min(1, dt * 2 * t.flee);
+        t.flee *= Math.exp(-dt / 2.5);
+        if (t.flee < 0.05) t.flee = 0;
+      }
+      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5); // pushes with each stroke
       t.x += (Math.cos(t.a) * sp + f.flowX * 0.3) * dt;
       t.y += (Math.sin(t.a) * sp + f.flowY * 0.3) * dt;
       const m = 14;

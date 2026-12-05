@@ -14,7 +14,7 @@
 import '../styles/ocean.css';
 import { OceanAudio, type OceanParams } from './audio';
 import { Tide, breath, swellPeriod } from './tide';
-import { EVENT_LAYER, LAYERS, LAYER_NAMES, amounts, type Layer, type Mix } from './life';
+import { LAYERS, LAYER_NAMES, amounts, layerOf, type Layer, type Mix } from './life';
 import { KEYS } from './music';
 import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
@@ -603,7 +603,11 @@ const onSea = (x: number, y: number): [number, number] => {
 };
 canvas.addEventListener('pointerdown', e => {
   if (!started || paused || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  audio.touch(...onSea(e.clientX, e.clientY));
+  // a creature under your finger answers in its own voice; open water plays a drop
+  const [u, v] = onSea(e.clientX, e.clientY);
+  const hit = scene.hit(u, v, 14 / (canvas.getBoundingClientRect().width / scene.W));
+  if (hit) audio.poke(hit.kind, hit.who, hit.x / scene.W, hit.y / scene.H);
+  else audio.touch(u, v);
   const s = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, far: false, hold: 0, feeding: false };
   s.hold = window.setTimeout(() => {
     if (strokes.get(e.pointerId) !== s || s.far || paused) return;
@@ -836,7 +840,7 @@ function draw(dt: number): void {
   lvl += (target - lvl) * k(target > lvl ? 0.08 : 0.5);
   // what the sound just did: the picture acts it out, the panel's lights blink
   const events = audio.ctx ? audio.takeEvents(vt) : [];
-  for (const e of events) { const L = EVENT_LAYER[e.type]; if (L) layerSliders[L].pulse(e.vel); }
+  for (const e of events) { const L = layerOf(e); if (L) layerSliders[L].pulse(e.vel); }
   for (const L of LAYERS) layerSliders[L].reach(amt[L]);
   const f: Frame = {
     t: vt, dt: dt * speed, I: iS, amt, mixWaves: mixS.waves,

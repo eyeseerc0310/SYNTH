@@ -21,7 +21,7 @@
 
 import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
-import type { Mix, OceanEvent } from './life';
+import { POKE, type Mix, type OceanEvent } from './life';
 import { Caustics } from './caustics';
 import { Life, swayOf, type Food, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
@@ -137,6 +137,7 @@ export class Scene implements Surface {
   private stirs: Stir[] = [];
   private wakes: Wake[] = [];
   private flakes: Flake[] = [];
+  private now = 0; // scene time, as of the last update
   private lastStir: { x: number; y: number; t: number; ring: number } | null = null;
   private rocks: Rock[] = [];
   private giant: Giant | null = null;
@@ -427,6 +428,7 @@ export class Scene implements Surface {
     // a manta ray glides by now and then between the whales' songs
     if (!this.giant && a.whale > 0.15 && f.t > this.nextRay) this.startGiant('ray', f.t);
     if (this.giant) this.giant.vis = ease(this.giant.vis, a.whale > 0.02 ? 1 : 0, 1.2); // turned off: it fades into the deep
+    this.now = f.t;
     if (this.giant && (f.t > this.giant.t0 + this.giant.dur || this.giant.vis < 0.02)) { this.giant = null; this.nextRay = f.t + 50 + r() * 60; }
     if (a.whale < 0.15 && f.t > this.nextRay - 20) this.nextRay = f.t + 20;
   }
@@ -522,6 +524,20 @@ export class Scene implements Surface {
       case 'nibble': // a fish flashes and darts for a flake (it's taken with a tiny ripple when the fish gets there)
         this.life.eat(this.flakes, (e.x ?? 0.5) * W, (e.y ?? 0.5) * H);
         break;
+      case 'poke': { // you touched a creature, and it answers
+        const px = (e.x ?? 0.5) * W, py = (e.y ?? 0.5) * H, who = e.who ?? 0;
+        if (e.idx === POKE.jelly) { const j = this.jellies[who]; if (j) { j.flash = Math.min(1.5, j.flash + 1); j.kick = 1; } }
+        else if (e.idx === POKE.coral) this.bubble(px + (r() - 0.5) * 4, py + (r() - 0.5) * 4); // one bubble each bloop
+        else if (e.idx === POKE.crab || e.idx === POKE.turtle) this.life.poke(e.idx, who, px, py);
+        else if (e.idx === POKE.star) {
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            this.sparks.push({ x: px + Math.cos(a) * 3, y: py + Math.sin(a) * 3, life: 0, max: 0.6 + r() * 0.5, b: 0.7 });
+          }
+        } else if (e.idx === POKE.fish) this.scares.push({ x: px, y: py, s: 0.5 });
+        else if (e.idx === POKE.giant) for (let i = 0; i < 5; i++) this.bubble(px + (r() - 0.5) * 8, py + (r() - 0.5) * 8);
+        break;
+      }
       case 'gust':
         this.gust.tx = e.pan * e.vel;
         this.gust.ty = (r() - 0.5) * 0.5 * e.vel;
@@ -546,6 +562,27 @@ export class Scene implements Surface {
   private bubble(x: number, y: number): void {
     const r = this.rand;
     this.bubbles.push({ x: x + (r() - 0.5) * 3, y: y + (r() - 0.5) * 3, vx: 0, vy: 0, life: 0, max: 2.5 + r() * 3 });
+  }
+
+  /**
+   * The creature you'd be touching at (u, v) (0–1 on the screen): the one
+   * whose edge is nearest, within r sea pixels; the giant only if nothing
+   * else is there. Null for open water.
+   */
+  hit(u: number, v: number, r: number): { kind: number; who: number; x: number; y: number } | null {
+    const x = u * this.W, y = v * this.H;
+    let best: { kind: number; who: number; x: number; y: number } | null = null, bd = r;
+    const offer = (kind: number, who: number, cx: number, cy: number, size: number) => {
+      const d = Math.hypot(cx - x, cy - y) - size;
+      if (d < bd) { bd = d; best = { kind, who, x: cx, y: cy }; }
+    };
+    this.jellies.forEach((j, i) => { if (j.vis > 0.5) offer(POKE.jelly, i, j.x, j.y, j.r); });
+    this.life.hits(offer);
+    if (!best && this.giant && this.giant.vis > 0.5) {
+      const g = this.giantAt(this.giant, this.now);
+      if (g.k > 0.1 && g.k < 0.9 && Math.hypot(g.x - x, g.y - y) < this.giant.size) best = { kind: POKE.giant, who: 0, x: g.x, y: g.y };
+    }
+    return best;
   }
 
   private startGiant(kind: 'ray' | 'whale', t: number, pan = 0): void {
@@ -722,12 +759,17 @@ export class Scene implements Surface {
   }
 
   /** The giant (ray or whale) as a soft, dithered shadow gliding under everything. */
+  /** Where the giant is at time t, and how far through its pass (0–1). */
+  private giantAt(g: Giant, t: number): { x: number; y: number; k: number } {
+    const k = Math.min(1, Math.max(0, (t - g.t0) / g.dur));
+    const e = k * k * (3 - 2 * k); // ease in and out
+    return { x: g.x0 + (g.x1 - g.x0) * e, y: g.y0 + (g.y1 - g.y0) * e + Math.sin(k * Math.PI * 2) * g.size * 0.15, k };
+  }
+
   private drawGiant(f: Frame): void {
     const g = this.giant!;
-    const k = Math.min(1, Math.max(0, (f.t - g.t0) / g.dur));
-    const e = k * k * (3 - 2 * k); // ease in and out
+    const { x, y, k } = this.giantAt(g, f.t);
     const fade = Math.min(1, k * 5, (1 - k) * 5) * 0.9 * g.vis;
-    const x = g.x0 + (g.x1 - g.x0) * e, y = g.y0 + (g.y1 - g.y0) * e + Math.sin(k * Math.PI * 2) * g.size * 0.15;
     let hx = g.x1 - g.x0, hy = g.y1 - g.y0;
     const hl = Math.hypot(hx, hy) || 1;
     hx /= hl; hy /= hl;
