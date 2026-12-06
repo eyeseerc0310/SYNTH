@@ -26,7 +26,7 @@ function* draw(look: Look): Generator<void, ImageData> {
   const I = look.intensity / 100;
   const f: Frame = {
     t: 0, dt: 0.1, I, amt: amounts(I, mix), mixWaves: mix.waves,
-    phase: 0, swell: 0.6, breath: 0.5, level: 0.4, waveSpeed: 0.4, current: 0.5,
+    phase: 0, swell: 0.6, breath: 0.5, level: 0.4, waveSpeed: 0.4, current: mix.music,
     pal: PALETTES[look.palette], events: [], ambient: true,
   };
   for (; f.t < 16; f.t += 2) { sc.settle(f, 2); yield; }
