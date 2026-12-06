@@ -24,7 +24,6 @@ export const KEYS: Key[] = [
   key('D Dor', 2, 'dorian'),
   key('C min', 0, 'aeolian'),
   key('F Maj', 5, 'ionian'),
-  key('G Mix', 7, 'mixolydian'),
 ];
 
 /** Chord progressions by mood: degrees of the key's mode (0 = its first chord), one a bar. */

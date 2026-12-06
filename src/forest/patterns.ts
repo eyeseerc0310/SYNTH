@@ -9,7 +9,7 @@
 
 import { rng } from '../shared/noise';
 
-export type StyleId = 'lofi' | 'house' | 'breaks' | 'dub' | 'down' | 'firefly';
+export type StyleId = 'lofi' | 'house' | 'dub' | 'down';
 export type Kit = 'soft' | 'punchy' | 'dusty' | 'electronic';
 export type BassSound = 'sub' | 'pluck' | 'acid';
 export type ChordPlay = 'pad' | 'stab' | 'keys';
@@ -62,16 +62,6 @@ export const STYLES: Record<StyleId, Style> = {
     stabs: ['...x..x....x..x.', '..X.....X.....o.', '...X......X.....'],
     delay: 0.3, trim: 0.5,
   },
-  breaks: {
-    id: 'breaks', name: 'Breakbeat', bpm: 128, swing: 20, kit: 'punchy', bass: 'acid', chords: 'pad', ninth: false,
-    kick: ['X.........X.....', 'X.X.......X..o..', 'X.........Xo..o.'],
-    snare: ['....X..g.g..X..g', '....X.g....gX.g.', '....X..g.g.gX...'], clap: false,
-    hats: ['x.xcx.xcx.xcx.xc', 'xcxcxoxcxcxcxoxc', 'x.x.x.o.x.x.x.o.'],
-    perc: ['.....k.....k....', '......t.....w..t', 's.ss.ss.s.ss.ss.'],
-    bassLine: ['R.RO..R5.R~O..R.', 'R..R~5..R.O..R5.', 'R.R.O~R.5.R..O~R'],
-    stabs: ['X.......X.......'],
-    delay: 0.2, trim: 2.2,
-  },
   dub: {
     id: 'dub', name: 'Dub', bpm: 74, swing: 28, kit: 'soft', bass: 'sub', chords: 'stab', ninth: false,
     kick: ['X.......X.......', 'X.......X.....o.', 'X......oX.......'],
@@ -91,16 +81,6 @@ export const STYLES: Record<StyleId, Style> = {
     bassLine: ['R.....R...5.....', 'R.....r...5...3.', 'R..r..R...5.....'],
     stabs: ['X.......X.......'],
     delay: 0.4, trim: 4.5,
-  },
-  firefly: {
-    id: 'firefly', name: 'Minimal', bpm: 100, swing: 18, kit: 'electronic', bass: 'sub', chords: 'pad', ninth: true,
-    kick: ['X.......X.......', 'X.......X.....o.', 'X.....o.X.......'],
-    snare: ['............r...', '....r.......r...', '............X...'], clap: false,
-    hats: ['..x...x...x...x.', '..x.c.x...x.c.x.', 'c.x.c.x.c.x.c.x.'],
-    perc: ['k...k...k...k...', '...k.....k....k.', '......w.........'],
-    bassLine: ['R...............', 'R.......5.......', 'R.........r.....'],
-    stabs: ['X...............'],
-    delay: 0.5, trim: -2.6,
   },
 };
 
