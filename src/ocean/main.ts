@@ -26,7 +26,7 @@ import { choice, sections, slider, type Slider } from './ui';
 import { paintPreviews, type Look } from './previews';
 import { pix } from '../shared/pix';
 import { SPRIG, flipX, flipY, sprig } from '../shared/ornaments';
-import { CYCLE, REEF, SETTINGS_KEY, cyclePalette } from '../shared/shallows';
+import { LIVE, REEF, SETTINGS_KEY, hourNow, liveAt } from '../shared/shallows';
 import { OCEAN_HTML } from './markup';
 
 /** How SHALLOWS is being shown. */
@@ -64,7 +64,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     muted: Layer[];                      // layers you've silenced (their sliders keep their place)
     key: number;                         // index into KEYS
     pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
-    palette: number;                     // index into PALETTES; 3 = cycle through them
+    palette: number;                     // index into PALETTES; 3 = Live (follows the clock)
     waveSpeed: number; current: number;  // 0–100
     sleep: number;                       // minutes, 0 = off
     sheet: Sheet;                        // phone: how far the sheet is pulled up
@@ -97,7 +97,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       const layers = (v: unknown) => (Array.isArray(v) ? LAYERS.filter(L => v.includes(L)) : []);
       s.muted = layers(saved.muted);
       s.key = num(saved.key, 0, KEYS.length - 1);
-      s.palette = num(saved.palette, 0, CYCLE);
+      s.palette = num(saved.palette, 0, LIVE);
       // (the sleep timer is for one sitting: it never comes back on by itself next time)
       // the panel used to be one box, open or folded (saves before version 3):
       // open becomes a half-pulled sheet on a phone and an open side panel
@@ -182,8 +182,8 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   function applyPreset(name: string): void {
     const p = PRESETS[name];
     const v = typeof p === 'function' ? p() : p;
-    // a preset brings its own colours, unless you've chosen to cycle through them
-    Object.assign(s, { intensity: v.intensity, palette: s.palette === CYCLE ? CYCLE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
+    // a preset brings its own colours, unless the sea is following the clock (Live)
+    Object.assign(s, { intensity: v.intensity, palette: s.palette === LIVE ? LIVE : v.palette, key: v.key, pace: v.pace, mix: { ...v.mix } });
     s.muted = [];   // a preset is the whole scene: everything in it is heard
     s.scene = name;
     s.sceneSig = sceneSig();
@@ -358,7 +358,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
 
   // LOOK
   const look = page.panes.look;
-  add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: CYCLE, text: 'Cycle' }], () => s.palette, v => { s.palette = v; save(); }));
+  add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: LIVE, text: 'Live' }], () => s.palette, v => { s.palette = v; save(); }));
   add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
   add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
 
@@ -845,11 +845,20 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const mixS = mix01();                // the layer sliders, eased
   let amt = amounts(iS, mixS);
   let lvl = 0;                         // loudness, eased
-  let pal = PALETTES[s.palette === CYCLE ? 0 : s.palette];
+  /** The palette to show: the one chosen, or on Live the clock's blend of two (checked every few seconds). */
+  let liveT = -1e9, livePal = PALETTES[0];
+  const paletteNow = (): Palette => {
+    if (s.palette !== LIVE) return PALETTES[s.palette];
+    const now = performance.now();
+    if (now - liveT > 5000) {
+      liveT = now;
+      const { a, b, k } = liveAt(hourNow());
+      livePal = glide(PALETTES[a], PALETTES[b], k);
+    }
+    return livePal;
+  };
+  let pal = paletteNow();
   let last = performance.now();
-
-  /** Cycle: day → dusk → night → dusk → day…, three minutes each. */
-  const paletteNow = () => (s.palette === CYCLE ? cyclePalette() : s.palette);
 
   // The controls take their colours from the sea: as the palette glides, so do
   // they. Only what changed is written (most frames, nothing).
@@ -888,7 +897,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     const mixTo = mix01();
     for (const L of LAYERS) mixS[L] += (mixTo[L] - mixS[L]) * k(0.8);
     amt = amounts(iS, mixS);
-    pal = glide(pal, PALETTES[paletteNow()], k(s.palette === CYCLE ? 15 : 0.8));
+    pal = glide(pal, paletteNow(), k(0.8));
     uiColours(pal);
     const target = audio.level();
     lvl += (target - lvl) * k(target > lvl ? 0.08 : 0.5);
