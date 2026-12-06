@@ -175,7 +175,7 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
     Brambles: { title: 'Breakbeat Brambles', style: 'breaks', intensity: 82, palette: 1, key: 2, mood: 4, lead: 'square', arp: 'glass', reverb: 35, delay: 25, tone: 62, busy: 70, mix: M(90, 90, 85, 80, 85, 60, 60, 55, 45) },
     Puddle: { title: 'Dub Puddle', style: 'dub', intensity: 64, palette: 2, key: 0, mood: 0, lead: 'bell', arp: 'pluck', reverb: 60, delay: 85, tone: 40, busy: 35, mix: M(85, 70, 55, 60, 100, 75, 40, 30, 60) },
     Ferns: { title: 'Downtempo Ferns', style: 'down', intensity: 56, palette: 0, key: 3, mood: 2, lead: 'flute', arp: 'bell', reverb: 60, delay: 40, tone: 45, busy: 40, mix: M(70, 65, 60, 70, 75, 85, 60, 60, 85) },
-    Firefly: { title: 'Firefly Night', style: 'firefly', intensity: 68, palette: 3, key: 2, mood: 2, lead: 'bell', arp: 'glass', reverb: 70, delay: 55, tone: 35, busy: 30, mix: M(70, 40, 50, 60, 75, 70, 35, 100, 80) },
+    Firefly: { title: 'Firefly Night', style: 'firefly', intensity: 68, palette: 3, key: 2, mood: 2, lead: 'flute', arp: 'glass', reverb: 70, delay: 55, tone: 35, busy: 30, mix: M(70, 40, 50, 60, 75, 70, 35, 65, 70) },
     Shuffle: () => {
       const r = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
       const pick = <T>(l: readonly T[]) => l[Math.floor(Math.random() * l.length)];

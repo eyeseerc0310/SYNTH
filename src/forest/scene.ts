@@ -178,14 +178,14 @@ export class Scene {
     this.mush = []; this.clusters = [];
     const nc = Math.max(2, Math.round(5.5 * A));
     for (let c = 0; c < nc; c++) {
-      const at = place(9);
+      const at = place(14);
       if (!at) continue;
       const kind = c % 3, n = 2 + Math.floor(r() * 4), ci = this.clusters.length;
-      this.clusters.push({ x: at[0], y: at[1], r: 6 });
+      this.clusters.push({ x: at[0], y: at[1], r: 9 });
       // the big one in the middle, the small ones round it (touching, not on top)
-      const R0 = 4.5 + r() * 2.5, a0 = r() * TAU;
+      const R0 = 7 + r() * 3.5, a0 = r() * TAU;
       for (let i = 0; i < n; i++) {
-        const R = i === 0 ? R0 : 2.2 + r() * 2, a = a0 + i * 2.1 + r() * 0.5, d = i === 0 ? 0 : R0 + R * 0.8 + 0.5;
+        const R = i === 0 ? R0 : 3.4 + r() * 2.6, a = a0 + i * 2.1 + r() * 0.5, d = i === 0 ? 0 : R0 + R * 0.8 + 0.5;
         this.mush.push({ x: at[0] + Math.cos(a) * d, y: at[1] + Math.sin(a) * d, R, kind, rank: (c + 0.15 + i * 0.12 + r() * 0.1) / nc, g: 0, hit: FAR, v: 0, cl: ci });
       }
     }
