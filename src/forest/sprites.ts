@@ -115,7 +115,7 @@ export function cap(kind: number, R: number): Stamp {
       const n = kind === 0 ? 3 + R : 2 + (R >> 1);
       for (let i = 0; i < n; i++) {
         const a = hash(i, R, 31 + kind) * TAU, rr = (0.25 + 0.6 * hash(i, R, 37)) * R;
-        if (Math.hypot(u - Math.cos(a) * rr, v - Math.sin(a) * rr) < (R >= 5 ? 0.9 : 0.6)) return 3;
+        if (Math.hypot(u - Math.cos(a) * rr, v - Math.sin(a) * rr) < (R >= 5 ? Math.max(0.9, R * 0.15) : 0.6)) return 3;
       }
     }
     if (d > 0.84) return l > 0.1 ? 1 : 0;

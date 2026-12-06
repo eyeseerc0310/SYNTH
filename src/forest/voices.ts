@@ -415,13 +415,20 @@ export function arp(ctx: Ctx, out: AudioNode, t: number, note: number, vel: numb
     c.connect(g).connect(out);
     for (const x of [c, m]) { x.start(t); x.stop(t + 0.8); }
   } else {
-    const o = ctx.createOscillator(), o3 = ctx.createOscillator(), g3 = gainAt(ctx, 0.25);
+    // glass: a soft, round blink of a note (an octave's shimmer on top that
+    // fades at once), its attack eased so it never pokes out
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = gainAt(ctx);
     o.frequency.value = f;
-    o3.frequency.value = f * 3;
-    hitEnv(g, t, vel * 0.16, 0.35, 0.003);
-    o.connect(g); o3.connect(g3).connect(g);
-    g.connect(out);
-    for (const x of [o, o3]) { x.start(t); x.stop(t + 0.6); }
+    o2.frequency.value = f * 2;
+    g2.gain.setValueAtTime(0.18, t);
+    g2.gain.setTargetAtTime(0, t, 0.04);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vel * 0.11, t + 0.012);
+    g.gain.setTargetAtTime(0, t + 0.02, 0.16);
+    const lp = filt(ctx, 'lowpass', 1800 + 2200 * tone, 0.5);
+    o.connect(g); o2.connect(g2).connect(g);
+    g.connect(lp).connect(out);
+    for (const x of [o, o2]) { x.start(t); x.stop(t + 1); }
   }
 }
 
@@ -442,17 +449,20 @@ export function bird(ctx: Ctx, out: AudioNode, t: number, notes: number[], step:
 }
 /** A cricket: a quick burst of chirps, high and buzzing, on the beat. */
 export function cricket(ctx: Ctx, out: AudioNode, t: number, note: number, vel: number, pulses = 3, gap = 0.045): void {
+  // each pulse a soft trill: a sine, its level wavering smoothly (the trill
+  // goes through its own gain, inside the pulse's envelope, so it never clicks)
   const f = hz(note);
   for (let i = 0; i < pulses; i++) {
     const at = t + i * gap;
-    const o = ctx.createOscillator(), am = ctx.createOscillator(), amg = gainAt(ctx, 0.5), g = gainAt(ctx);
+    const o = ctx.createOscillator(), am = ctx.createOscillator(), amg = gainAt(ctx, 0.35), trill = gainAt(ctx, 0.65), g = gainAt(ctx);
     o.frequency.value = f;
-    am.type = 'square';
-    am.frequency.value = 46;
-    am.connect(amg).connect(g.gain);
-    hitEnv(g, at, vel * 0.035, 0.03, 0.002);
-    o.connect(g).connect(out);
-    for (const x of [o, am]) { x.start(at); x.stop(at + 0.05); }
+    am.frequency.value = 42;
+    am.connect(amg).connect(trill.gain);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vel * 0.02, at + 0.006);
+    g.gain.setTargetAtTime(0, at + 0.014, 0.008);
+    o.connect(trill).connect(g).connect(out);
+    for (const x of [o, am]) { x.start(at); x.stop(at + 0.07); }
   }
 }
 /** A riser: noise swept up through a band filter, growing over `dur` seconds. */
