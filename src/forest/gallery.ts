@@ -102,7 +102,7 @@ function drawFirst(t: number): void {
 
 // ---------- 2. every sprite, in its poses ----------
 const all = heading('Every sprite', 'Caps (three kinds, each size); a flower from bud to open; ants, beetles, ladybugs and crickets turning; a beetle on its back; a ladybug with its wings out; a cricket mid-jump; the butterfly\'s wingbeat; the dragonfly; the spider; falling leaves.');
-const sheetPlates = PALETTES.map((pal, i) => new Plate(132, 96, pal, figure(all, 132, 96, pal.name), 11 + i, 0.2));
+const sheetPlates = PALETTES.map((pal, i) => new Plate(132, 106, pal, figure(all, 132, 106, pal.name), 11 + i, 0.2));
 function drawSheet(t: number): void {
   const f = Math.floor(t * 8);
   for (const pl of sheetPlates) {
@@ -127,12 +127,17 @@ function drawSheet(t: number): void {
     bugs.push([S.cricket(0, true, 1), S.cricketInk(pal)]);
     for (let w = 0; w < 4; w++) bugs.push([S.butterfly(12, w), S.butterflyInk(pal)]);
     bugs.push([S.dragonfly(12, f), S.dragonInk(pal)], [S.spider(f >> 2), S.spiderInk(pal)]);
-    for (let k = 0; k < 3; k++) bugs.push([S.leaf(f % 16, 4), S.leafInk(pal, k)]);
     bugs.forEach(([s, ink], i) => {
       const x = 7 + (i % 9) * 14, y = 52 + Math.floor(i / 9) * 13;
       S.shadowOf(p, s, x, y, 1, 0.25);
       S.put(p, s, x, y, ink);
     });
+    // falling leaves (beech, oak, chestnut) at their smallest size, turning: each needs a wider slot
+    for (let k = 0; k < 3; k++) {
+      const s = S.leaf(f % 16, 10, k), x = 60 + k * 26, y = 91;
+      S.shadowOf(p, s, x, y, 3, 0.25);
+      S.put(p, s, x, y, S.leafInk(pal, k));
+    }
     pl.show();
   }
 }

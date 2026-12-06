@@ -17,6 +17,7 @@ import { hash } from '../shared/noise';
 import { mix, pack, shade, type RGB } from '../shared/colour';
 import type { Palette } from './palettes';
 import type { Paint } from './paint';
+import { leafLit, leafPixel } from './ground';
 
 const TAU = Math.PI * 2;
 const EMPTY = 255;
@@ -319,19 +320,21 @@ export function spider(f: number): Stamp {
 export const spiderInk = (pal: Palette): Ink => ink([pal.ant, mix(pal.cap[2][2], pal.ant, 0.3), shade(pal.ant, 0.18)]);
 
 // ---------- falling leaves ----------
-/** A leaf (as on the ground), `L` long, turned to `d`: 0 its vein, 1 leaf, 2 its lit half. */
-export function leaf(d: number, L: number): Stamp {
-  L = Math.max(2, Math.round(L));
-  return stamp(`lf${d}:${L}`, L + 1, (u0, v0) => {
+/** A falling leaf, the same as those lying on the floor (`kind` beech, oak or chestnut), `L` long,
+ *  turned to `d`: 0 its veins and shaded edge, 1 leaf, 2 its lit half, 3 the lit edge. */
+export function leaf(d: number, L: number, kind: number): Stamp {
+  L = Math.max(4, Math.round(L));
+  const a = (d / 16) * TAU;
+  return stamp(`lf${d}:${L}:${kind}`, L * 1.3 + 1, (u0, v0) => {
     const [u, v] = rot(d, u0, v0);
-    const w = L * 0.45;
-    const half = w * Math.sqrt(Math.max(0, 1 - (u / L) ** 2)) * (u > 0 ? 1 - 0.35 * (u / L) : 1);
-    if (Math.abs(u) > L || Math.abs(v) > half) return -1;
-    if (Math.abs(v) < 0.5) return 0;
-    return v < 0 ? 2 : 1;
+    const k = leafPixel(u, v, L, kind);
+    if (k < 0) return -1;
+    if (k === 0) return 0;
+    const lit = leafLit(v, a);
+    return k === 2 ? (lit ? 3 : 0) : lit ? 2 : 1;
   });
 }
 export const leafInk = (pal: Palette, kind: number): Ink => {
   const c = pal.litter[kind % pal.litter.length];
-  return ink([c[0], c[1], c[2]]);
+  return ink([c[0], c[1], c[2], mix(c[2], pal.light, 0.3)]);
 };
