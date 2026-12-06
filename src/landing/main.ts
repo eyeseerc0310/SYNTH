@@ -16,8 +16,9 @@
 // faster), the birds whip by, the wind roars, and white fog closes over
 // everything. Under the fog the place is put in place on this same page (the
 // click that chose it is what lets its sound start: browsers only allow sound
-// to begin from a press). SHALLOWS: the fog clears as we come down onto the
-// reef, slowing to a soft landing. UNDERGROWTH: out of the cloud we're over
+// to begin from a press). SHALLOWS: out of the fog we break through the last
+// puffs of cloud, gulls wheeling below them (seaward.ts), onto one spot of a
+// wide sea that grows until the reef fills the screen. UNDERGROWTH: out of the cloud we're over
 // the treetops and drop through them (canopy.ts), leaves and branches rushing
 // past with the sun flickering through, the forest floor filling the gaps,
 // slowing onto it. The wind gives way to the place's own sound. The address
@@ -49,7 +50,10 @@ import { SkySound } from './sound';
 import { buildCards } from './places';
 import { forestPreview, reefPreview, type Preview } from './preview';
 import { Canopy } from './canopy';
+import { Seaward } from './seaward';
 import { PALETTES, type Palette } from '../forest/palettes';
+import { PALETTES as SEA_PALETTES, type Palette as SeaPalette } from '../ocean/palettes';
+import { lastSea } from '../shared/shallows';
 import { lastForest } from '../forest/last';
 import { Fog } from './fog';
 import { unlockAudio } from '../shared/audio';
@@ -313,6 +317,8 @@ const wait = (s: number) => new Promise<void>(r => setTimeout(r, s * 1000));
 const main = document.querySelector<HTMLElement>('.l-main')!;
 const canopy = new Canopy();
 let canopyPal: Palette = PALETTES[0];
+const seaward = new Seaward();
+let seaPal: SeaPalette = SEA_PALETTES[0];
 
 // Each place lives in its own part of the site; it's fetched once the cards are
 // up (so it's ready by the time anyone chooses it), and put in place under the fog.
@@ -358,29 +364,24 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
   restPreviews(true);
   // UNDERGROWTH: out of the cloud, the treetops; down through them (the floor
   // showing through the gaps and filling the screen), slowing onto the floor
-  const trees = d.canopy && !still;
+  // (SHALLOWS: through the last puffs of cloud, gulls below, onto one spot of a wide sea)
+  const trees = !still;
   if (trees) {
-    canopyPal = PALETTES[lastForest().palette];
-    canopy.resize(W, H);
+    if (d.canopy) { canopyPal = PALETTES[lastForest().palette]; canopy.resize(W, H); }
+    else { seaPal = SEA_PALETTES[lastSea().palette]; seaward.resize(W, H); }
     cam.c = 0;
     tween('c', 1, 2.1, outCubic);
   }
   const zoom = still
     ? host.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out', fill: 'both' })
-    : host.animate(trees
-      ? [
-        { transform: 'scale(.3)' },
-        { transform: 'scale(.5)', offset: 0.35 },
-        { transform: 'scale(1.016)', offset: 0.86 },
-        { transform: 'scale(1)' },
-      ]
-      : [
-        { transform: 'scale(.3)' },
-        { transform: 'scale(.62)', offset: 0.3 },
-        { transform: 'scale(1.016)', offset: 0.84 },
-        { transform: 'scale(1)' },
-      ], { duration: trees ? 2100 : 2000, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
-  tween('fog', 0, still ? 0.6 : trees ? 0.55 : 1.4, outCubic, 0.1);
+    : host.animate([
+      { transform: 'scale(.3)' },
+      { transform: 'scale(.5)', offset: 0.35 },
+      { transform: 'scale(1.016)', offset: 0.86 },
+      { transform: 'scale(1)' },
+    ], { duration: 2100, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
+  // (SHALLOWS: the fog clears at once, so the last clouds and the gulls are there to pass)
+  tween('fog', 0, still ? 0.6 : d.canopy ? 0.55 : 0.35, outCubic, 0.1);
   await zoom.finished.catch(() => {});
   // landed: the sky rests underneath
   host.classList.remove('arriving');
@@ -416,7 +417,7 @@ async function rise(): Promise<void> {
     // the place's sound fades and it falls away (its bar and panel go first):
     // under the trees, up through them as they close in over the floor; then the fog
     const host = d.host;
-    const trees = d.canopy && !still;
+    const trees = !still;
     host.classList.add('arriving');
     cam.k = still ? 0 : 1; cam.fog = 0; cam.c = 1;
     loop();
@@ -464,7 +465,7 @@ setTimeout(() => {
   const all = [...dests.values()];
   const next = (i: number) => { if (i < all.length) idle(() => { void load(all[i]).catch(() => {}).finally(() => next(i + 1)); }); };
   next(0);
-  idle(() => canopy.resize(W, H));   // (the trees' far leaves, worked out ahead)
+  idle(() => { canopy.resize(W, H); seaward.resize(W, H); });   // (the trees' far leaves and the sea, worked out ahead)
 }, 7000);
 
 // ---------- the frame ----------
@@ -525,8 +526,9 @@ function draw(dt: number): void {
   // only through an opening: in the cloud (SHALLOWS), or in the trees (UNDERGROWTH)
   let open = 1;
   if (placeOn) open = at!.host.getBoundingClientRect().width / innerWidth;
-  if (placeOn && at!.canopy && (cam.c < 1 || open < 0.995)) {
-    canopy.draw(pxF, cam.c, open, t, canopyPal);
+  if (placeOn && !reduced.matches && (cam.c < 1 || open < 0.995)) {
+    if (at!.canopy) canopy.draw(pxF, cam.c, open, t, canopyPal);
+    else seaward.draw(pxF, cam.c, open, t, seaPal, lk.cloud);
     if (cam.fog > 0.001) drawFog(cam.fog);
   } else if (cam.fog > 0.001 || open < 0.995) drawFog(cam.fog, open);
   gf.putImageData(imgF, 0, 0);
@@ -610,4 +612,4 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // for testing from the browser console
-Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, cam, canopy, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });
+Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, cam, canopy, seaward, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });
