@@ -36,6 +36,7 @@
 
 import './landing.css';
 import { pix } from '../shared/pix';
+import { SPRIG, fadingLine, sprig, turn } from '../shared/ornaments';
 import { Sky, lookAt, sunAt, type SkyLook } from './sky';
 import { Clouds } from './clouds';
 import { Birds } from './birds';
@@ -200,31 +201,15 @@ showMute();
 // ---------- the opening ----------
 // draw a first frame, then fade the sky in; the title follows, then the cards below it
 const title = $('title'), places = $('places');
-// the title's plaque has a cluster of leaves at each end (the right one mirrored)
+// the title's plaque: leaves round two of its corners (top left, and the same
+// sprig turned about at the bottom right), and a line out each side that
+// breaks into dots as it goes
 {
-  const LEAVES = [
-    '.....HLL.........',
-    '....HLLLG........',
-    '....LLLGGD.......',
-    '....LLGGGD...HLL.',
-    '.....GGGD...HLLLG',
-    '......DD.S..LLGGD',
-    '..HLL....S.LLGGD.',
-    '.HLLLGG..S.GGDD..',
-    'HLLLGGGDSSSDD....',
-    'LLGGGDDDSSSSSSSSS',
-    '.GGDD...SSS......',
-    '..D....S...SLL...',
-    '......S...HLLLG..',
-    '..HLLGS...LLGGGD.',
-    '.HLLGGD....GGDD..',
-    '.LLGGD.....D.....',
-    '..GGD............',
-  ];
-  const GREEN = { H: 'fill="#d7f59a"', L: 'fill="#8fd06a"', G: 'fill="#4f9a4a"', D: 'fill="#2d6438"', S: 'fill="#3d5a2e"' };
   const plaque = title.querySelector('.l-plaque')!;
-  plaque.insertAdjacentHTML('afterbegin', `<i class="l-leaves" aria-hidden="true">${pix(LEAVES, GREEN)}</i>`);
-  plaque.insertAdjacentHTML('beforeend', `<i class="l-leaves r" aria-hidden="true">${pix(LEAVES.map(r => [...r].reverse().join('')), GREEN)}</i>`);
+  const line = fadingLine();
+  plaque.insertAdjacentHTML('beforeend',
+    `<i class="l-rule l" aria-hidden="true">${line}</i><i class="l-rule r" aria-hidden="true">${line}</i>` +
+    `<i class="l-leaves tl" aria-hidden="true">${sprig()}</i><i class="l-leaves br" aria-hidden="true">${sprig(turn(SPRIG))}</i>`);
 }
 const showCards = () => { title.classList.add('in'); places.classList.add('in'); places.inert = false; };
 // back from SHALLOWS opened on its own page: we come up out of the fog

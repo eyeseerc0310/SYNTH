@@ -25,6 +25,7 @@ import { Scene, type Frame } from './scene';
 import { choice, slider, tabs, type Slider } from './ui';
 import { paintPreviews, type Look } from './previews';
 import { pix } from '../shared/pix';
+import { SPRIG, flipX, flipY, sprig } from '../shared/ornaments';
 import { CYCLE, REEF, SETTINGS_KEY, cyclePalette } from '../shared/shallows';
 import { OCEAN_HTML } from './markup';
 
@@ -158,32 +159,8 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   $('panel').querySelector('.o-side-title')!.insertAdjacentHTML('beforebegin', `<i class="o-side-icon">${ICON.bars}</i>`);
   // leafy sprigs on three of the panel's corners (just for looks)
   {
-    const SPRIG = [
-      '......HL..........',
-      '....HLLG...HL.....',
-      '...LLGGD..LLGD....',
-      '..LGGDD.SSGGD.....',
-      '..GGD.SS..DD..HL..',
-      '...D.SS.......LGG.',
-      '....SS.....SSSGGD.',
-      '...SS.....S...DD..',
-      '..LS.HL..S........',
-      '.HLS.LGG..........',
-      'LLGSGGD...........',
-      'LGGS.D............',
-      '.GDS..............',
-      '..DS..............',
-      '...S..............',
-      '.HSS..............',
-      'LLGD..............',
-      'LGGD..............',
-      '.DD...............',
-    ];
-    const GREEN = { H: 'fill="#d7f59a"', L: 'fill="#8fd06a"', G: 'fill="#4f9a4a"', D: 'fill="#2d6438"', S: 'fill="#3d5a2e"' };
-    const flipX = (r: string[]) => r.map(l => [...l].reverse().join(''));
-    const flipY = (r: string[]) => [...r].reverse();
     const corners: [string, string[]][] = [['tl', SPRIG], ['bl', flipY(SPRIG)], ['br', flipX(flipY(SPRIG))]];
-    $('panel').insertAdjacentHTML('beforeend', corners.map(([c, r]) => `<i class="o-sprig ${c}" aria-hidden="true">${pix(r, GREEN)}</i>`).join(''));
+    $('panel').insertAdjacentHTML('beforeend', corners.map(([c, r]) => `<i class="o-sprig ${c}" aria-hidden="true">${sprig(r)}</i>`).join(''));
   }
 
   // ---------- the panel ----------
