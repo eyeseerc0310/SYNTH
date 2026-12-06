@@ -1,12 +1,14 @@
 // preview.ts — the live pictures on the place cards: the real scene of each
-// place (SHALLOWS' sea, UNDERGROWTH's forest floor), small and upright, as
+// place (SHALLOWS' sea, UNDERGROWTH's forest floor, HOMEBASE's desk), small and upright, as
 // it was last left. Each is worked out in a worker (reef.worker.ts,
-// forest.worker.ts), so the sky keeps its 60 frames a second; this side
+// forest.worker.ts, home.worker.ts), so the sky keeps its 60 frames a second; this side
 // only shows each picture as it comes. Pointed at or focused, it runs
 // livelier. While the page is hidden (or a place is showing) it stops.
 
 import { lastSea } from '../shared/shallows';
 import { lastForest } from '../forest/last';
+import { lastHome } from '../home/last';
+import { hourNow } from '../shared/clock';
 
 /** The picture, in art pixels (it fills the card's upright frame, 3 wide to 4 tall). */
 export const PW = 96, PH = 128;
@@ -42,3 +44,6 @@ export const reefPreview = (canvas: HTMLCanvasElement) =>
 /** UNDERGROWTH's forest floor, as it was left. */
 export const forestPreview = (canvas: HTMLCanvasElement) =>
   new Preview(canvas, () => new Worker(new URL('./forest.worker.ts', import.meta.url), { type: 'module' }), { look: lastForest() });
+/** HOMEBASE's desk, as it was left (a corner of it, under the lamp). */
+export const deskPreview = (canvas: HTMLCanvasElement) =>
+  new Preview(canvas, () => new Worker(new URL('./home.worker.ts', import.meta.url), { type: 'module' }), { look: lastHome(), hour: hourNow() });
