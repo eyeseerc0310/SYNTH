@@ -715,25 +715,25 @@ export class Scene implements Surface {
     // how far the waves bend the view of the sand, in pixels
     const refr = (0.5 + 1.8 * I + 1.4 * storm) * (0.75 + 0.5 * f.swell) * scale * wv;
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
-    const crestK = (0.065 + 0.1 * I + 0.05 * storm) * sw;
-    const slopeK = (0.045 + 0.08 * I + 0.06 * storm) * sw;
-    const causAmt = pal.caustics * 0.66 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
+    const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
+    const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
+    const causAmt = pal.caustics * 0.6 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
     const lift = 0.12 * flash;                            // lightning lifts even the darkest water
     const murk = 0.3 * storm;                             // a storm stirs up the water
     // foam: thin, broken lines on the crests of the long waves (from ~20 up); a breaking wave adds more
-    const foamAmt = Math.min(1, (smooth(0.2, 0.5, I) * 0.5 + storm * 0.5 + 0.3 * this.foamBoost * smooth(0.05, 0.3, I)) * f.mixWaves);
+    const foamAmt = Math.min(1, (smooth(0.15, 0.5, I) * 0.75 + storm * 0.5 + 0.3 * this.foamBoost * smooth(0.05, 0.3, I)) * f.mixWaves);
     // a crest line's half-width in pixels → how close to 1 its sine must be
     const half = (px: number, len: number) => 1 - Math.cos((2 * Math.PI * px) / (len * this.U));
     const swl = 0.35 + 0.9 * f.swell;
-    const band0 = foamAmt > 0.01 ? half((0.5 + 1.6 * foamAmt) * swl * scale, WAVES[0].len) : -1;
+    const band0 = foamAmt > 0.01 ? half((0.8 + 1.8 * foamAmt) * swl * scale, WAVES[0].len) : -1;
     const band1 = storm > 0.01 ? half(1.1 * storm * swl * scale, WAVES[1].len) : -1;  // in a storm the middle waves break too
     // a quick test first: a pixel can only be near a (bent) crest if its wave is this high
     // (the bend moves a crest at most 0.5 / 0.45 radians; a little to spare)
     const near0 = band0 > 0 ? Math.cos(Math.acos(1 - band0 * 1.6) + 0.55) : 2;
     const near1 = band0 > 0 && band1 > 0 ? Math.cos(Math.acos(1 - band1 * 1.6) + 0.5) : 2;
-    const gaps = 0.95 - 0.6 * foamAmt;    // calmer water: more broken, shorter patches
+    const gaps = 0.6 - 0.6 * foamAmt;    // calmer water: more broken, shorter patches
     const glint = pal.caustics > 0.3 && I < 0.85 && f.mixWaves > 0.1;
     const slot = Math.floor(f.t * 6);
     // the foam's texture travels with the long waves' crests (they move phase / k along their heading)
@@ -855,7 +855,7 @@ export class Scene implements Surface {
               }
               const dens = bw * fresh * (1.15 - 0.45 * e);
               if (dens > 0.03 && e < 0.4 + 1.6 * dens && ld < 8 + (45 + 45 * storm) * dens && (lc < 64 || dens > 0.6)) {
-                foamA[foamN] = dens > 0.5 ? 255 : 110 + dens * 290;
+                foamA[foamN] = dens > 0.4 ? 255 : 160 + dens * 240;
                 foamAt[foamN++] = i;
               }
             }
