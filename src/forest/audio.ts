@@ -94,6 +94,8 @@ export class BeatAudio {
   private bus = {} as Record<Layer, GainNode>;     // the layer's level
   private touchBus!: GainNode;
   private tone!: BiquadFilterNode;
+  /** After the limiter: each style's level trim, so they all play about as loud. */
+  private trim!: GainNode;
   private secFilter!: BiquadFilterNode;
   private wetReturn!: GainNode;
   private dL!: DelayNode;
@@ -173,7 +175,7 @@ export class BeatAudio {
     limiter.threshold.value = -4; limiter.knee.value = 2; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
     const clip = ctx.createWaveShaper();
     clip.curve = this.bank.drive;   // (a soft ceiling under the limiter: nothing ever gets past 0 dB)
-    const trim = g(0.8);
+    const trim = (this.trim = g(0.8));
     this.tone = flt('lowpass', 12000, 0.5);
     this.secFilter = flt('lowpass', 20000, 0.6);
     const sum = g(1);
@@ -269,6 +271,7 @@ export class BeatAudio {
     const p = this.p, a = this.amt;
     for (const L of LAYERS) this.bus[L].gain.setTargetAtTime(LEVEL[L] * a[L], t, tc);
     this.tone.frequency.setTargetAtTime(700 * Math.pow(2, p.tone * 4.8), t, 0.1);
+    this.trim.gain.setTargetAtTime(0.8 * Math.pow(10, this.style.trim / 20), t, 0.3);
     this.wetReturn.gain.setTargetAtTime(0.9 * p.reverb, t, 0.2);
     const d = Math.min(1, p.delay * (0.5 + this.style.delay));
     this.delayOut.gain.setTargetAtTime(0.75 * d, t, 0.2);

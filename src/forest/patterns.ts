@@ -37,6 +37,8 @@ export interface Style {
   /** Chord stabs (for stab and keys): X on, x softer, small o maybe. */
   stabs: string[];
   delay: number;          // how much echo the style likes (0–1)
+  /** A level trim (dB) so every style plays about as loud as the others (measured at its preset, in the groove). */
+  trim: number;
 }
 
 export const STYLES: Record<StyleId, Style> = {
@@ -48,7 +50,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['..........k.....', 's.s.s.s.s.s.s.s.', '......w.......k.'],
     bassLine: ['R......5..R.....', 'R.......R.3.....', 'R......5..r...O.'],
     stabs: ['X.......x.......', 'X......x..o.....', 'X.....o.x.......'],
-    delay: 0.25,
+    delay: 0.25, trim: -2.3,
   },
   house: {
     id: 'house', name: 'House', bpm: 122, swing: 12, kit: 'punchy', bass: 'pluck', chords: 'stab', ninth: false,
@@ -58,7 +60,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['s.s.s.s.s.s.s.s.', '.k.w...k.k.w....', '......t.......t.'],
     bassLine: ['..R...R...R...R.', '..R..rR...R..5R.', '.rR...O...R...5.'],
     stabs: ['...x..x....x..x.', '..X.....X.....o.', '...X......X.....'],
-    delay: 0.3,
+    delay: 0.3, trim: 0.5,
   },
   breaks: {
     id: 'breaks', name: 'Breakbeat', bpm: 128, swing: 20, kit: 'punchy', bass: 'acid', chords: 'pad', ninth: false,
@@ -68,7 +70,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['.....k.....k....', '......t.....w..t', 's.ss.ss.s.ss.ss.'],
     bassLine: ['R.RO..R5.R~O..R.', 'R..R~5..R.O..R5.', 'R.R.O~R.5.R..O~R'],
     stabs: ['X.......X.......'],
-    delay: 0.2,
+    delay: 0.2, trim: 0.8,
   },
   dub: {
     id: 'dub', name: 'Dub', bpm: 74, swing: 28, kit: 'soft', bass: 'sub', chords: 'stab', ninth: false,
@@ -78,7 +80,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['......w.......w.', '..k...k...k...k.', '.......t......t.'],
     bassLine: ['R..R....5..O....', 'R.....R.5...3...', 'R...R..5..O..R..'],
     stabs: ['..X...X...X...X.', '..X...X...X...o.'],
-    delay: 0.7,
+    delay: 0.7, trim: -2.9,
   },
   down: {
     id: 'down', name: 'Downtempo', bpm: 94, swing: 30, kit: 'soft', bass: 'pluck', chords: 'pad', ninth: true,
@@ -88,7 +90,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['s.ss.ss.s.ss.ss.', '...w.......w....', 'k.....k.....k...'],
     bassLine: ['R.....R...5.....', 'R.....r...5...3.', 'R..r..R...5.....'],
     stabs: ['X.......X.......'],
-    delay: 0.4,
+    delay: 0.4, trim: 2.8,
   },
   firefly: {
     id: 'firefly', name: 'Minimal', bpm: 100, swing: 18, kit: 'electronic', bass: 'sub', chords: 'pad', ninth: true,
@@ -98,7 +100,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['k...k...k...k...', '...k.....k....k.', '......w.........'],
     bassLine: ['R...............', 'R.......5.......', 'R.........r.....'],
     stabs: ['X...............'],
-    delay: 0.5,
+    delay: 0.5, trim: -0.4,
   },
 };
 
