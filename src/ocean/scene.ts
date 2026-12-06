@@ -715,9 +715,9 @@ export class Scene implements Surface {
     // how far the waves bend the view of the sand, in pixels
     const refr = (0.5 + 1.8 * I + 1.4 * storm) * (0.75 + 0.5 * f.swell) * scale * wv;
     // light and shade on the waves: height (crests are lighter) and slope (facing the sun)
-    const crestK = (0.035 + 0.06 * I + 0.04 * storm) * sw;
-    const slopeK = (0.025 + 0.05 * I + 0.05 * storm) * sw;
-    const causAmt = pal.caustics * 0.8 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
+    const crestK = (0.065 + 0.1 * I + 0.05 * storm) * sw;
+    const slopeK = (0.045 + 0.08 * I + 0.06 * storm) * sw;
+    const causAmt = pal.caustics * 0.66 * (1 - 0.6 * storm) * (1 - 0.4 * f.amt.rain) * (0.7 + 0.3 * wv);
     const flash = Math.min(1, this.flash);
     const light = pal.light * (1 - 0.28 * storm) * (1 - 0.15 * f.amt.rain) * (1 + 0.6 * flash);
     const lift = 0.12 * flash;                            // lightning lifts even the darkest water
