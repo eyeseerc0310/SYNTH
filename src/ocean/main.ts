@@ -65,7 +65,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     key: number;                         // index into KEYS
     pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
     palette: number;                     // index into PALETTES; 3 = Live (follows the clock)
-    waveSpeed: number; current: number;  // 0–100
+    waveSpeed: number;                   // 0–100
     sleep: number;                       // minutes, 0 = off
     sheet: Sheet;                        // phone: how far the sheet is pulled up
     sideOpen: boolean;                   // wider screens: the side panel is out
@@ -78,7 +78,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const DEFAULTS: Settings = {
     intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
     key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
-    palette: 0, waveSpeed: 40, current: 50,
+    palette: 0, waveSpeed: 40,
     sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true,
     scene: '', sceneSig: '', version: 3,
   };
@@ -92,7 +92,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       const old = JSON.parse(localStorage.getItem('ocean.settings') ?? '{}');
       const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { intensity: old.intensity, noiseTone: old.noiseTone, reverb: old.reverb, waveSpeed: old.waveSpeed, palette: old.palette, panelOpen: old.panelOpen };
       const num = (v: unknown, d: number, max = 100) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : d);
-      for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed', 'current'] as const) s[k] = num(saved[k], DEFAULTS[k]);
+      for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed'] as const) s[k] = num(saved[k], DEFAULTS[k]);
       for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
       const layers = (v: unknown) => (Array.isArray(v) ? LAYERS.filter(L => v.includes(L)) : []);
       s.muted = layers(saved.muted);
@@ -360,7 +360,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const look = page.panes.look;
   add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: LIVE, text: 'Live' }], () => s.palette, v => { s.palette = v; save(); }));
   add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
-  add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
 
   // ---------- where the panel sits ----------
   // Narrow, or a tablet held upright: a sheet along the bottom with three
@@ -841,7 +840,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   let speed = 1;                       // the picture's speed (eases to 0 when paused)
   let iS = s.intensity / 100;          // intensity, eased
   let wsS = s.waveSpeed / 100;
-  let curS = s.current / 100;
   const mixS = mix01();                // the layer sliders, eased
   let amt = amounts(iS, mixS);
   let lvl = 0;                         // loudness, eased
@@ -893,7 +891,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     }
     iS += (s.intensity / 100 - iS) * k(1.5);
     wsS += (s.waveSpeed / 100 - wsS) * k(1);
-    curS += (s.current / 100 - curS) * k(1.5);
     const mixTo = mix01();
     for (const L of LAYERS) mixS[L] += (mixTo[L] - mixS[L]) * k(0.8);
     amt = amounts(iS, mixS);
@@ -908,7 +905,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     const f: Frame = {
       t: vt, dt: dt * speed, I: iS, amt, mixWaves: mixS.waves,
       phase: tide.phase(vt), swell: tide.swell(vt), breath: breath(vt),
-      level: lvl, waveSpeed: wsS, current: curS, pal, events, ambient: !audio.ctx,
+      level: lvl, waveSpeed: wsS, current: mixS.music, pal, events, ambient: !audio.ctx,
     };
     scene.update(f);
     scene.render(f);

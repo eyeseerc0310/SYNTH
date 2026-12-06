@@ -16,7 +16,7 @@ export type Layer = (typeof LAYERS)[number];
 export type Mix = Record<Layer, number>;
 
 export const LAYER_NAMES: Record<Layer, string> = {
-  waves: 'Waves', music: 'Chords', chimes: 'Chimes', fish: 'Fish', turtle: 'Turtles',
+  waves: 'Waves', music: 'Current', chimes: 'Chimes', fish: 'Fish', turtle: 'Turtles',
   coral: 'Coral', plants: 'Plants', jelly: 'Jellies', whale: 'Whales', rain: 'Rain',
 };
 

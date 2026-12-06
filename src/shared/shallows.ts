@@ -41,7 +41,7 @@ export const livePalette = (): number => { const { a, b, k } = liveAt(hourNow())
 /** The sea as it was last left (or the Reef the first time): everything 0–1, the palette an index. */
 export interface SeaLook { intensity: number; palette: number; mix: Mix; waveSpeed: number; current: number }
 export function lastSea(): SeaLook {
-  const reef = (): SeaLook => ({ intensity: REEF.intensity / 100, palette: REEF.palette, mix: scale(REEF.mix, () => true), waveSpeed: 0.4, current: 0.5 });
+  const reef = (): SeaLook => ({ intensity: REEF.intensity / 100, palette: REEF.palette, mix: scale(REEF.mix, () => true), waveSpeed: 0.4, current: REEF.mix.music / 100 });
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
     if (!s || typeof s !== 'object') return reef();
@@ -50,7 +50,7 @@ export function lastSea(): SeaLook {
     const heard = (L: string) => !muted.includes(L);
     const mix = Object.fromEntries(LAYERS.map(L => [L, heard(L) ? num(s.mix?.[L], REEF.mix[L] / 100) : 0])) as Mix;
     const p = typeof s.palette === 'number' ? Math.round(s.palette) : 0;
-    return { intensity: num(s.intensity, 0.55), palette: p === LIVE ? livePalette() : Math.min(2, Math.max(0, p)), mix, waveSpeed: num(s.waveSpeed, 0.4), current: num(s.current, 0.5) };
+    return { intensity: num(s.intensity, 0.55), palette: p === LIVE ? livePalette() : Math.min(2, Math.max(0, p)), mix, waveSpeed: num(s.waveSpeed, 0.4), current: mix.music };
   } catch { return reef(); }
 }
 const scale = (m: Mix, keep: (L: string) => boolean) => Object.fromEntries(LAYERS.map(L => [L, keep(L) ? m[L] / 100 : 0])) as Mix;

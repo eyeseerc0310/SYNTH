@@ -37,7 +37,7 @@ export interface Frame {
   breath: number;     // 0–1: the pads' breathing (jellyfish pulse with it)
   level: number;      // 0–1: how loud it is
   waveSpeed: number;  // 0–1
-  current: number;    // 0–1: how strong the current is
+  current: number;    // 0–1: how strong the current is (it rises with the chords: the Current layer)
   pal: Palette;
   events: OceanEvent[];  // what the sound just did
   ambient: boolean;      // no sound yet: the picture makes its own small events
