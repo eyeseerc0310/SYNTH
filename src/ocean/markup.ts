@@ -32,6 +32,7 @@ export const OCEAN_HTML = `
   <button class="o-grab" id="grab" type="button" aria-controls="panel-body" aria-expanded="false"><i></i></button>
   <div class="o-side-head">
     <span class="o-side-title">CONTROLS</span>
+    <button class="px-btn icon" id="full-panel" type="button" aria-label="Fullscreen (F)" title="Fullscreen (F)"></button>
     <button class="px-btn icon" id="pin" type="button" aria-pressed="true" aria-label="Keep the panel open" title="Keep the panel open"></button>
     <button class="px-btn icon" id="hide" type="button" aria-label="Hide the panel" title="Hide the panel"></button>
   </div>

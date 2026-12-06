@@ -132,10 +132,12 @@ body.side .o-panel.away {
 .o-side-head { display: none; }
 body.side .o-side-head {
   position: relative;
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   height: 64px; margin: 0 -16px 8px; padding: 0 10px 0 18px;
 }
-.o-side-title { flex: 1; font-size: 28px; line-height: 1; letter-spacing: 3px; text-shadow: 2px 2px 0 var(--o-shadow); }
+/* fullscreen sits by the pin in the side panel (the top bar keeps it on a phone) */
+body.side .o-bar #full, body.sheet #full-panel { display: none; }
+.o-side-title { flex: 1; min-width: 0; font-size: 28px; line-height: 1; letter-spacing: 2px; text-shadow: 2px 2px 0 var(--o-shadow); }
 /* the panel's own buttons sit flat in it, the same stepped line as its frame */
 .o-panel .px-btn { --bf: rgba(var(--o-bg), .45); filter: none; }
 .o-panel .px-btn:active { transform: translateY(2px); }
@@ -166,20 +168,21 @@ body.side .o-side-head::after { content: ""; position: absolute; left: 16px; rig
   background: linear-gradient(var(--o-line), var(--o-line)) left 4px top 0 / 2px 10px no-repeat, linear-gradient(var(--o-line), var(--o-line)) left 2px top 2px / 6px 6px no-repeat, linear-gradient(var(--o-line), var(--o-line)) left 0 top 4px / 10px 2px no-repeat;
 }
 
-/* while the side panel is away: a tab on the edge brings it back */
+/* while the side panel is away: a small tab floating by the edge brings it
+   back (a click, not a hover); see-through until the mouse is on it */
 .o-edge { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity .5s var(--o-ease), visibility 0s linear .5s; }
-body.side-away .o-edge { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity .5s var(--o-ease) .25s, visibility 0s linear 0s; }
+body.side-away .o-edge { visibility: visible; opacity: .55; pointer-events: auto; transition: opacity .5s var(--o-ease) .25s, visibility 0s linear 0s; }
+body.side-away .o-edge:hover, body.side-away .o-edge:focus-visible { opacity: 1; transition: opacity .25s var(--o-ease); }
 .o-edge {
-  position: fixed; right: 0; top: 50%;
-  width: 18px; height: 96px; margin-top: -48px; padding: 0;
+  position: fixed; right: calc(12px + env(safe-area-inset-right)); top: 50%;
+  width: 20px; height: 96px; margin-top: -48px; padding: 0;
   display: grid; place-items: center;
   --bf: rgba(var(--o-bg), .86);
   color: var(--o-line);
   cursor: pointer;
-  transform: translateX(8px);
-  transition: opacity .5s var(--o-ease), transform .5s var(--o-ease), visibility 0s linear .5s;
+  transition: opacity .5s var(--o-ease), visibility 0s linear .5s;
 }
-.o-edge::before { content: ""; position: absolute; top: 0; bottom: 0; right: 0; left: -28px; } /* 44 px wide target */
+.o-edge::before { content: ""; position: absolute; top: 0; bottom: 0; right: -12px; left: -12px; } /* 44 px wide target */
 .o-edge i { width: 2px; height: 40px; background: currentColor; box-shadow: 4px 0 0 currentColor; margin-left: -4px; }
 .o-edge:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }
 
