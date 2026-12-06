@@ -3,9 +3,10 @@
 // so the whole picture stays within a few colours like real pixel art; the
 // creatures get warm accents.
 
-export type RGB = [number, number, number];
+import { glideAll, hex, hexes, type RGB, type UiColours } from '../shared/colour';
+export { pack, shade, type RGB } from '../shared/colour';
 
-export interface Palette {
+export interface Palette extends UiColours {
   name: string;
   ramp: RGB[];        // dark → light, 9 steps
   foam: RGB;
@@ -28,19 +29,9 @@ export interface Palette {
   caustics: number;   // how strong the light patterns on the sand are
   light: number;      // overall brightness of the scene
   bio: number;        // how much things glow (night)
-  // the controls' colours, so the panel turns with the sea
-  uiBg: RGB;          // the glass (drawn see-through)
-  uiLine: RGB;        // borders, the chosen tab
-  uiText: RGB;
-  uiDim: RGB;         // labels
-  uiAcc: RGB;         // Intensity, focus rings, START
-  uiInk: RGB;         // text on light fills
-  uiFill: RGB;        // a slider's fill (what you hear)
-  uiFillDim: RGB;     // a layer's setting beyond what you hear
+  // (and the controls' colours, uiBg…uiFillDim: shared/colour.ts)
 }
 
-const hex = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
-const hexes = (...s: string[]) => s.map(hex);
 
 export const PALETTES: Palette[] = [
   {
@@ -81,22 +72,5 @@ export const PALETTES: Palette[] = [
   },
 ];
 
-const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
-
 /** Move palette `cur` a step toward `to` (colours glide when you switch). */
-export function glide(cur: Palette, to: Palette, k: number): Palette {
-  const out = { ...to } as Record<string, unknown>;
-  for (const key of Object.keys(to) as (keyof Palette)[]) {
-    const a = cur[key], b = to[key];
-    if (typeof b === 'number') out[key] = (a as number) + (b - (a as number)) * k;
-    else if (Array.isArray(b) && typeof b[0] === 'number') out[key] = mix(a as RGB, b as RGB, k);
-    else if (Array.isArray(b)) out[key] = (b as RGB[]).map((c, i) => mix((a as RGB[])[i], c, k));
-  }
-  return out as unknown as Palette;
-}
-
-/** An RGB colour packed for a Uint32 view of ImageData (bytes R,G,B,A in memory). */
-export const pack = (c: RGB): number => (0xff000000 | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
-
-/** A lighter or darker shade of a colour. */
-export const shade = (c: RGB, k: number): RGB => (k >= 0 ? mix(c, [255, 255, 255], k) : [c[0] * (1 + k), c[1] * (1 + k), c[2] * (1 + k)]);
+export const glide = (cur: Palette, to: Palette, k: number): Palette => glideAll(cur, to, k);

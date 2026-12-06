@@ -1,12 +1,13 @@
-/* ocean.css — the ambient ocean page (SHALLOWS).
-   A full-window pixel canvas; pixel-style controls on top: square edges,
-   2 px borders, hard drop shadows, one pixel font. */
+/* place.css (shared) — a place's page: SHALLOWS (ocean.html) and
+   UNDERGROWTH (undergrowth.html). A full-window pixel canvas; pixel-style
+   controls on top: square edges, 2 px borders, hard drop shadows, one pixel
+   font. Each place colours them through the --o-* tokens (its palette). */
 
 /* the colour tokens, the pixel font and the pixel button: src/shared/pixel.css */
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
-body.ocean {
+body.place {
   background: var(--o-ink);
   color: var(--o-text);
   /* The pixel font is drawn on an 8 px grid: it's only sharp at 16, 24 and
@@ -19,8 +20,8 @@ body.ocean {
   -webkit-user-select: none;
 }
 
-/* ---------- the sea ---------- */
-#sea {
+/* ---------- the picture ---------- */
+.place-canvas {
   position: fixed; left: 0; top: 0;
   touch-action: none; /* a drag on the sea stirs it */
   -webkit-touch-callout: none; /* and a long press feeds the fish */
@@ -28,11 +29,11 @@ body.ocean {
   image-rendering: crisp-edges;
   transition: filter 1.2s var(--o-ease);
 }
-body.paused #sea { filter: brightness(.72) saturate(.8); }
+body.paused .place-canvas { filter: brightness(.72) saturate(.8); }
 /* leaving for the front page (from SHALLOWS' own page): white fog closes in, in pixel steps */
 .o-fog { position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: 0; background: #f6f9ff; transition: opacity .6s steps(6); }
 .o-fog.on { opacity: 1; }
-body.idle #sea { cursor: pointer; }
+body.idle .place-canvas { cursor: pointer; }
 body.quiet { cursor: none; }
 
 /* ---------- pixel buttons ---------- */

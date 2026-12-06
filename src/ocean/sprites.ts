@@ -15,7 +15,7 @@
 // SHADOW. What stands up casts a short shadow on the sand, down and to the
 // right (away from the light).
 
-import { fbm, hash } from './noise';
+import { fbm, hash } from '../shared/noise';
 import { shade, type Palette, type RGB } from './palettes';
 
 /** What a sprite draws onto (the scene, or a gallery plate). */

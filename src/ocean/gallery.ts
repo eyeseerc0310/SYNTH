@@ -4,7 +4,7 @@
 
 import { Life, type LifeFrame, type Surface } from './creatures';
 import { LAYERS, type Mix } from './life';
-import { BAYER, fbm, hash, rng } from './noise';
+import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { PALETTES, pack, type Palette, type RGB } from './palettes';
 import {
   anemoneDisc, brainCoral, branchCoral, drawCrab, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, fanCoral,

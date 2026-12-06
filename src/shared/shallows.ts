@@ -4,6 +4,8 @@
 // for the live preview on its card.
 
 import { LAYERS, type Mix } from '../ocean/life';
+import { blendAt, hourNow } from './clock';
+export { hourNow };
 
 /** Where SHALLOWS saves its settings. */
 export const SETTINGS_KEY = 'ocean.settings.v2';
@@ -18,23 +20,9 @@ export const REEF = { intensity: 64, palette: 0, key: 2, pace: 55, mix: { waves:
  * Cycle setting's place, so a save on Cycle comes back on Live.)
  */
 export const LIVE = 3;
-/** The hour on the visitor's clock (or ?hour=18.5 in the address, to look at another time). */
-export function hourNow(): number {
-  const h = parseFloat(new URLSearchParams(location.search).get('hour') ?? '');
-  if (Number.isFinite(h)) return h;
-  const d = new Date();
-  return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
-}
 const LIVE_KEYS: [number, number][] = [[0, 2], [4.5, 2], [6, 1], [8, 0], [17, 0], [19.3, 1], [21, 2], [24, 2]];
 /** Which two palettes (Day 0, Dusk 1, Night 2) an hour falls between, and how far (0–1, eased). */
-export function liveAt(hour: number): { a: number; b: number; k: number } {
-  hour = ((hour % 24) + 24) % 24;
-  let i = 0;
-  while (LIVE_KEYS[i + 1][0] <= hour && i < LIVE_KEYS.length - 2) i++;
-  const [h0, a] = LIVE_KEYS[i], [h1, b] = LIVE_KEYS[i + 1];
-  const x = Math.min(1, Math.max(0, (hour - h0) / (h1 - h0)));
-  return { a, b, k: x * x * (3 - 2 * x) };
-}
+export const liveAt = (hour: number) => blendAt(LIVE_KEYS, hour);
 /** The nearest single palette now (where only one will do, like the front page's preview). */
 export const livePalette = (): number => { const { a, b, k } = liveAt(hourNow()); return k < 0.5 ? a : b; };
 

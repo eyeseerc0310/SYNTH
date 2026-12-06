@@ -16,7 +16,7 @@
 import { smooth } from './tide';
 import { shade, type Palette, type RGB } from './palettes';
 import { POKE, type Mix } from './life';
-import { rng } from './noise';
+import { rng } from '../shared/noise';
 import {
   coralSprite, drawCrab, drawGrass, drawKelp, drawShadow, drawSprite, drawTentacles, drawWeed, rockSprite, rockTones, tones,
   type Blade, type CoralKind, type Sprite, type Sway,
