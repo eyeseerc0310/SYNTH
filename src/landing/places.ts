@@ -4,6 +4,7 @@
 // focused and read out, says it's unavailable, and only wobbles when pressed.
 
 import type { Tint } from './fog';
+import { CORNER, STUD, corner, flipX, flipY, turn } from '../shared/ornaments';
 
 export interface Place {
   id: string;
@@ -49,6 +50,10 @@ export function buildCards(into: HTMLElement): { place: Place; card: HTMLButtonE
     label.className = 'l-label';
     label.setAttribute('aria-hidden', 'true');
     label.textContent = place.name;
+    // the four corner pieces (turned to each corner; grey on a place not open yet)
+    const pieces: [string, string[]][] = [['tl', CORNER], ['tr', flipX(CORNER)], ['bl', flipY(CORNER)], ['br', turn(CORNER)]];
+    lift.insertAdjacentHTML('beforeend', pieces.map(([c, rows]) => `<i class="l-corner ${c}" aria-hidden="true">${corner(rows, !place.href)}</i>`).join('') +
+      `<i class="l-corner stud" aria-hidden="true">${corner(STUD, !place.href)}</i>`);
     lift.append(frame, label);
     card.append(lift);
     into.append(card);

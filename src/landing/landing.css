@@ -54,13 +54,6 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
   opacity: 0; transform: translateY(8px);
   transition: opacity 1.4s var(--o-ease), transform 1.8s var(--o-ease);
 }
-/* the line, with a darker line under it */
-.l-title::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 50%;
-  height: var(--u); margin-top: calc(-1 * var(--u));
-  background: var(--o-line);
-  box-shadow: 0 var(--u) 0 rgba(13, 58, 68, .55);
-}
 .l-plaque {
   position: relative;
   padding: calc(var(--pv) * var(--u)) calc(var(--ph) * var(--u)) calc(var(--pv) * var(--u)) calc(var(--ph) * var(--u) + var(--ls));  /* (+ the letter spacing after the last letter) */
@@ -85,10 +78,19 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
     linear-gradient(var(--c), var(--c)) right bottom / var(--s) var(--s) no-repeat;
   pointer-events: none;
 }
-.l-leaves { position: absolute; top: 50%; line-height: 0; pointer-events: none; --lw: calc(17 * var(--u) * var(--lk)); }
-.l-leaves svg { display: block; width: var(--lw); height: var(--lw); }
-.l-leaves { left: 0; transform: translate(-64%, -50%); }
-.l-leaves.r { left: auto; right: 0; transform: translate(64%, -50%); }
+.l-leaves, .l-rule { position: absolute; line-height: 0; pointer-events: none; }
+.l-leaves svg, .l-rule svg { display: block; }
+/* the sprig: art pixels of u × lk; its corner sits 4 pixels in */
+.l-leaves { --p: calc(var(--u) * var(--lk)); z-index: 1; }
+.l-leaves svg { width: calc(18 * var(--p)); height: calc(19 * var(--p)); }
+.l-leaves.tl { left: calc(-4 * var(--p)); top: calc(-4 * var(--p)); }
+.l-leaves.br { right: calc(-4 * var(--p)); bottom: calc(-4 * var(--p)); }
+/* the line out each side, breaking into dots (100 art pixels long, two tall) */
+.l-rule { top: 50%; margin-top: calc(-1 * var(--u)); }
+.l-rule svg { width: calc(100 * var(--u)); height: calc(2 * var(--u)); }
+.l-rule.r { left: 100%; }
+.l-rule.l { right: 100%; }
+.l-rule.l svg { transform: scaleX(-1); }
 @media (min-width: 520px) and (min-height: 480px) { .l-title { font-size: 32px; --ls: 8px; --pv: 7; --ph: 14; --lk: 2; } }
 @media (min-width: 900px) and (min-height: 640px) { .l-title { font-size: 48px; --ls: 16px; --u: 3px; } }
 @media (max-width: 359px) { .l-title { --ls: 2px; --ph: 7; --lk: 1.25; } body .l-main { gap: 14px; } body .l-places { row-gap: 14px; } body .l-label { letter-spacing: 1px; text-indent: 1px; padding-inline: 2px; } }
@@ -136,7 +138,8 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
   width: var(--card);
   padding: 8px;
   background: rgb(var(--o-bg));
-  box-shadow: 0 8px 0 var(--o-shadow);
+  /* a bevel on the dark frame (lit from above), and the hard shadow */
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .14), inset 2px 0 0 rgba(255, 255, 255, .07), inset 0 -2px 0 rgba(0, 0, 0, .35), inset -2px 0 0 rgba(0, 0, 0, .2), 0 8px 0 var(--o-shadow);
   --line: var(--o-line);
   transition: transform .5s var(--o-ease), box-shadow .5s var(--o-ease);
 }
@@ -145,22 +148,15 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
   border: 2px solid var(--line);
   pointer-events: none;
 }
-/* the corner brackets: a cream square with a dark notch on its inner corner */
-.l-lift::after {
-  content: ""; position: absolute; inset: -4px; z-index: 1;
-  --k: rgb(var(--o-bg));
-  background:
-    linear-gradient(var(--k), var(--k)) left 8px top 8px / 8px 8px no-repeat,
-    linear-gradient(var(--k), var(--k)) right 8px top 8px / 8px 8px no-repeat,
-    linear-gradient(var(--k), var(--k)) left 8px bottom 8px / 8px 8px no-repeat,
-    linear-gradient(var(--k), var(--k)) right 8px bottom 8px / 8px 8px no-repeat,
-    linear-gradient(var(--line), var(--line)) left top / 20px 20px no-repeat,
-    linear-gradient(var(--line), var(--line)) right top / 20px 20px no-repeat,
-    linear-gradient(var(--line), var(--line)) left bottom / 20px 20px no-repeat,
-    linear-gradient(var(--line), var(--line)) right bottom / 20px 20px no-repeat;
-  clip-path: polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px);
-  pointer-events: none;
-}
+/* the corner pieces (places.ts): a round boss with arms along the line */
+.l-corner { position: absolute; z-index: 2; line-height: 0; pointer-events: none; transition: filter .4s var(--o-ease); }
+.l-corner svg { display: block; width: 30px; height: 30px; }   /* 15 × 15 art pixels */
+.l-corner.tl { left: -6px; top: -6px; }
+.l-corner.tr { right: -6px; top: -6px; }
+.l-corner.bl { left: -6px; bottom: -6px; }
+.l-corner.br { right: -6px; bottom: -6px; }
+.l-corner.stud { left: 50%; top: 0; transform: translateX(-50%); }
+.l-corner.stud svg { width: 14px; height: 14px; }
 .l-frame {
   position: relative; display: block;
   width: 100%; aspect-ratio: 3 / 4;
@@ -190,9 +186,10 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
 .l-card:not(.soon):hover .l-lift, .l-card:not(.soon):focus-visible .l-lift {
   transform: translateY(-8px);
   --line: #fffaf0;
-  box-shadow: 0 16px 0 var(--o-shadow), 0 0 0 4px rgba(255, 250, 240, .25);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .14), inset 2px 0 0 rgba(255, 255, 255, .07), inset 0 -2px 0 rgba(0, 0, 0, .35), inset -2px 0 0 rgba(0, 0, 0, .2), 0 16px 0 var(--o-shadow), 0 0 0 4px rgba(255, 250, 240, .25);
 }
-.l-card:not(.soon):active .l-lift { transform: translateY(-2px); box-shadow: 0 10px 0 var(--o-shadow); transition-duration: .12s; }
+.l-card:not(.soon):hover .l-corner, .l-card:not(.soon):focus-visible .l-corner { filter: brightness(1.12); }
+.l-card:not(.soon):active .l-lift { transform: translateY(-2px); box-shadow: inset 0 2px 0 rgba(255, 255, 255, .14), inset 2px 0 0 rgba(255, 255, 255, .07), inset 0 -2px 0 rgba(0, 0, 0, .35), inset -2px 0 0 rgba(0, 0, 0, .2), 0 10px 0 var(--o-shadow); transition-duration: .12s; }
 .l-card:focus-visible .l-lift { outline: 3px solid var(--o-acc); outline-offset: 6px; }
 
 /* coming soon: fog, a slow pulse of words, dimmer; pressed, it only wobbles */
