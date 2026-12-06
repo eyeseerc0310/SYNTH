@@ -7,7 +7,7 @@ export const OCEAN_HTML = `
 
 <!-- first in the page, so it's the first thing Tab reaches -->
 <div class="o-start" id="start-screen">
-  <div class="o-card">
+  <div class="o-card px-box">
     <h1>SHALLOWS</h1>
     <p>a shallow sea that grows as you add to it</p>
     <button class="px-btn big" id="start" type="button">START</button>
@@ -39,7 +39,7 @@ export const OCEAN_HTML = `
   <div class="o-panel-body" id="panel-body"><div class="o-panel-inner" id="controls"></div></div>
 </aside>
 
-<button class="o-edge" id="edge" type="button" aria-controls="panel" aria-label="Show the panel" title="Show the panel"><i></i></button>
+<button class="o-edge px-box" id="edge" type="button" aria-controls="panel" aria-label="Show the panel" title="Show the panel"><i></i></button>
 
 <p class="o-sr" id="announce" aria-live="polite"></p>
 `;

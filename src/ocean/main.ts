@@ -22,7 +22,7 @@ import { LAYERS, LAYER_NAMES, amounts, layerOf, type Layer, type Mix } from './l
 import { KEYS } from './music';
 import { PALETTES, glide, type Palette, type RGB } from './palettes';
 import { Scene, type Frame } from './scene';
-import { choice, slider, tabs, type Slider } from './ui';
+import { choice, sections, slider, type Slider } from './ui';
 import { paintPreviews, type Look } from './previews';
 import { pix } from '../shared/pix';
 import { SPRIG, flipX, flipY, sprig } from '../shared/ornaments';
@@ -56,7 +56,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   /** The site's audio context, when SHALLOWS is shown inside the front page. */
   let sharedCtx: AudioContext | undefined;
   // ---------- settings ----------
-  type Tab = 'mix' | 'sound' | 'look';
   type Sheet = 'peek' | 'half' | 'full';
   const SHEETS: Sheet[] = ['peek', 'half', 'full'];
   interface Settings {
@@ -71,7 +70,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     sheet: Sheet;                        // phone: how far the sheet is pulled up
     sideOpen: boolean;                   // wider screens: the side panel is out
     pinned: boolean;                     // … and stays out (or hides itself when you leave it)
-    tab: Tab;
     scene: string;                       // the preset last picked ('' = none)
     sceneSig: string;                    // … and what it set, to tell when you've changed it since
     version: number;                     // of the saved layout, for moving old saves forward
@@ -81,7 +79,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
     key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
     palette: 0, waveSpeed: 40, current: 50,
-    sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
+    sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true,
     scene: '', sceneSig: '', version: 3,
   };
   const SLEEPS = [0, 15, 30, 60, 90];
@@ -109,7 +107,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       else if (typeof saved.panelOpen === 'boolean') s.sideOpen = saved.panelOpen;
       if (typeof saved.pinned === 'boolean') s.pinned = saved.pinned;
       if (typeof saved.scene === 'string' && typeof saved.sceneSig === 'string') { s.scene = saved.scene.slice(0, 24); s.sceneSig = saved.sceneSig; }
-      if (['mix', 'sound', 'look'].includes(saved.tab)) s.tab = saved.tab;
     } catch { /* private mode, or nothing saved yet */ }
     return s;
   }
@@ -146,14 +143,12 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     unfull: pix(['.X...X.', 'XX...XX', '.......', '.......', '.......', 'XX...XX', '.X...X.']),
     vol: pix(['...X...', '..XX.X.', 'XXXX..X', 'XXXX..X', 'XXXX..X', '..XX.X.', '...X...']),
     mute: pix(['...X...', '..XX...', 'XXXXX.X', 'XXXX.X.', 'XXXXX.X', '..XX...', '...X...']),
-    bars: pix(['....XX..', '....XX..', 'XX..XX..', 'XX..XX.X', 'XX..XX.X', 'XX.XXX.X', 'XX.XXX.X']),
     pin: pix(['.XXXXX.', '..XXX..', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...']),
     hide: pix(['XX..X..', '.XX..X.', '..XX..X', '.XX..X.', 'XX..X..']),
   };
   $('back').innerHTML = `${ICON.back}<span>BACK</span>`;
   $('pin').innerHTML = ICON.pin;
   $('hide').innerHTML = ICON.hide;
-  $('panel').querySelector('.o-side-title')!.insertAdjacentHTML('beforebegin', `<i class="o-side-icon">${ICON.bars}</i>`);
   // leafy sprigs on three of the panel's corners (just for looks)
   {
     const corners: [string, string[]][] = [['tl', SPRIG], ['bl', flipY(SPRIG)], ['br', flipX(flipY(SPRIG))]];
@@ -206,7 +201,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   function tile(name: string, w: number, h: number): { b: HTMLButtonElement; pic: HTMLCanvasElement | null } {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'o-tile';
+    b.className = 'o-tile px-box';
     const look = lookOf(name);
     b.innerHTML = `<span class="o-pic" style="width:${w}px;height:${h}px" aria-hidden="true">${look ? `<canvas width="${w}" height="${h}"></canvas>` : DIE}</span><span class="o-tile-name">${name}</span>`;
     return { b, pic: b.querySelector('canvas') };
@@ -218,11 +213,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // the panel shows four of them (Storm is one of the ways to start; Shuffle is kept for later)
   /** A thin line between sections, a small diamond at each end. */
   const rule = () => { const r = document.createElement('div'); r.className = 'o-rule'; r.setAttribute('aria-hidden', 'true'); return r; };
-  controls.appendChild(rule());
-  const presetHead = document.createElement('h2');
-  presetHead.className = 'o-head';
-  presetHead.textContent = 'Presets';
-  controls.appendChild(presetHead);
   for (const name of ['Lagoon', 'Reef', 'Night', 'Clear']) {
     const { b, pic } = tile(name, 72, 54);
     b.title = name === 'Clear' ? 'Clear: everything at zero, just sand and rocks. Then add things back.'
@@ -232,7 +222,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     tiles.push([name, b]);
     if (pic) jobs.set(name, [pic]);
   }
-  controls.appendChild(presetRow);
   refreshers.push(() => {
     for (const [name, b] of tiles) {
       b.classList.toggle('on', name === s.scene);
@@ -305,11 +294,12 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }
   makeMini($('mini-panel')).play.id = 'pause';
 
-  const tabBar = tabs<Tab>([{ value: 'mix', text: 'Layers' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], () => s.tab, v => { s.tab = v; save(); });
-  controls.appendChild(rule());
-  controls.appendChild(tabBar.bar);
-  for (const pane of Object.values(tabBar.panes)) controls.appendChild(pane);
-  refreshers.push(tabBar.refresh);
+  // Everything else is one page you scroll down: the presets and the layers,
+  // the sound, the look. The row of names above it jumps to each part.
+  const page = sections([{ value: 'mix', text: 'Layers' }, { value: 'sound', text: 'Sound' }, { value: 'look', text: 'Look' }], controls);
+  controls.before(page.bar);
+  page.panes.mix.appendChild(presetRow);
+  controls.append(page.panes.mix, rule(), page.panes.sound, rule(), page.panes.look);
 
   // LAYERS: one slider per layer, each with a light that blinks when the layer plays
   const LED: Record<Layer, string> = {
@@ -324,7 +314,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const rowOf = {} as Record<Layer, { row: HTMLElement; mute: HTMLButtonElement }>;
   for (const L of LAYERS) {
     const name = LAYER_NAMES[L];
-    const sl = add(tabBar.panes.mix, slider({ label: name, compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
+    const sl = add(page.panes.mix, slider({ label: name, compact: true, led: LED[L], get: () => s.mix[L], set: v => { s.mix[L] = v; changed(); } }));
     layerSliders[L] = sl;
     const row = sl.el;
     row.classList.add('lrow');
@@ -350,10 +340,10 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const mixHint = document.createElement('p');
   mixHint.className = 'o-hint-row';
   mixHint.textContent = 'Bright part = what you hear now; Intensity brings each layer in. Tap a square to mute that layer.';
-  tabBar.panes.mix.appendChild(mixHint);
+  page.panes.mix.appendChild(mixHint);
 
   // SOUND
-  const sound = tabBar.panes.sound;
+  const sound = page.panes.sound;
   add(sound, choice('Key', KEYS.map((k, i) => ({ value: i, text: k.name })), () => s.key, v => { s.key = v; changed(); }));
   add(sound, slider({ label: 'Chord pace', ends: ['slow', 'quick'], get: () => s.pace, set: v => { s.pace = v; changed(); } }));
   add(sound, slider({ label: 'Noise tone', ends: ['dark', 'bright'], get: () => s.noiseTone, set: v => { s.noiseTone = v; changed(); } }));
@@ -367,7 +357,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   }));
 
   // LOOK
-  const look = tabBar.panes.look;
+  const look = page.panes.look;
   add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: CYCLE, text: 'Cycle' }], () => s.palette, v => { s.palette = v; save(); }));
   add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
   add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
@@ -532,6 +522,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     let raf = 0, th = 0, room = 0;
     const place = () => {
       raf = 0;
+      page.refresh();   // (which section you're in, once things have their sizes)
       const H = inner.clientHeight, S = inner.scrollHeight, show = S > H + 1;
       if (bar.hidden === show) bar.hidden = !show;
       if (!show) return;
@@ -546,7 +537,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     inner.addEventListener('scroll', soon, { passive: true });
     const ro = new ResizeObserver(soon);
     ro.observe(inner);
-    for (const c of inner.children) ro.observe(c);   // (a tab switch changes how much there is)
+    for (const c of inner.children) ro.observe(c);   // (the sections' heights change as things load)
     let grip: { id: number; y0: number; top0: number } | null = null;
     bar.addEventListener('pointerdown', e => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;

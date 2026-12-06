@@ -158,7 +158,7 @@ export function choice<T extends string | number>(
 ): { el: HTMLElement; refresh(): void; note(text: string): void } {
   const row = document.createElement('div');
   row.className = 'o-row';
-  row.innerHTML = `<span class="o-label">${label}</span><span class="o-val"></span><div class="o-seg" role="radiogroup" aria-label="${label}"></div>`;
+  row.innerHTML = `<span class="o-label">${label}</span><span class="o-val"></span><div class="o-seg px-box" role="radiogroup" aria-label="${label}"></div>`;
   const seg = row.querySelector('.o-seg')!;
   const out = row.querySelector('.o-val')!;
   const pick = (i: number) => { set(options[i].value); refresh(); };
@@ -193,49 +193,57 @@ export function choice<T extends string | number>(
   return { el: row, refresh, note: (text: string) => { if (out.textContent !== text) out.textContent = text; } };
 }
 
-/** Tabs: a row of buttons, each showing one pane. With icons, only the open tab shows its name. */
-export function tabs<T extends string>(names: { value: T; text: string; icon?: string }[], get: () => T, set: (v: T) => void): { bar: HTMLElement; panes: Record<T, HTMLElement>; refresh(): void } {
-  const bar = document.createElement('div');
+/**
+ * One long page in sections, with a row of their names above it: a name
+ * takes you to its section, and the one you're in sits between two diamonds.
+ */
+export function sections<T extends string>(names: { value: T; text: string }[], scroller: HTMLElement): { bar: HTMLElement; panes: Record<T, HTMLElement>; refresh(): void } {
+  const bar = document.createElement('nav');
   bar.className = 'o-tabs';
-  bar.setAttribute('role', 'tablist');
+  bar.setAttribute('aria-label', 'Sections');
   const panes = {} as Record<T, HTMLElement>;
+  let held: T | null = null;   // after a jump, that one stays lit until you scroll yourself
   const buttons = names.map(n => {
     const b = document.createElement('button');
     b.type = 'button';
-    if (n.icon) {
-      b.innerHTML = `${n.icon}<span class="o-tab-name">${n.text}</span>`;
-      b.setAttribute('aria-label', n.text);
-      b.title = n.text;
-    } else b.textContent = n.text;
-    b.id = `o-tab-${n.value}`;
-    b.setAttribute('role', 'tab');
-    b.setAttribute('aria-controls', `o-pane-${n.value}`);
-    b.addEventListener('click', () => { set(n.value); refresh(); });
-    bar.appendChild(b);
-    const pane = document.createElement('div');
+    b.textContent = n.text;
+    const pane = document.createElement('section');
     pane.className = 'o-pane';
-    pane.id = `o-pane-${n.value}`;
-    pane.setAttribute('role', 'tabpanel');
-    pane.setAttribute('aria-labelledby', b.id);
+    pane.setAttribute('aria-label', n.text);
     panes[n.value] = pane;
+    b.addEventListener('click', () => {
+      held = n.value;
+      show();
+      const top = pane.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+    bar.appendChild(b);
     return b;
   });
-  const refresh = () => names.forEach((n, i) => {
-    const on = n.value === get();
-    buttons[i].classList.toggle('on', on);
-    buttons[i].setAttribute('aria-selected', String(on));
-    buttons[i].tabIndex = on ? 0 : -1;
-    panes[n.value].hidden = !on;
-  });
-  // arrow keys move between tabs
-  bar.addEventListener('keydown', e => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    const i = names.findIndex(n => n.value === get());
-    const j = (i + (e.key === 'ArrowRight' ? 1 : -1) + names.length) % names.length;
-    set(names[j].value);
-    refresh();
-    buttons[j].focus();
-  });
-  refresh();
-  return { bar, panes, refresh };
+  const current = (): T => {
+    if (held) return held;
+    if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) return names[names.length - 1].value;
+    const top = scroller.getBoundingClientRect().top;
+    let at = names[0].value;
+    for (const n of names) if (panes[n.value].getBoundingClientRect().top - top <= 40) at = n.value;
+    return at;
+  };
+  let raf = 0, shown: T | null = null;
+  const show = () => {
+    raf = 0;
+    const c = current();
+    if (c === shown) return;
+    shown = c;
+    names.forEach((n, i) => {
+      buttons[i].classList.toggle('on', n.value === c);
+      if (n.value === c) buttons[i].setAttribute('aria-current', 'true');
+      else buttons[i].removeAttribute('aria-current');
+    });
+  };
+  scroller.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(show); }, { passive: true });
+  const free = () => { held = null; };
+  for (const ev of ['wheel', 'touchstart', 'pointerdown'] as const) (scroller.parentElement ?? scroller).addEventListener(ev, free, { passive: true });
+  scroller.addEventListener('keydown', free);
+  show();
+  return { bar, panes, refresh: show };
 }

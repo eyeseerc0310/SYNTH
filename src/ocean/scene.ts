@@ -67,7 +67,12 @@ interface Wake { x: number; y: number; vx: number; vy: number; life: number; max
 interface Flake extends Food { vx: number; vy: number; life: number; max: number; ph: number }
 /** How much of the waves (after Intensity) brings the manta ray: a little above the Reef's. */
 const RAY_WAVES = 0.45;
-interface Giant { kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number }
+interface Giant {
+  kind: 'ray' | 'whale'; x0: number; y0: number; x1: number; y1: number; t0: number; dur: number; size: number; vis: number;
+  /** Mantas come in a group: each one's place behind (a) and beside (b) the
+   *  first, in its sizes, its own size (s) and when its wings beat (ph). */
+  pod: { a: number; b: number; s: number; ph: number }[];
+}
 
 const JELLY = 8;
 const mix3 = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -666,9 +671,19 @@ export class Scene implements Surface {
     const { W, H } = this;
     const r = this.rand;
     const side = pan ? Math.sign(pan) : r() < 0.5 ? -1 : 1;
-    const size = this.U * (kind === 'ray' ? 0.13 : 0.17);
-    const m = size * 1.7;
-    this.giant = { kind, size, t0: t, dur: kind === 'whale' ? 34 + r() * 10 : 26 + r() * 10, x0: side < 0 ? -m : W + m, x1: side < 0 ? W + m : -m, y0: H * (0.25 + r() * 0.5), y1: H * (0.25 + r() * 0.5), vis: 1 };
+    const size = this.U * (kind === 'ray' ? 0.1 : 0.17);
+    // mantas: one to four, the rest strung out behind and to either side of the first
+    const pod = [{ a: 0, b: 0, s: 1, ph: 0 }];
+    if (kind === 'ray') {
+      const n = [1, 2, 2, 3, 3, 4][Math.floor(r() * 6)];
+      for (let i = 1; i < n; i++) {
+        const side = i % 2 ? 1 : -1;
+        pod.push({ a: -1.5 * Math.ceil(i / 2) - r() * 0.8, b: side * (1.5 + r() * 0.9) * Math.ceil(i / 2) * 0.8, s: 0.75 + r() * 0.2, ph: 0.9 + r() * 4 });
+      }
+    }
+    const reach = Math.max(...pod.map(p => Math.hypot(p.a, p.b)));
+    const m = size * (1.8 + reach);
+    this.giant = { kind, size, pod, t0: t, dur: kind === 'whale' ? 34 + r() * 10 : 28 + r() * 10, x0: side < 0 ? -m : W + m, x1: side < 0 ? W + m : -m, y0: H * (0.25 + r() * 0.5), y1: H * (0.25 + r() * 0.5), vis: 1 };
   }
 
   // ---------- drawing ----------
@@ -901,11 +916,19 @@ export class Scene implements Surface {
     let hx = g.x1 - g.x0, hy = g.y1 - g.y0;
     const hl = Math.hypot(hx, hy) || 1;
     hx /= hl; hy /= hl;
+    if (g.kind === 'ray') {
+      for (const p of g.pod) {
+        const S = g.size * p.s, b = p.b + 0.25 * Math.sin(f.t * 0.23 + p.ph);   // (each drifts a little in and out)
+        const mx = x + (hx * p.a - hy * b) * g.size, my = y + (hy * p.a + hx * b) * g.size;
+        const R = Math.ceil(S * 1.9);
+        this.drawRay(mx, my, hx, hy, S, f.t * 1.4 + p.ph, fade, Math.max(0, Math.floor(mx - R)), Math.min(this.W - 1, Math.ceil(mx + R)), Math.max(0, Math.floor(my - R)), Math.min(this.H - 1, Math.ceil(my + R)));
+      }
+      return;
+    }
     const S = g.size, R = Math.ceil(S * 1.6);
-    const flap = Math.sin(f.t * (g.kind === 'ray' ? 0.8 : 1.1));
+    const flap = Math.sin(f.t * 1.1);
     const x0 = Math.max(0, Math.floor(x - R)), x1 = Math.min(this.W - 1, Math.ceil(x + R));
     const y0 = Math.max(0, Math.floor(y - R)), y1 = Math.min(this.H - 1, Math.ceil(y + R));
-    if (g.kind === 'ray') { this.drawRay(x, y, hx, hy, S, flap, fade, x0, x1, y0, y1); return; }
     const edge = 1.6 / S; // soft edge, about 1.6 pixels
     for (let py = y0; py <= y1; py++) {
       for (let px = x0; px <= x1; px++) {
@@ -921,14 +944,15 @@ export class Scene implements Surface {
   }
 
   /** The manta's shadow: a clean shape, the water's own blue-green over the sand
-   *  (not grey), with a paler pixel all round its edge. */
-  private drawRay(x: number, y: number, hx: number, hy: number, S: number, flap: number, fade: number, x0: number, x1: number, y0: number, y1: number): void {
-    const tail = 0.55 / S;   // the tail: about one pixel wide, whatever the size
+   *  (not grey), with a paler pixel all round its edge. `beat` is the wings'
+   *  phase (radians). */
+  private drawRay(x: number, y: number, hx: number, hy: number, S: number, beat: number, fade: number, x0: number, x1: number, y0: number, y1: number): void {
+    const tail = 0.5 / S;   // the tail: about one pixel wide, whatever the size
     const kr = 1 - 0.42 * fade, kg = 1 - 0.3 * fade, kb = 1 - 0.18 * fade;   // the core
     const er = 1 - 0.22 * fade, eg = 1 - 0.15 * fade, eb = 1 - 0.09 * fade;  // the edge
     const inside = (px: number, py: number) => {
       const dx = px - x, dy = py - y;
-      return Scene.ray((dx * hx + dy * hy) / S, Math.abs(-dx * hy + dy * hx) / S, flap, tail) > 0;
+      return Scene.ray((dx * hx + dy * hy) / S, (-dx * hy + dy * hx) / S, beat, tail) > 0;
     };
     for (let py = y0; py <= y1; py++) {
       for (let px = x0; px <= x1; px++) {
@@ -942,22 +966,36 @@ export class Scene implements Surface {
     }
   }
 
-  /** Manta ray seen from above: curved wings swept back to pointed tips, two
-   *  small horns at the head, a thin tail. u along the body (head at +), v out
-   *  to the side, both in units of the half span. >0 inside. */
-  private static ray(u: number, v: number, flap: number, tail: number): number {
-    v /= 0.9 + 0.1 * flap;                         // the wings beat: the span breathes a little
-    u -= 0.06 * flap * v * v;                      // and the tips lift forward and back
-    if (v <= 1) {
-      const front = 0.34 - 0.64 * Math.pow(v, 2.2);  // leading edge: full in front, swept back to the tip
-      const back = -0.36 + 0.06 * Math.sqrt(v);      // trailing edge: nearly straight across
-      const m = Math.min(front - u, u - back, 1 - v);
-      if (m > 0) return m;
-      // the two horns at the head
-      if (v > 0.1 && v < 0.2 && u > 0 && u < 0.46) return Math.min(0.46 - u, 0.05 - Math.abs(v - 0.15));
+  /** A manta seen from above: two horns curling in at the head, broad wings
+   *  swept back to pointed tips, the trailing edge curving in to the body,
+   *  small fins behind and a long, thin tail that sways. u along the body
+   *  (head at +), v out to the side (signed), both in half spans. The wings
+   *  beat: seen from above the span narrows as they rise and fall, and the
+   *  tips trail behind. >0 inside. */
+  private static ray(u: number, v: number, beat: number, tail: number): number {
+    const flap = Math.sin(beat);
+    let w = Math.abs(v);
+    let m = -1;
+    if (u < -0.6) {
+      // the tail sways, a wave running down it
+      const s = -0.6 - u;
+      if (s > 1.1) return -1;
+      m = tail - Math.abs(v - 0.07 * s * Math.sin(beat - 2.6 * s));
+      if (s < 0.12) m = Math.max(m, 0.06 - 0.4 * s - w);   // its root
     }
-    if (u < -0.3 && u > -1.25) return tail - v;     // the tail
-    return -1;
+    // horns, curling in at the tips
+    if (u > 0.5 && u < 0.78) {
+      const h = (u - 0.5) / 0.28;
+      m = Math.max(m, Math.min(0.78 - u, 0.036 - Math.abs(w - (0.13 - 0.05 * h * h))));
+    }
+    const span = 0.9 + 0.1 * Math.cos(beat);   // widest with the wings level
+    w /= span;
+    if (w > 1) return m;
+    u += 0.1 * flap * w * w;                     // the tips trail the beat
+    const front = w < 0.1 ? 0.56 : 0.56 - 0.79 * Math.pow((w - 0.1) / 0.9, 1.3);   // the head, then the leading edge to the tip
+    const back = w < 0.2 ? -0.66 + 0.1 * Math.max(0, w - 0.1) / 0.1               // the body and its little fins
+      : -0.56 + 0.33 * Math.pow((w - 0.2) / 0.8, 0.8);                              // the trailing edge, curving out to the tip
+    return Math.max(m, Math.min(front - u, u - back, 1 - w));
   }
 
   /** Whale seen from above: a long body, two long flippers, a tail fluke. >0 inside. */
