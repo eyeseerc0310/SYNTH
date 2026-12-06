@@ -50,7 +50,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['..........k.....', 's.s.s.s.s.s.s.s.', '......w.......k.'],
     bassLine: ['R......5..R.....', 'R.......R.3.....', 'R......5..r...O.'],
     stabs: ['X.......x.......', 'X......x..o.....', 'X.....o.x.......'],
-    delay: 0.25, trim: -2.6,
+    delay: 0.25, trim: -4.2,
   },
   house: {
     id: 'house', name: 'House', bpm: 122, swing: 12, kit: 'punchy', bass: 'pluck', chords: 'stab', ninth: false,
@@ -70,7 +70,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['.....k.....k....', '......t.....w..t', 's.ss.ss.s.ss.ss.'],
     bassLine: ['R.RO..R5.R~O..R.', 'R..R~5..R.O..R5.', 'R.R.O~R.5.R..O~R'],
     stabs: ['X.......X.......'],
-    delay: 0.2, trim: 1.4,
+    delay: 0.2, trim: 2.2,
   },
   dub: {
     id: 'dub', name: 'Dub', bpm: 74, swing: 28, kit: 'soft', bass: 'sub', chords: 'stab', ninth: false,
@@ -80,7 +80,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['......w.......w.', '..k...k...k...k.', '.......t......t.'],
     bassLine: ['R..R....5..O....', 'R.....R.5...3...', 'R...R..5..O..R..'],
     stabs: ['..X...X...X...X.', '..X...X...X...o.'],
-    delay: 0.7, trim: -4.2,
+    delay: 0.7, trim: -5.6,
   },
   down: {
     id: 'down', name: 'Downtempo', bpm: 94, swing: 30, kit: 'soft', bass: 'pluck', chords: 'pad', ninth: true,
@@ -100,7 +100,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['k...k...k...k...', '...k.....k....k.', '......w.........'],
     bassLine: ['R...............', 'R.......5.......', 'R.........r.....'],
     stabs: ['X...............'],
-    delay: 0.5, trim: -0.8,
+    delay: 0.5, trim: -2.6,
   },
 };
 
