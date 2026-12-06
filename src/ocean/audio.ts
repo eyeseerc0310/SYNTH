@@ -46,7 +46,7 @@ export interface OceanParams {
 }
 
 // Each layer's loudness at full, then how much goes dry / to the reverb / to the echo.
-const LEVEL: Mix = { waves: 0.95, music: 0.45, melody: 0.11, chimes: 0.3, fish: 0.3, turtle: 0.34, coral: 0.34, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42 };
+const LEVEL: Mix = { waves: 0.95, music: 0.45, melody: 0.11, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.34, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42 };
 const DRY: Mix = { waves: 1, music: 0.6, melody: 0.7, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.75, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1 };
 const SEND: Mix = { waves: 0.22, music: 0.9, melody: 0.7, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.5, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15 };
 const ECHO: Mix = { waves: 0, music: 0, melody: 0.8, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.35, plants: 0, jelly: 0.4, whale: 0.3, rain: 0 };
