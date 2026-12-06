@@ -46,10 +46,10 @@ export interface OceanParams {
 }
 
 // Each layer's loudness at full, then how much goes dry / to the reverb / to the echo.
-const LEVEL: Mix = { waves: 0.95, music: 0.45, melody: 0.11, chimes: 0.3, fish: 0.3, coral: 0.34, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42 };
-const DRY: Mix = { waves: 1, music: 0.6, melody: 0.7, chimes: 0.4, fish: 0.75, coral: 0.75, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1 };
-const SEND: Mix = { waves: 0.22, music: 0.9, melody: 0.7, chimes: 1, fish: 0.55, coral: 0.5, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15 };
-const ECHO: Mix = { waves: 0, music: 0, melody: 0.8, chimes: 0.45, fish: 0.6, coral: 0.35, plants: 0, jelly: 0.4, whale: 0.3, rain: 0 };
+const LEVEL: Mix = { waves: 0.95, music: 0.45, melody: 0.11, chimes: 0.3, fish: 0.3, turtle: 0.34, coral: 0.34, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42 };
+const DRY: Mix = { waves: 1, music: 0.6, melody: 0.7, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.75, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1 };
+const SEND: Mix = { waves: 0.22, music: 0.9, melody: 0.7, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.5, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15 };
+const ECHO: Mix = { waves: 0, music: 0, melody: 0.8, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.35, plants: 0, jelly: 0.4, whale: 0.3, rain: 0 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const hz = midiHz;
@@ -95,7 +95,7 @@ export class OceanAudio {
   private nextChord = 0;
   private chord = 0;
   private keyIdx = 0;
-  private next = { chime: 0, pluck: 0, bloop: 0, gust: 0, whale: 0, thunder: 0, jelly: 0 };
+  private next = { chime: 0, pluck: 0, turtle: 0, bloop: 0, gust: 0, whale: 0, thunder: 0, jelly: 0 };
   private mel = { next: 0, left: 0, deg: 7 };
   private hushUntil = 0;
 
@@ -247,7 +247,7 @@ export class OceanAudio {
     // a layer just turned up from silence: let it speak soon rather than wait out an old gap
     const now = this.ctx.currentTime;
     const wake = (L: Layer, k: keyof typeof this.next) => { if (was[L] < 0.02 && this.amt[L] >= 0.02) this.next[k] = Math.min(this.next[k], now + rnd(0.8, 3)); };
-    wake('chimes', 'chime'); wake('fish', 'pluck'); wake('coral', 'bloop'); wake('plants', 'gust'); wake('jelly', 'jelly'); wake('whale', 'whale');
+    wake('chimes', 'chime'); wake('fish', 'pluck'); wake('turtle', 'turtle'); wake('coral', 'bloop'); wake('plants', 'gust'); wake('jelly', 'jelly'); wake('whale', 'whale');
     if (was.melody < 0.02 && this.amt.melody >= 0.02) this.mel.next = Math.min(this.mel.next, now + rnd(1, 3));
   }
 
@@ -326,6 +326,7 @@ export class OceanAudio {
     this.next.chime = this.poisson(this.next.chime, end, a.chimes > 0.02 ? 0.04 + 0.4 * a.chimes : 0, t => this.chime(t));
     const hush = now < this.hushUntil ? 0.25 : 1; // the fish go quiet while a whale sings
     this.next.pluck = this.poisson(this.next.pluck, end, a.fish > 0.02 ? (0.06 + 0.32 * a.fish) * hush : 0, t => this.pluckRun(t, -1, 0));
+    this.next.turtle = this.poisson(this.next.turtle, end, a.turtle > 0.02 ? 0.04 + 0.12 * a.turtle : 0, t => this.turtleCall(t), 3.5);
     this.next.bloop = this.poisson(this.next.bloop, end, a.coral > 0.02 ? 0.06 + 0.42 * a.coral : 0, t => this.bubbleRun(t));
     this.next.gust = this.poisson(this.next.gust, end, a.plants > 0.02 ? 0.03 + 0.09 * a.plants : 0, t => this.gust(t, 0.5 + Math.random() * 0.5), 4);
     this.next.whale = this.poisson(this.next.whale, end, a.whale > 0.02 ? 0.006 + 0.016 * a.whale : 0, t => this.whaleSong(t), 25);
@@ -467,6 +468,35 @@ export class OceanAudio {
       this.emit('pluck', at, notes[i], vel, pan, s);
       at += gap * rnd(0.8, 1.25);
     }
+  }
+
+  /**
+   * A turtle calls on its own: the low wooden notes it gives when you touch
+   * it, in variations, on the chord now playing (root and fifth, fifth and
+   * root, a rise through the chord, an octave leap, a soft double knock).
+   * The turtle it belongs to paddles a little faster as it calls.
+   */
+  private turtleCall(t: number): void {
+    const a = this.amt.turtle;
+    if (a < 0.02) return;
+    const tones = chordNotes(this.chordNow, 43, 67);
+    const low = tones.filter(n => n < 58);
+    const root = low.length ? pick(low) : tones[0];
+    const up = (n: number, k: number) => tones.find(x => x > n + k - 1) ?? n + 12;   // the next chord tone at least k above
+    const shapes: number[][] = [
+      [root, root + 7], [root + 7, root], [root, up(root, 3), up(up(root, 3), 2)],
+      [root, root + 12], [root, root, root + 7], [up(root, 3), root],
+    ];
+    const notes = pick(shapes);
+    const pan = rnd(-0.7, 0.7), gap = rnd(0.15, 0.28), vel = rnd(0.5, 0.85);
+    const idx = Math.floor(Math.random() * 3);
+    let at = t;
+    notes.forEach((n, k) => {
+      const v = vel * (k === 0 ? 1 : rnd(0.45, 0.7));
+      V.marimba(this.ctx!, this.bus.turtle, at, hz(n), v, pan);
+      if (k === 0) this.emit('turtle', at, n, v, pan, idx);
+      at += gap * rnd(0.85, 1.2);
+    });
   }
 
   /** Coral lets go a stream of bubbles, each one a rising "bloop" on a note of the chord. */
@@ -679,8 +709,8 @@ export class OceanAudio {
       }
       case POKE.turtle: { // the key's root, low, and its fifth a moment later
         const root = scaleNotes(this.key, 48, 60)[0];
-        V.marimba(ctx, this.bus.fish, t, hz(root), 0.8, pan);
-        V.marimba(ctx, this.bus.fish, t + 0.18, hz(root + 7), 0.45, pan);
+        V.marimba(ctx, this.bus.turtle, t, hz(root), 0.8, pan);
+        V.marimba(ctx, this.bus.turtle, t + 0.18, hz(root + 7), 0.45, pan);
         ev(t, root, 0.8);
         break;
       }

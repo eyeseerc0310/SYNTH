@@ -60,7 +60,7 @@ type PlantKind = 'weed' | 'grass' | 'kelp';
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[]; k: number }
 interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
-interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number }
+interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 
@@ -200,6 +200,13 @@ export class Life {
     this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
   }
 
+  /** A turtle calls (the Turtles layer's notes): it paddles a little faster for a few strokes. */
+  call(idx: number, vel: number): void {
+    const here = this.turtles.filter(t => !t.out);
+    const t = here[idx % Math.max(1, here.length)];
+    if (t) t.surge = Math.min(1.2, (t.surge ?? 0) + 0.6 + 0.4 * vel);
+  }
+
   /** A crab or a turtle you touched hurries away from (x, y). */
   poke(kind: number, who: number, x: number, y: number): void {
     if (kind === POKE.crab) {
@@ -291,13 +298,15 @@ export class Life {
       this.moveSchool(sc, f, W, H, scares, food, dt);
     }
 
-    // a sea turtle (or two) when the fish layer is high
-    const turtles = (f.amt.fish > 0.6 ? 1 : 0) + (f.amt.fish > 0.92 ? 1 : 0);
+    // sea turtles: one, two or three with the Turtles layer
+    const turtles = (f.amt.turtle > 0.04 ? 1 : 0) + (f.amt.turtle > 0.4 ? 1 : 0) + (f.amt.turtle > 0.75 ? 1 : 0);
     const staying = this.turtles.filter(t => !t.out);
     if (staying.length < turtles) this.turtles.push(this.newTurtle(W, H));
     else for (const t of staying.slice(turtles)) t.out = true;
     for (const t of this.turtles) {
-      t.ph += dt * (t.out ? 3 : 1.4);
+      const surge = t.surge ?? 0;   // calling: a few quicker strokes
+      t.ph += dt * (t.out ? 3 : 1.4 + 2 * surge);
+      if (surge) { t.surge = surge * Math.exp(-dt / 1.8); if (t.surge < 0.03) t.surge = 0; }
       t.a += Math.sin(f.t * 0.13 + t.ph * 0.1) * 0.12 * dt;
       if (t.out) { // leaving: turn toward the nearest edge and hurry
         const ex = t.x < W / 2 ? -1 : 1, ey = t.y < H / 2 ? -1 : 1;
@@ -309,7 +318,7 @@ export class Life {
         t.flee *= Math.exp(-dt / 2.5);
         if (t.flee < 0.05) t.flee = 0;
       }
-      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5); // pushes with each stroke
+      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5 + surge * 0.9); // pushes with each stroke
       t.x += (Math.cos(t.a) * sp + f.flowX * 0.3) * dt;
       t.y += (Math.sin(t.a) * sp + f.flowY * 0.3) * dt;
       const m = 14;
