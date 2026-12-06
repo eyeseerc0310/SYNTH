@@ -194,7 +194,7 @@ export class Life {
    */
   hits(offer: (kind: number, who: number, x: number, y: number, size: number) => void): void {
     this.coral.forEach((c, i) => { if (c.g > 0.4) offer(POKE.coral, i, c.x, c.y, 4); });
-    this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 8); });
+    this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 7); });
     this.crabs.forEach((c, i) => { if (c.on && c.vis > 0.5) offer(POKE.crab, i, c.x, c.y, 3); });
     this.details.forEach((d, i) => { if (d.vis > 0.5) offer(POKE.star, i, d.x, d.y, 2); });
     this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
@@ -691,7 +691,7 @@ export class Life {
 const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN = [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]] as const;
 
 /** How big a turtle is drawn (its shape is laid out at 1). */
-const TURTLE = 1.35;
+const TURTLE = 1.1;
 
 function mixRGB(a: RGB, b: RGB, k: number): RGB {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
