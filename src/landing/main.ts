@@ -17,7 +17,7 @@
 // everything. Under the fog the place is put in place on this same page (the
 // click that chose it is what lets its sound start: browsers only allow sound
 // to begin from a press). SHALLOWS: out of the fog we break through the last
-// puffs of cloud, gulls wheeling below them (seaward.ts), onto one spot of a
+// clouds, seen from above, their shadows on the water (seaward.ts), onto one spot of a
 // wide sea that grows until the reef fills the screen. UNDERGROWTH: out of the cloud we're over
 // the treetops and drop through them (canopy.ts), leaves and branches rushing
 // past with the sun flickering through, the forest floor filling the gaps,
@@ -370,7 +370,7 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
   restPreviews(true);
   // UNDERGROWTH: out of the cloud, the treetops; down through them (the floor
   // showing through the gaps and filling the screen), slowing onto the floor
-  // (SHALLOWS: through the last puffs of cloud, gulls below, onto one spot of a wide sea)
+  // (SHALLOWS: through the last clouds, onto one spot of a wide sea)
   const trees = !still;
   if (trees) {
     if (d.way === 'trees') { canopyPal = PALETTES[lastForest().palette]; canopy.resize(W, H); }
@@ -387,7 +387,7 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
       { transform: 'scale(1.016)', offset: 0.86 },
       { transform: 'scale(1)' },
     ], { duration: d.way === 'roof' ? 2500 : 2100, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
-  // (SHALLOWS: the fog clears at once, so the last clouds and the gulls are there to pass)
+  // (SHALLOWS: the fog clears at once, so the last clouds are there to pass)
   tween('fog', 0, still ? 0.6 : d.way === 'trees' ? 0.55 : 0.35, outCubic, 0.1);
   await zoom.finished.catch(() => {});
   // landed: the sky rests underneath

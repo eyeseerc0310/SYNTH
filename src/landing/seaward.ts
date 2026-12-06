@@ -1,11 +1,11 @@
-// seaward.ts — the dive into SHALLOWS: out of the cloud we break through a
-// last layer of puffs, gulls wheeling below them, and see the reef we're
-// falling to as one patch of a wide sea. As we fall (c goes 0 → 1) the puffs
-// rush out past the edges and the gulls slide past underneath, their shadows
-// on the water; SHALLOWS itself zooms in at the middle and the sea round it
-// (in its own colours: shallow and sandy near it, deepening further out, with
-// waves glinting) grows with it until the reef fills the screen. Rising back,
-// it runs the other way.
+// seaward.ts — the dive into SHALLOWS: out of the fog we drop through the
+// last of the clouds, seen from above (tufted cumulus, their sunlit tops
+// against shaded sides, their shadows on the water), and see the reef we're
+// falling to as one patch of a wide sea. As we fall (c goes 0 → 1) the
+// clouds swell and rush out past the edges; SHALLOWS itself zooms in at the
+// middle and the sea round it (in its own colours: shallow and sandy near
+// it, deepening further out, with waves glinting) grows with it until the
+// reef fills the screen. Rising back, it runs the other way.
 //
 // Like the canopy (canopy.ts), it draws into the front canvas, over the place.
 
@@ -13,8 +13,13 @@ import { BAYER, hash, rng, vnoise } from '../shared/noise';
 import { mix, type RGB } from '../shared/colour';
 import type { Palette } from '../ocean/palettes';
 
-interface Puff { x: number; y: number; z: number; r: number; blobs: [number, number, number][] }
-interface Gull { x: number; y: number; z: number; vx: number; vy: number; ph: number; s: number }
+/** One tuft of a cloud: where it sits in the cloud (the cloud's radius is 1), its size, and how high it stands (0 low … 1 top). */
+interface Clump { x: number; y: number; r: number; h: number }
+/** A cloud: where it is (and how far below us: z), its size, its tufts (lowest first), and its slow churn. */
+interface Puff { x: number; y: number; z: number; r: number; clumps: Clump[]; ph: number }
+
+/** Toward the sun (up and to the left): lit tops face it, shade and shadows fall away from it. */
+const LX = -0.6, LY = -0.8;
 
 /** The reef's smallest, as a share of the screen (where the dive starts). */
 const MIN_OPEN = 0.3;
@@ -23,7 +28,7 @@ const pack = (c: RGB, a = 255) => ((a << 24) | (Math.round(c[2]) << 16) | (Math.
 
 export class Seaward {
   private puffs: Puff[] = [];
-  private gulls: Gull[] = [];
+  private mark = new Uint8Array(0);   // (the sea darkened once per pixel under the clouds' shadows)
   private W = 0;
   private H = 0;
   /** How deep the sea is round the reef (0–255), worked out once, in the reef's own pixels. */
@@ -36,23 +41,30 @@ export class Seaward {
     if (W === this.W && H === this.H) return;
     this.W = W; this.H = H;
     const r = rng(53), F = this.focal();
-    // the last puffs of cloud: spread so that, from the start, they cover about half the view
+    // the last clouds: spread so that, from the start, they cover about half the view
     const puffs: Puff[] = [];
-    const n = Math.round(Math.min(44, (W * H) / 900));
+    // round the middle at every height (the ones near the middle stay in view
+    // longest as we fall, so there are always clouds to pass through), fewer out wide
+    const n = Math.round(Math.min(24, 14 + (W * H) / 4000));
     for (let i = 0; i < n; i++) {
-      const z = 0.45 + Math.pow(r(), 0.9) * 0.85, d0 = z + 0.15;
-      const blobs: [number, number, number][] = [];
-      for (let j = 0, m = 4 + Math.floor(r() * 4); j < m; j++) blobs.push([(r() - 0.5) * 1.6, (r() - 0.5) * 0.7, 0.45 + r() * 0.55]);
-      puffs.push({ x: (r() * 2 - 1) * ((W * 0.62) / F) * d0, y: (r() * 2 - 1) * ((H * 0.62) / F) * d0, z, r: 0.12 + r() * 0.12, blobs });
+      const rho = 0.06 + 0.5 * Math.pow(r(), 0.75), a = i * 2.39996 + r() * 0.8;
+      const u = Math.cos(a) * rho * 2, v = Math.sin(a) * rho * 2;
+      const z = 0.5 + r() * 0.8, d0 = z + 0.15;
+      // tufts heaped in a lumpy oval: big and high in the middle, small and low round the edge
+      const clumps: Clump[] = [];
+      const stretch = 1 + r() * 0.7, turn = r() * Math.PI;
+      const ct = Math.cos(turn), st = Math.sin(turn);
+      for (let j = 0, m = 40 + Math.floor(r() * 24); j < m; j++) {
+        const d = Math.sqrt(r()) * 0.8, a = r() * Math.PI * 2;
+        const lx = Math.cos(a) * d * stretch, ly = Math.sin(a) * d;
+        clumps.push({ x: (lx * ct - ly * st) / stretch, y: (lx * st + ly * ct) / stretch, r: (0.15 + r() * 0.12) * (1.2 - 0.5 * d), h: 1 - d / 0.8 + (r() - 0.5) * 0.3 });
+      }
+      clumps.sort((p, q) => p.h - q.h);
+      puffs.push({ x: u * ((W * 0.5) / F) * d0, y: v * ((H * 0.5) / F) * d0, z, r: 0.14 + r() * 0.14, clumps, ph: r() * 6.28 });
     }
     puffs.sort((p, q) => q.z - p.z);   // far first
     this.puffs = puffs;
-    // gulls between the clouds and the sea, each on its own heading
-    this.gulls = [];
-    for (let i = 0; i < 9; i++) {
-      const a = r() * Math.PI * 2, sp = 0.04 + r() * 0.05, z = 0.9 + r() * 0.55, d0 = z + 0.15;
-      this.gulls.push({ x: (r() * 2 - 1) * ((W * 0.5) / F) * d0, y: (r() * 2 - 1) * ((H * 0.5) / F) * d0, z, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.7, ph: r() * 6.28, s: 0.16 + r() * 0.07 });
-    }
+    this.mark = new Uint8Array(W * H);
     // the sea round the reef: shallow near it, deepening outward, in soft patches
     const FW = (this.FW = Math.ceil(W / MIN_OPEN) + 4), FH = (this.FH = Math.ceil(H / MIN_OPEN) + 4);
     const depth = (this.depth = new Uint8Array(FW * FH));
@@ -103,68 +115,67 @@ export class Seaward {
       }
     }
     if (c >= 1) return;
-    const fall = c * 1.45;
-    // the gulls: below the clouds (so they come up to meet us slower), each a
-    // flapping chevron, its shadow on the water further down
-    const gullW = pack(mix(cloud[0], [255, 255, 255], 0.6)), gullD = pack(mix(cloud[2], [120, 130, 140], 0.5)), tipC = pack([40, 44, 52]), shadow = pack([10, 30, 40], 70);
-    for (const g of this.gulls) {
-      const d = g.z + 0.15 - fall * 0.8;
-      if (d < 0.1) continue;
-      const k = F / d, gx = g.x + g.vx * t, gy = g.y + g.vy * t;
-      const cx = W / 2 + gx * k, cy = H / 2 + gy * k, span = Math.max(2, g.s * k);
-      const flap = Math.sin(t * 7 + g.ph);
-      const fade = d < 0.25 ? (d - 0.1) / 0.15 : 1;
-      // (its shadow, as if the sea were a little further below)
-      const ks = F / (d + 0.45);
-      this.gull(px, W / 2 + gx * ks + span * 0.6, H / 2 + gy * ks + span * 0.8, span * (ks / k), flap, g.vx, shadow, shadow, 1);
-      this.gull(px, cx, cy, span, flap, g.vx, gullW, gullD, fade, tipC);
-    }
-    // the puffs of cloud: lit on top, shaded below, rushing out past the edges
-    const lit = pack(cloud[0]), body = pack(cloud[1]), shade = pack(cloud[2]);
+    const fall = c * 1.45, drift = t * 0.012;
+    // the clouds' shadows on the water, further below them and away from the sun
+    const mark = this.mark;
+    mark.fill(0);
+    const shadow = pack([8, 28, 40], 48);
     for (const P of this.puffs) {
       const d = P.z + 0.15 - fall;
       if (d < 0.08) continue;
-      const thin = d < 0.22 ? (d - 0.08) / 0.14 : 1;   // (the nearest dissolve as they pass)
-      const k = F / d, cx = W / 2 + P.x * k, cy = H / 2 + P.y * k, R = P.r * k;
-      if (cx < -R * 3 || cy < -R * 2 || cx > W + R * 3 || cy > H + R * 2) continue;
-      for (const [bx, byy, br] of P.blobs) {
-        const X = cx + bx * R, Y = cy + byy * R, rr = br * R, r2 = rr * rr;
+      const thin = d < 0.12 ? (d - 0.08) / 0.04 : 1;
+      const k = F / (d + 0.5), R = P.r * k;
+      const cx = W / 2 + (P.x + drift) * k - LX * R * 0.7, cy = H / 2 + P.y * k - LY * R * 0.7;
+      if (cx < -R * 2 || cy < -R * 2 || cx > W + R * 2 || cy > H + R * 2) continue;
+      for (const C of P.clumps) {
+        const X = cx + C.x * R, Y = cy + C.y * R, rr = C.r * R * 1.05, r2 = rr * rr;
         const x0 = Math.max(0, Math.floor(X - rr)), x1 = Math.min(W - 1, Math.ceil(X + rr));
         const y0 = Math.max(0, Math.floor(Y - rr)), y1 = Math.min(H - 1, Math.ceil(Y + rr));
         for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-          const dx = x + 0.5 - X, dy = y + 0.5 - Y, q = dx * dx + dy * dy;
-          if (q > r2) continue;
-          const th = BAYER[((y & 3) << 2) | (x & 3)];
-          if (th >= thin) continue;
-          const edge = q > r2 * 0.72;
-          if (edge && th > 0.55) continue;   // (soft, dithered rims)
-          const s = (dx + dy) / rr;           // lit from the top left
-          px[y * W + x] = s < -0.55 ? lit : s > 0.45 ? shade : body;
+          const i = y * W + x;
+          if (mark[i]) continue;
+          const dx = x + 0.5 - X, dy = y + 0.5 - Y;
+          if (dx * dx + dy * dy > r2 || BAYER[((y & 3) << 2) | (x & 3)] >= thin * 0.9) continue;
+          mark[i] = 1;
+          const v = px[i];
+          // on the sea, a darker blue; over the reef (nothing drawn here), a soft see-through dark
+          px[i] = (v >>> 24) === 255 ? ((0xff000000 | ((((v >> 16) & 255) * 0.74) << 16) | ((((v >> 8) & 255) * 0.74) << 8) | ((v & 255) * 0.74)) | 0) : shadow;
         }
       }
     }
-  }
-
-  /** A gull from above: a chevron of wings, beating; `dir` which way it flies. */
-  private gull(px: Int32Array, cx: number, cy: number, span: number, flap: number, dir: number, c: number, under: number, fade: number, tip = under): void {
-    const { W, H } = this, n = Math.round(span);
-    const put = (x: number, y: number, col: number) => {
-      x = Math.round(x); y = Math.round(y);
-      if (x < 0 || y < 0 || x >= W || y >= H) return;
-      if (fade < 1 && BAYER[((y & 3) << 2) | (x & 3)] >= fade) return;
-      px[y * W + x] = col;
-    };
-    const lean = dir < 0 ? -1 : 1, thick = span > 5;
-    // the body: a short white stroke along its heading, a grey tail
-    put(cx, cy, c); put(cx + lean, cy, c); put(cx - lean, cy, under);
-    if (thick) { put(cx, cy + 1, under); put(cx + 2 * lean, cy, c); }
-    for (let i = 1; i <= n; i++) {
-      const u = i / n;
-      // the wing rises from the body, then bends down at the wrist; the beat lifts it
-      const y = cy - (u < 0.45 ? u / 0.45 : (1 - u) / 0.55) * span * 0.3 * (0.35 + 0.65 * flap) + u * span * 0.18;
-      const col = u > 0.78 ? tip : c;
-      put(cx - i, y, col); put(cx + i, y, col);
-      if (thick && u < 0.78) { put(cx - i, y + 1, under); put(cx + i, y + 1, under); }
+    // the clouds: each tuft lit along its sunward rim and shaded on its far side,
+    // the higher tufts over the lower, so they heap up into cumulus
+    const lit = pack(cloud[0]), body = pack(cloud[1]), shade = pack(cloud[2]), under = pack(cloud[3] ?? mix(cloud[2], [60, 70, 90], 0.3));
+    const tone = [lit, body, shade, under];
+    for (const P of this.puffs) {
+      const d = P.z + 0.15 - fall;
+      if (d < 0.08) continue;
+      const thin = d < 0.12 ? (d - 0.08) / 0.04 : 1;   // (the nearest dissolve as they pass)
+      const k = F / d, R = P.r * k;
+      const cx = W / 2 + (P.x + drift) * k, cy = H / 2 + P.y * k;
+      if (cx < -R * 2 || cy < -R * 2 || cx > W + R * 2 || cy > H + R * 2) continue;
+      const churn = Math.sin(t * 0.6 + P.ph) * 0.04;
+      for (let j = 0; j < P.clumps.length; j++) {
+        const C = P.clumps[j];
+        const low = C.h < 0.22 ? 1 : 0;
+        const X = cx + C.x * R, Y = cy + C.y * R, rr = C.r * R * (1 + churn * ((j & 1) * 2 - 1)), r2 = rr * rr;
+        if (rr < 0.7) continue;
+        const x0 = Math.max(0, Math.floor(X - rr)), x1 = Math.min(W - 1, Math.ceil(X + rr));
+        const y0 = Math.max(0, Math.floor(Y - rr)), y1 = Math.min(H - 1, Math.ceil(Y + rr));
+        // the lit rim: outside a circle nudged away from the sun; the shade: outside one nudged toward it
+        const lxc = X - LX * rr * 0.32, lyc = Y - LY * rr * 0.32, sxc = X + LX * rr * 0.3, syc = Y + LY * rr * 0.3;
+        const rl = rr * 0.9, rs = rr * 0.92;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const fx = x + 0.5, fy = y + 0.5, dx = fx - X, dy = fy - Y, q = dx * dx + dy * dy;
+          if (q > r2) continue;
+          const th = BAYER[((y & 3) << 2) | (x & 3)];
+          if (th >= thin) continue;
+          if (low && q > r2 * 0.7 && th > 0.5) continue;   // (soft, broken edges low down)
+          const isLit = C.h > 0.2 && (fx - lxc) ** 2 + (fy - lyc) ** 2 > rl * rl;
+          const isShade = !isLit && (fx - sxc) ** 2 + (fy - syc) ** 2 > rs * rs;
+          px[y * W + x] = tone[Math.min(3, (isLit ? 0 : isShade ? 2 : 1) + low)];
+        }
+      }
     }
   }
 }
