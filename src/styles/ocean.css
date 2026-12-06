@@ -137,6 +137,9 @@ body.side .o-side-head {
 }
 /* fullscreen sits by the pin in the side panel (the top bar keeps it on a phone) */
 body.side .o-bar #full, body.sheet #full-panel { display: none; }
+/* the back button, like the panel's tab: see-through until the mouse is on it */
+#back { opacity: .55; transition: opacity .5s var(--o-ease), transform .12s var(--o-ease), filter .12s var(--o-ease); }
+#back:hover, #back:focus-visible { opacity: 1; transition: opacity .25s var(--o-ease), transform .12s var(--o-ease), filter .12s var(--o-ease); }
 .o-side-title { flex: 1; min-width: 0; font-size: 28px; line-height: 1; letter-spacing: 2px; text-shadow: 2px 2px 0 var(--o-shadow); }
 /* the panel's own buttons sit flat in it, the same stepped line as its frame */
 .o-panel .px-btn { --bf: rgba(var(--o-bg), .45); filter: none; }
