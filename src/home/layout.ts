@@ -10,7 +10,7 @@ import { PEDALS, type PedalKind } from './model';
 export const WW = 640, WH = 360;
 
 export interface Box { x: number; y: number; w: number; h: number }
-export type Kind = 'knob' | 'button' | 'pad' | 'step' | 'key' | 'jack' | 'fader' | 'foot' | 'thing' | 'body';
+export type Kind = 'knob' | 'button' | 'pad' | 'step' | 'key' | 'jack' | 'fader' | 'foot' | 'thing' | 'body' | 'zoom';
 export interface Ctl extends Box {
   id: string;
   kind: Kind;
@@ -38,12 +38,19 @@ export const DEVICES = [GB, SYN, BOARD, MX, SPK_L, SPK_R];
 /** The boxes the camera zooms to. */
 export const VIEWS: Record<string, Box> = {
   desk: { x: 0, y: 0, w: WW, h: WH },
-  gb: { x: GB.x - 6, y: GB.y - 10, w: GB.w + 12, h: GB.h + 16 },
-  syn: { x: SYN.x - 6, y: SYN.y - 10, w: SYN.w + 12, h: SYN.h + 16 },
-  board: { x: BOARD.x - 6, y: BOARD.y - 8, w: BOARD.w + 12, h: BOARD.h + 14 },
-  mx: { x: MX.x - 8, y: MX.y - 8, w: MX.w + 16, h: MX.h + 14 },
+  gb: { x: GB.x - 6, y: GB.y - 11, w: GB.w + 14, h: GB.h + 17 },
+  syn: { x: SYN.x - 6, y: SYN.y - 15, w: SYN.w + 14, h: SYN.h + 21 },
+  board: { x: BOARD.x - 6, y: BOARD.y - 10, w: BOARD.w + 14, h: BOARD.h + 16 },
+  mx: { x: MX.x - 8, y: MX.y - 10, w: MX.w + 16, h: MX.h + 16 },
   spk: { x: 0, y: 10, w: 112, h: 120 },
 };
+/** Each device's zoom button (its middle), on its top right corner: in to it, and back out. */
+export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: number; y: number }[] = [
+  { view: 'gb', name: 'groovebox', x: GB.x + GB.w - 1, y: GB.y - 3 },
+  { view: 'syn', name: 'synth', x: SYN.x + SYN.w + 1, y: SYN.y - 8 },
+  { view: 'board', name: 'pedals', x: BOARD.x + BOARD.w, y: BOARD.y - 2 },
+  { view: 'mx', name: 'mixer', x: MX.x + MX.w - 1, y: MX.y - 2 },
+];
 
 // ---------- the clutter (what you can touch) ----------
 export const MUG: Box = { x: 98, y: 196, w: 24, h: 26 };
@@ -52,13 +59,11 @@ export const NOTEBOOK: Box = { x: 10, y: 182, w: 74, h: 58 };
 export const STICKY: Box = { x: 62, y: 250, w: 30, h: 28 };
 export const PHONES: Box = { x: 10, y: 284, w: 84, h: 62 };
 export const PENCILS: Box = { x: 98, y: 300, w: 22, h: 30 };
-export const LAMP: Box = { x: 586, y: 128, w: 48, h: 44 };      // its base (the arm reaches over the synth)
-export const LAMP_HEAD = { x: 520, y: 154 };
 export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };
 export const CASSETTE: Box = { x: 544, y: 190, w: 90, h: 50 };
 export const PHONE: Box = { x: 544, y: 254, w: 30, h: 56 };
-export const CAT: Box = { x: 580, y: 262, w: 58, h: 64 };
-export const WINDOW: Box = { x: 196, y: 0, w: 248, h: 16 };
+/** The studio light: a long bar on the wall above the desk, shining down over all of it. */
+export const LIGHT: Box = { x: 196, y: 1, w: 248, h: 11 };
 export const VINYL: Box = { x: 60, y: 104, w: 48, h: 20 };
 export const SNACKS: Box = { x: 546, y: 322, w: 34, h: 28 };
 
@@ -162,11 +167,10 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   thing('cl.sticky', 'Sticky note: the next tip', STICKY);
   thing('cl.phones', 'Headphones: mute or unmute', PHONES);
   thing('cl.phone', 'Phone: metronome on or off', PHONE);
-  thing('cl.lamp', 'Desk lamp: on or off', LAMP);
-  thing('cl.cat', 'The cat: pet it', CAT);
+  thing('cl.light', 'Studio light: on or off', LIGHT);
   thing('cl.cassette', 'Cassette deck: record a WAV', CASSETTE);
-  thing('cl.window', 'The window', WINDOW);
   thing('cl.drawer', 'Pedal drawer', DRAWER);
   thing('cl.plant', 'The plant', PLANT);
+  for (const z of ZOOMS) out.push({ id: `zm.${z.view}`, kind: 'zoom', label: `Zoom in on the ${z.name}`, dev: 'desk', x: z.x - 7, y: z.y - 7, w: 14, h: 14, cx: z.x, cy: z.y });
   return out;
 }
