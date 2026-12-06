@@ -249,7 +249,7 @@ export class Scene implements Surface {
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
   }
 
-  /** New size (window or pixel size changed): rebuild the seabed, keep the creatures where they were. */
+  /** New size (the window changed): rebuild the seabed, keep the creatures where they were. */
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
     for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }

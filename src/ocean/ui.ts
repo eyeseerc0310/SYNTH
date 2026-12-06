@@ -145,7 +145,7 @@ export function slider(spec: SliderSpec): Slider {
 }
 
 /**
- * A row of choices, one of them on (key, palette, pixel size…). It behaves
+ * A row of choices, one of them on (key, palette, sleep…). It behaves
  * like a set of radio buttons: one Tab stop, the arrow keys move the choice.
  * `note` shows a small extra (the sleep countdown); it isn't read out as it
  * changes.
