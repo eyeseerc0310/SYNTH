@@ -8,7 +8,7 @@
 //   2. the sea floor: shells, starfish, seagrass, coral, seaweed, kelp, crabs
 //      (creatures.ts), and the shadows of whatever swims above
 //   3. the water's life: turtles, three schools of fish, jellyfish, bubbles
-//   4. the surface: foam lines, rings from rain and melody, sparkles
+//   4. the surface: foam lines, rings from rain and bowls, sparkles
 //
 // WHAT HAPPENS comes from the sound: the conductor (audio.ts) decides that a
 // wave breaks, a school turns, the coral lets go a stream of bubbles, a whale
@@ -57,7 +57,7 @@ interface Jelly { x: number; y: number; vx: number; vy: number; r: number; ang: 
 interface Bubble { x: number; y: number; vx: number; vy: number; life: number; max: number }
 interface Spark { x: number; y: number; life: number; max: number; b: number }
 interface Speck { x: number; y: number; vx: number; vy: number; a: number; vis: number }
-/** A ring on the water: a raindrop, a melody note, a singing bowl. */
+/** A ring on the water: a raindrop, a touch, a singing bowl. */
 interface Ring { x: number; y: number; life: number; max: number; r: number; a: number; glow: boolean }
 /** Where you stirred the water: it moves along with your finger for a moment. */
 interface Stir { x: number; y: number; vx: number; vy: number; s: number }
@@ -535,9 +535,10 @@ export class Scene implements Surface {
       case 'chord': // the jellyfish push off together
         for (const j of this.jellies) j.kick = Math.max(j.kick, 0.8);
         break;
-      case 'melody': { // each note leaves a ring on the water: higher notes, further up
-        const y = H * (0.78 - Math.max(0, Math.min(1, (e.note - 62) / 19)) * 0.56);
-        this.rings.push({ x: x + (r() - 0.5) * 10, y, life: 0, max: 2.2, r: 9 + e.vel * 6, a: 0.35, glow: false });
+      case 'melody': { // the coral sings: a bubble rises from a coral head on each note
+        const at = this.life.coralSpot(e.idx) ?? { x: this.rocks[e.idx % 4].u * W, y: this.rocks[e.idx % 4].v * H };
+        this.bubble(at.x, at.y);
+        if (e.vel > 0.8) this.bubble(at.x + (r() - 0.5) * 3, at.y + (r() - 0.5) * 3);
         break;
       }
       case 'chime':
@@ -557,11 +558,6 @@ export class Scene implements Surface {
       case 'pluck': // a school turns on its notes
         this.life.pluck(e.idx, e.vel, f.t, W, H);
         break;
-      case 'bloop': { // a bubble rises from a coral head on each note
-        const at = this.life.coralSpot(e.idx) ?? { x: this.rocks[e.idx % 4].u * W, y: this.rocks[e.idx % 4].v * H };
-        this.bubble(at.x, at.y);
-        break;
-      }
       case 'touch': { // you touched the water: a ring spreads from your finger (glowing at night), and the fish nearby dart off
         const tx = (e.x ?? 0.5) * W, ty = (e.y ?? 0.5) * H;
         this.rings.push({ x: tx, y: ty, life: 0, max: 2.6, r: 12 + e.vel * 10, a: 0.3 + e.vel * 0.35, glow: f.pal.bio > 0.5 });
@@ -609,7 +605,7 @@ export class Scene implements Surface {
       case 'poke': { // you touched a creature, and it answers
         const px = (e.x ?? 0.5) * W, py = (e.y ?? 0.5) * H, who = e.who ?? 0;
         if (e.idx === POKE.jelly) { const j = this.jellies[who]; if (j) { j.flash = Math.min(1.5, j.flash + 1); j.kick = 1; } }
-        else if (e.idx === POKE.coral) this.bubble(px + (r() - 0.5) * 4, py + (r() - 0.5) * 4); // one bubble each bloop
+        else if (e.idx === POKE.coral) this.bubble(px + (r() - 0.5) * 4, py + (r() - 0.5) * 4); // a bubble on each note
         else if (e.idx === POKE.crab || e.idx === POKE.turtle) this.life.poke(e.idx, who, px, py);
         else if (e.idx === POKE.star) {
           for (let i = 0; i < 8; i++) {
@@ -1085,7 +1081,7 @@ export class Scene implements Surface {
       const r = d & 255, g = (d >> 8) & 255, b = (d >> 16) & 255;
       px[i] = (0xff000000 | ((b + (fc[2] - b) * a) << 16) | ((g + (fc[1] - g) * a) << 8) | (r + (fc[0] - r) * a)) >>> 0;
     }
-    // rings: raindrops, melody notes, singing bowls
+    // rings: raindrops, touches, singing bowls
     for (const g of this.rings) {
       const k = g.life / g.max;
       const e = 1 - (1 - k) * (1 - k); // fast, then slowing

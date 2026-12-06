@@ -204,30 +204,9 @@ export function nibble(ctx: AC, dest: AudioNode, t: number, f: number, vel: numb
   if (last) out.done(last);
 }
 
-/**
- * A bubble: a sine that quickly slides UP in pitch while it fades (a real
- * bubble's ring rises as it reaches the surface). Tuned to the key, so a
- * stream of bubbles plays a little tune.
- */
-export function bloop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
-  const out = outlet(ctx, dest, vel, pan);
-  const len = rnd(0.05, 0.1);
-  const o = osc(ctx, 'sine', f);
-  o.frequency.setValueAtTime(f, t);
-  o.frequency.exponentialRampToValueAtTime(f * rnd(1.7, 2.4), t + len);
-  const e = ctx.createGain();
-  e.gain.setValueAtTime(0, t);
-  e.gain.linearRampToValueAtTime(1, t + 0.004);
-  e.gain.setTargetAtTime(0, t + 0.006, len * 0.55);
-  o.connect(e).connect(out.g);
-  o.start(t);
-  o.stop(t + len * 5);
-  out.done(o);
-}
-
 // ---------- breath and voice ----------
 
-/** The melody: a soft flute or ocarina, with breath noise and a vibrato that blooms late. */
+/** The coral's melody: a soft flute or ocarina, with breath noise and a vibrato that blooms late. */
 export function flute(ctx: AC, dest: AudioNode, t: number, f: number, dur: number, vel: number, pan: number, noise: AudioBuffer): void {
   const out = outlet(ctx, dest, vel, pan);
   const lp = filter(ctx, 'lowpass', Math.min(9000, f * 6));

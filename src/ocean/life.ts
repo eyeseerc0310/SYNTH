@@ -1,4 +1,4 @@
-// life.ts — the eleven layers of the sea. Each layer is one sound AND the things
+// life.ts — the ten layers of the sea. Each layer is one sound AND the things
 // you see that belong to it (turn up Fish: more fish arrive, and you hear them
 // pluck little notes as the schools turn). Each layer's own slider says how
 // much of it there is; 0 means none at all. The master Intensity says how far
@@ -6,17 +6,17 @@
 //
 //   0      just sand and rocks (and the quietest lapping water)
 //   20–50  plants sprout, fish arrive, the chords come in, foam lines
-//   50–80  coral, jellyfish, chimes, the melody, a whale far off
+//   50–80  coral (and its melody), jellyfish, chimes, a whale far off
 //   80–100 storm: big swells, rain and thunder
 
 import { smooth } from './tide';
 
-export const LAYERS = ['waves', 'music', 'melody', 'chimes', 'fish', 'turtle', 'coral', 'plants', 'jelly', 'whale', 'rain'] as const;
+export const LAYERS = ['waves', 'music', 'chimes', 'fish', 'turtle', 'coral', 'plants', 'jelly', 'whale', 'rain'] as const;
 export type Layer = (typeof LAYERS)[number];
 export type Mix = Record<Layer, number>;
 
 export const LAYER_NAMES: Record<Layer, string> = {
-  waves: 'Waves', music: 'Chords', melody: 'Melody', chimes: 'Chimes', fish: 'Fish', turtle: 'Turtles',
+  waves: 'Waves', music: 'Chords', chimes: 'Chimes', fish: 'Fish', turtle: 'Turtles',
   coral: 'Coral', plants: 'Plants', jelly: 'Jellies', whale: 'Whales', rain: 'Rain',
 };
 
@@ -25,11 +25,10 @@ export function amounts(I: number, mix: Mix): Mix {
   return {
     waves: mix.waves * (0.18 + 0.82 * I),
     music: mix.music * smooth(0.04, 0.4, I),
-    melody: mix.melody * smooth(0.12, 0.5, I),
     chimes: mix.chimes * smooth(0.08, 0.45, I),
     fish: mix.fish * smooth(0.02, 0.55, I),
     turtle: mix.turtle * smooth(0.05, 0.55, I),
-    coral: mix.coral * smooth(0.02, 0.6, I),
+    coral: mix.coral * smooth(0.02, 0.55, I),
     plants: mix.plants * smooth(0.01, 0.5, I),
     jelly: mix.jelly * smooth(0.2, 0.65, I),
     whale: mix.whale * smooth(0.3, 0.8, I),
@@ -37,10 +36,10 @@ export function amounts(I: number, mix: Mix): Mix {
   };
 }
 
-export const zeroMix = (): Mix => ({ waves: 0, music: 0, melody: 0, chimes: 0, fish: 0, turtle: 0, coral: 0, plants: 0, jelly: 0, whale: 0, rain: 0 });
+export const zeroMix = (): Mix => ({ waves: 0, music: 0, chimes: 0, fish: 0, turtle: 0, coral: 0, plants: 0, jelly: 0, whale: 0, rain: 0 });
 
 /** Things that happen, decided by the sound and shown by the picture. */
-export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'bloop' | 'gust' | 'jelly' | 'turtle' | 'whale' | 'thunder' | 'touch' | 'stir' | 'feed' | 'nibble' | 'poke';
+export type EventType = 'wave' | 'chord' | 'melody' | 'chime' | 'pluck' | 'gust' | 'jelly' | 'turtle' | 'whale' | 'thunder' | 'touch' | 'stir' | 'feed' | 'nibble' | 'poke';
 export interface OceanEvent {
   t: number;        // scene time
   type: EventType;
@@ -65,6 +64,6 @@ export const layerOf = (e: OceanEvent): Layer | undefined => (e.type === 'poke' 
 
 /** Which layer each event belongs to (the panel's little lights). A touch is yours: no layer. */
 export const EVENT_LAYER: Partial<Record<EventType, Layer>> = {
-  wave: 'waves', chord: 'music', melody: 'melody', chime: 'chimes', pluck: 'fish',
-  bloop: 'coral', gust: 'plants', jelly: 'jelly', turtle: 'turtle', whale: 'whale', thunder: 'rain', nibble: 'fish',
+  wave: 'waves', chord: 'music', melody: 'coral', chime: 'chimes', pluck: 'fish',
+  gust: 'plants', jelly: 'jelly', turtle: 'turtle', whale: 'whale', thunder: 'rain', nibble: 'fish',
 };
