@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UNDERGROWTH · sprite gallery</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 16px 20px 40px; background: #141812; color: #d8dfd2; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    h1 { font-size: 16px; margin: 0 0 4px; letter-spacing: .08em; }
+    h2 { font-size: 14px; margin: 28px 0 6px; letter-spacing: .06em; color: #fff; }
+    p { margin: 0 0 10px; color: #9aa596; max-width: 86ch; }
+    .zoom { margin: 6px 0 12px; }
+    .zoom button { font: inherit; background: #222a1e; color: #cfd8c8; border: 1px solid #3c4a36; padding: 4px 10px; margin-right: 4px; cursor: pointer; }
+    .zoom button.on { background: #cfd8c8; color: #141812; }
+    .row { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; padding-bottom: 4px; }
+    figure { margin: 0; flex: none; }
+    figcaption { color: #7d8a78; margin-top: 2px; }
+    canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  </style>
+</head>
+<body>
+  <h1>UNDERGROWTH · SPRITE GALLERY</h1>
+  <p>Debug page: the forest's sprites on the real ground, in each palette, playing their beat animations to a silent 100 BPM (kick on every beat, hats on the eighths, a chord each bar). Zoom shows one forest pixel as 6, 4 or 3 screen pixels (about a phone, a laptop and a big screen).</p>
+  <div class="zoom" id="zoom"></div>
+  <div id="gallery"></div>
+  <script type="module" src="/src/forest/gallery.ts"></script>
+</body>
+</html>
