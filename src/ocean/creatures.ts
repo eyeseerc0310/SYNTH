@@ -194,7 +194,7 @@ export class Life {
    */
   hits(offer: (kind: number, who: number, x: number, y: number, size: number) => void): void {
     this.coral.forEach((c, i) => { if (c.g > 0.4) offer(POKE.coral, i, c.x, c.y, 4); });
-    this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 6); });
+    this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 8); });
     this.crabs.forEach((c, i) => { if (c.on && c.vis > 0.5) offer(POKE.crab, i, c.x, c.y, 3); });
     this.details.forEach((d, i) => { if (d.vis > 0.5) offer(POKE.star, i, d.x, d.y, 2); });
     this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
@@ -551,9 +551,9 @@ export class Life {
       const d = s.depthAt(t.x, t.y), ca = Math.cos(t.a), sa = Math.sin(t.a);
       const cx = Math.round(t.x + 3 + 4 * d), cy = Math.round(t.y + 4 + 6 * d);
       const soft = 0.18 + 0.22 * d; // the width of the soft edge, as a share of the shape
-      for (let dy = -10; dy <= 10; dy++) {
-        for (let dx = -10; dx <= 10; dx++) {
-          const u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+      for (let dy = -14; dy <= 14; dy++) {
+        for (let dx = -14; dx <= 14; dx++) {
+          const u = (dx * ca + dy * sa) / TURTLE, v = (-dx * sa + dy * ca) / TURTLE;
           const q = Math.min((u / 7.5) ** 2 + (v / 5.4) ** 2, ((u - 1.5) / 3.2) ** 2 + (v / 8.6) ** 2);
           if (q > 1) continue;
           if (q < 1 - soft) s.darken(cx + dx, cy + dy, 0.8 + 0.05 * d);
@@ -598,39 +598,81 @@ export class Life {
     }
   }
 
+  /**
+   * A sea turtle from above: a teardrop shell of plates (scutes) with dark
+   * seams, a lighter middle to each and a ridged rim, lit from the top left;
+   * a head with eyes and a beak that sways as it swims; long curved front
+   * flippers that row (pale on the leading edge, darker at the tips); small
+   * back flippers that kick out of time with them; a dark outline all round.
+   */
   private drawTurtle(s: Surface, t: Turtle, pal: Palette): void {
     const ca = Math.cos(t.a), sa = Math.sin(t.a);
     const [shell, skin] = pal.turtle;
-    const rim = shade(shell, -0.45), plate = shade(shell, 0.28), skinD = shade(skin, -0.32);
-    const stroke = Math.sin(t.ph); // the front flippers row: forward, then sweep back
-    // first decide each pixel's colour in a small grid, then draw it with a dark outline
-    const R = 12, N = R * 2 + 1;
+    const seam = shade(shell, -0.5), plate = shade(shell, 0.3), rimC = shade(shell, 0.12), rimSeam = shade(shell, -0.28);
+    const skinL = shade(skin, 0.3), skinD = shade(skin, -0.35);
+    const stroke = Math.sin(t.ph);          // the front flippers: forward, then the long sweep back
+    const kick = Math.sin(t.ph + 2.2);      // the back ones, out of time
+    const bob = 0.4 * Math.sin(t.ph * 0.5); // the head sways a little
+    // the scutes' centres: three down the middle, two each side
+    const SC: [number, number][] = [[2.8, 0], [-0.5, 0], [-3.8, 0]];
+    for (const side of [-1, 1]) for (const u of [1.2, -2.3]) SC.push([u, side * 3.3]);
+    const R = 19, N = R * 2 + 1;
     const x0 = Math.floor(t.x) - R, y0 = Math.floor(t.y) - R;
     const grid: (RGB | null)[] = new Array(N * N).fill(null);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const dx = x0 + i + 0.5 - t.x, dy = y0 + j + 0.5 - t.y;
-        const u = dx * ca + dy * sa, v = -dx * sa + dy * ca; // u: along the body (head at +), v: across
+        const u = (dx * ca + dy * sa) / TURTLE, v = (-dx * sa + dy * ca) / TURTLE; // u: along the body (head at +), v: across
         let c: RGB | null = null;
-        // the shell: plates down the middle and along each side, a dark rim
-        const d = (u / 6) ** 2 + (v / 4.6) ** 2;
-        if (d <= 1) {
-          const mid = Math.abs(v) < 1.6;
-          const band = mid ? Math.floor((u + 7) / 2.6) : Math.floor((u + 7) / 3 + (v > 0 ? 0.5 : 0));
-          c = d > 0.72 ? rim : band % 2 ? plate : shell;
-        } else if (((u - 7.4) / 2.3) ** 2 + (v / 1.75) ** 2 <= 1) {
-          c = u > 8.2 && Math.abs(v) > 0.6 ? skinD : skin; // the head (darker eyes)
-        } else {
-          for (const side of [-1, 1]) {
-            // front flipper: a long tapering paddle from the shoulder
-            const phi = side * (Math.PI / 2 + 0.35 - 0.55 * stroke);
-            const fu = u - 2.6, fv = v - side * 3;
-            const al = fu * Math.cos(phi) + fv * Math.sin(phi), ac = -fu * Math.sin(phi) + fv * Math.cos(phi);
-            if (al >= 0 && al <= 7 && Math.abs(ac) <= 1.9 * (1 - al / 9)) { c = al > 5 ? skinD : skin; break; }
-            // back flipper
-            if ((u + 5.2) ** 2 + (v - side * 3.2) ** 2 <= 2.8) { c = skinD; break; }
+        // the shell: rounder in front, drawn out to a point behind
+        const su = (u - 0.4) / (u > 0.4 ? 5.4 : 7.6), sv = v / 5.1;
+        const r = Math.sqrt(su * su + sv * sv);
+        if (r <= 1) {
+          if (r > 0.8) {
+            // the rim: a ring of small plates
+            const ang = Math.atan2(sv, su) * (13 / (2 * Math.PI));
+            c = ang - Math.floor(ang) < 0.16 ? rimSeam : rimC;
+          } else {
+            let d1 = 1e9, d2 = 1e9;
+            for (const [cu, cv] of SC) {
+              const d = Math.hypot(u - cu, (v - cv) * 0.9);
+              if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+            }
+            c = d2 - d1 < 0.5 ? seam : d1 < 1.1 ? plate : shell;
           }
-          if (!c && (u + 6.8) ** 2 + v * v <= 1) c = skinD; // a little tail
+          // the dome catches the light on its upper left and falls off below right
+          const hl = -(dx * 0.6 + dy * 0.8) / 6;
+          if (hl > 0.4 && c !== seam) c = shade(c, 0.14);
+          else if (hl < -0.45) c = shade(c, -0.14);
+        } else {
+          // the head, on a short neck, swaying
+          const hu = u - 7.6, hv = v - bob;
+          if ((hu / 2.8) ** 2 + (hv / 2.1) ** 2 <= 1 || (u > 5 && u < 6.6 && Math.abs(hv) < 1.5)) {
+            c = hu > 2 ? skin                                                // the beak
+              : hu > 0.2 && hu < 1.4 && Math.abs(hv) > 0.85 ? seam           // the eyes
+              : hu < -1.6 ? skin : skinL;                                    // the neck, the paler head
+          } else {
+            for (const side of [-1, 1]) {
+              // a front flipper: a long blade from the shoulder, curving back as it goes
+              const phi = side * (Math.PI / 2 + 0.2 - 0.65 * stroke);
+              const fu = u - 3.3, fv = v - side * 4.1;
+              const al = fu * Math.cos(phi) + fv * Math.sin(phi);
+              let ac = -fu * Math.sin(phi) + fv * Math.cos(phi);
+              ac += side * 0.045 * al * al;                                   // (the sweep back)
+              const w = 1.9 * (1 - al / 10.5);
+              if (al >= 0 && al <= 9 && Math.abs(ac) <= w) {
+                const lead = -side * ac > w * 0.35;                           // the leading edge, toward the head
+                c = al > 6.8 ? skinD : lead ? skinL : skin;
+                break;
+              }
+              // a back flipper: a short paddle
+              const bphi = side * (Math.PI / 2 + 0.85 + 0.35 * kick);
+              const bu = u + 5, bv = v - side * 3.1;
+              const bl = bu * Math.cos(bphi) + bv * Math.sin(bphi), bc = -bu * Math.sin(bphi) + bv * Math.cos(bphi);
+              if (bl >= 0 && bl <= 3.6 && Math.abs(bc) <= 1.35 * (1 - bl / 5.5)) { c = bl > 2.4 ? skinD : skin; break; }
+            }
+            if (!c && (u + 7.9) ** 2 + v * v <= 0.9) c = skinD;               // the little tail
+          }
         }
         grid[j * N + i] = c;
       }
@@ -647,6 +689,9 @@ export class Life {
 }
 
 const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN = [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]] as const;
+
+/** How big a turtle is drawn (its shape is laid out at 1). */
+const TURTLE = 1.35;
 
 function mixRGB(a: RGB, b: RGB, k: number): RGB {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
