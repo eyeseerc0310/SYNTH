@@ -1375,7 +1375,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   buildControls();
   refreshAll();
   showPlay();
-  if (shell.mode === 'sheet' && innerWidth < 700) view = 'gb';
+  // (a phone, or a tall screen like an upright tablet: the whole desk would be a thin strip, so start on the groovebox)
+  if ((shell.mode === 'sheet' && innerWidth < 700) || innerHeight > innerWidth * 1.15) view = 'gb';
   place(false);
   let resizeT = 0;
   on(window, 'resize', () => { clearTimeout(resizeT); resizeT = window.setTimeout(() => { shell.layout(); place(false); }, 120); });
