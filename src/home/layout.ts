@@ -1,0 +1,172 @@
+// layout.ts (HOMEBASE) — where everything is on the desk, in art pixels: the
+// devices (each a box you can zoom to), and every control on them (knobs,
+// buttons, pads, keys, jacks, faders) and the clutter you can touch. The
+// picture (desk.ts) draws from it and the page (main.ts) lays a real,
+// invisible control over each one, so mouse, touch, keyboard and screen
+// reader all reach the same things.
+
+import { PEDALS, type PedalKind } from './model';
+
+export const WW = 640, WH = 360;
+
+export interface Box { x: number; y: number; w: number; h: number }
+export type Kind = 'knob' | 'button' | 'pad' | 'step' | 'key' | 'jack' | 'fader' | 'foot' | 'thing' | 'body';
+export interface Ctl extends Box {
+  id: string;
+  kind: Kind;
+  label: string;        // printed under a knob, and read out
+  dev: string;          // the device it's on
+  /** Knobs that click between a few places (a waveform, a filter type): how many. */
+  steps?: number;
+  /** Jacks: in or out. */
+  dir?: 'in' | 'out';
+  /** The centre (knobs, jacks). */
+  cx?: number; cy?: number;
+}
+export interface Device extends Box { id: string; name: string; front: number }
+
+// ---------- the devices ----------
+export const GB: Device = { id: 'gb', name: 'Groovebox', x: 128, y: 140, w: 190, h: 170, front: 6 };
+export const SYN: Device = { id: 'syn', name: 'Synth', x: 330, y: 146, w: 202, h: 160, front: 6 };
+export const BOARD: Device = { id: 'board', name: 'Pedalboard', x: 112, y: 26, w: 290, h: 96, front: 4 };
+export const MX: Device = { id: 'mx', name: 'Mixer', x: 410, y: 26, w: 122, h: 94, front: 5 };
+export const SPK_L: Device = { id: 'spk', name: 'Speakers', x: 8, y: 18, w: 92, h: 96, front: 62 };
+export const SPK_R: Device = { id: 'spkR', name: 'Speakers', x: 540, y: 18, w: 92, h: 96, front: 62 };
+export const DRAWER: Box = { x: 250, y: 346, w: 140, h: 14 };
+export const DEVICES = [GB, SYN, BOARD, MX, SPK_L, SPK_R];
+
+/** The boxes the camera zooms to. */
+export const VIEWS: Record<string, Box> = {
+  desk: { x: 0, y: 0, w: WW, h: WH },
+  gb: { x: GB.x - 6, y: GB.y - 10, w: GB.w + 12, h: GB.h + 16 },
+  syn: { x: SYN.x - 6, y: SYN.y - 10, w: SYN.w + 12, h: SYN.h + 16 },
+  board: { x: BOARD.x - 6, y: BOARD.y - 8, w: BOARD.w + 12, h: BOARD.h + 14 },
+  mx: { x: MX.x - 8, y: MX.y - 8, w: MX.w + 16, h: MX.h + 14 },
+  spk: { x: 0, y: 10, w: 112, h: 120 },
+};
+
+// ---------- the clutter (what you can touch) ----------
+export const MUG: Box = { x: 98, y: 196, w: 24, h: 26 };
+export const PLANT: Box = { x: 14, y: 122, w: 44, h: 52 };
+export const NOTEBOOK: Box = { x: 10, y: 182, w: 74, h: 58 };
+export const STICKY: Box = { x: 62, y: 250, w: 30, h: 28 };
+export const PHONES: Box = { x: 10, y: 284, w: 84, h: 62 };
+export const PENCILS: Box = { x: 98, y: 300, w: 22, h: 30 };
+export const LAMP: Box = { x: 586, y: 128, w: 48, h: 44 };      // its base (the arm reaches over the synth)
+export const LAMP_HEAD = { x: 520, y: 154 };
+export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };
+export const CASSETTE: Box = { x: 544, y: 190, w: 90, h: 50 };
+export const PHONE: Box = { x: 544, y: 254, w: 30, h: 56 };
+export const CAT: Box = { x: 580, y: 262, w: 58, h: 64 };
+export const WINDOW: Box = { x: 196, y: 0, w: 248, h: 16 };
+export const VINYL: Box = { x: 60, y: 104, w: 48, h: 20 };
+export const SNACKS: Box = { x: 546, y: 322, w: 34, h: 28 };
+
+// ---------- the controls ----------
+const knob = (id: string, dev: string, label: string, cx: number, cy: number, steps?: number): Ctl =>
+  ({ id, kind: 'knob', label, dev, x: cx - 7, y: cy - 6, w: 14, h: 16, cx, cy, steps });
+const button = (id: string, dev: string, label: string, x: number, y: number, w: number, h: number, kind: Kind = 'button'): Ctl => ({ id, kind, label, dev, x, y, w, h });
+const jack = (id: string, dev: string, label: string, cx: number, cy: number, dir: 'in' | 'out'): Ctl =>
+  ({ id, kind: 'jack', label, dev, x: cx - 4, y: cy - 4, w: 9, h: 9, cx, cy, dir });
+
+export const GB_KNOBS = ['tempo', 'swing', 'vol', 'pitch', 'decay', 'tone'];
+export const GB_KNOB_LABEL = ['TEMPO', 'SWING', 'LEVEL', 'PITCH', 'DECAY', 'TONE'];
+export const GB_MODES = ['STEP', 'VEL', 'PROB', 'RATCH'];
+export const GB_FUNCS = ['fill', 'mute', 'solo', 'copy', 'paste', 'clear', 'gen', 'chain'];
+export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'COPY', 'PASTE', 'CLEAR', 'GEN', 'CHAIN'];
+
+/** Where the groovebox's parts are. */
+export const GBL = {
+  screen: { x: GB.x + 8, y: GB.y + 12, w: 80, h: 34 },
+  pads: { x: GB.x + 8, y: GB.y + 52, size: 18, gap: 2 },
+  steps: { x: GB.x + 8, y: GB.y + 146, w: 9, gap: 2, h: 10 },
+};
+
+export const SYN_KNOBS: [string, string, number?][][] = [
+  [['w1', 'WAVE 1', 4], ['w2', 'WAVE 2', 4], ['det', 'DETUNE'], ['mix', 'MIX'], ['sub', 'SUB'], ['noise', 'NOISE']],
+  [['ftype', 'FILTER', 3], ['cut', 'CUTOFF'], ['res', 'RESO'], ['env', 'ENV'], ['fa', 'F.ATK'], ['fd', 'F.DEC']],
+  [['a', 'ATTACK'], ['d', 'DECAY'], ['s', 'SUSTN'], ['r', 'RELEAS'], ['glide', 'GLIDE'], ['level', 'LEVEL']],
+  [['lfoRate', 'LFO'], ['lfoDepth', 'DEPTH'], ['lfoTarget', 'TO', 3], ['arp', 'ARP', 4], ['arpRate', 'A.RATE', 4], ['arpOct', 'A.OCT', 3]],
+];
+export const SYNL = {
+  screen: { x: SYN.x + 8, y: SYN.y + 9, w: 66, h: 16 },
+  keys: { x: SYN.x + 11, y: SYN.y + 112, white: 12, h: 42, count: 25 },
+};
+/** The keyboard's white keys (in semitones from its lowest C). */
+export const WHITE = [0, 2, 4, 5, 7, 9, 11];
+export const isBlack = (n: number) => [1, 3, 6, 8, 10].includes(n % 12);
+
+/** A pedal's place on the board (slot 0–4). */
+export const pedalBox = (slot: number): Box => ({ x: BOARD.x + 10 + slot * 56, y: BOARD.y + 10, w: 46, h: 72 });
+
+export function controls(board: readonly PedalKind[]): Ctl[] {
+  const out: Ctl[] = [];
+  // the groovebox
+  const g = GB;
+  out.push(jack('gb.main', 'gb', 'Groovebox main out', g.x + 12, g.y + 4, 'out'));
+  for (let i = 0; i < 8; i++) out.push(jack(`gb.t${i}`, 'gb', `Track ${i + 1} out`, g.x + 30 + i * 11, g.y + 4, 'out'));
+  GB_KNOBS.forEach((k, i) => out.push(knob(`gb.${k}`, 'gb', GB_KNOB_LABEL[i], g.x + 104 + (i % 3) * 28, g.y + 18 + Math.floor(i / 3) * 22)));
+  const { pads, steps } = GBL;
+  for (let i = 0; i < 16; i++) {
+    const r = Math.floor(i / 4), c = i % 4;
+    // pad 1 at the bottom left, as on the real thing
+    out.push(button(`gb.pad${i}`, 'gb', `Pad ${i + 1}`, pads.x + c * (pads.size + pads.gap), pads.y + (3 - r) * (pads.size + pads.gap), pads.size, pads.size, 'pad'));
+  }
+  for (let i = 0; i < 16; i++) out.push(button(`gb.step${i}`, 'gb', `Step ${i + 1}`, steps.x + i * (steps.w + steps.gap), steps.y, steps.w, steps.h, 'step'));
+  const bx = g.x + 96, bw = 20;
+  ['play', 'stop', 'rec'].forEach((id, i) => out.push(button(`gb.${id}`, 'gb', id.toUpperCase(), bx + i * (bw + 4), g.y + 60, bw, 10)));
+  for (let i = 0; i < 4; i++) out.push(button(`gb.pat${i}`, 'gb', `Pattern ${'ABCD'[i]}`, bx + i * 22, g.y + 80, 18, 9));
+  for (let i = 0; i < 4; i++) out.push(button(`gb.m${i}`, 'gb', `${GB_MODES[i]} mode`, bx + i * 22, g.y + 98, 18, 8));
+  GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 22, g.y + 114 + Math.floor(i / 4) * 14, 18, 8)));
+  // the synth
+  const s = SYN;
+  out.push(jack('syn.out', 'syn', 'Synth out', s.x + s.w - 10, s.y + 4, 'out'));
+  out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
+  out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
+  out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
+  out.push(button('syn.lock', 'syn', 'SCALE', s.x + 116, s.y + 12, 20, 9));
+  out.push(button('syn.octdn', 'syn', 'Octave down', s.x + 144, s.y + 12, 12, 9));
+  out.push(button('syn.octup', 'syn', 'Octave up', s.x + 158, s.y + 12, 12, 9));
+  SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 19 + c * 33, s.y + 36 + r * 19, n))));
+  const k = SYNL.keys;
+  let wi = 0;
+  for (let n = 0; n < k.count; n++) {
+    const black = isBlack(n);
+    if (black) out.push(button(`syn.key${n}`, 'syn', `Key ${n + 1}`, k.x + wi * k.white - 4, k.y, 8, 25, 'key'));
+    else { out.push(button(`syn.key${n}`, 'syn', `Key ${n + 1}`, k.x + wi * k.white, k.y, k.white, k.h, 'key')); wi++; }
+  }
+  // the pedals on the board
+  board.forEach((kind, slot) => {
+    const b = pedalBox(slot), info = PEDALS[kind];
+    out.push(jack(`pd.${kind}.in`, `pd.${kind}`, `${info.name} in`, b.x + 5, b.y + 5, 'in'));
+    out.push(jack(`pd.${kind}.out`, `pd.${kind}`, `${info.name} out`, b.x + b.w - 6, b.y + 5, 'out'));
+    const n = info.knobs.length;
+    info.knobs.forEach((label, i) => out.push(knob(`pd.${kind}.k${i}`, `pd.${kind}`, label, b.x + b.w / 2 + (i - (n - 1) / 2) * 15, b.y + 25)));
+    out.push(button(`pd.${kind}.sw`, `pd.${kind}`, `${info.name} footswitch`, b.x + 13, b.y + 46, 20, 20, 'foot'));
+  });
+  // the mixer: three channels and the master
+  const m = MX;
+  for (let i = 0; i < 4; i++) {
+    const x = m.x + 6 + i * 29;
+    if (i < 3) out.push(jack(`mx.in${i}`, 'mx', `Mixer input ${['groove', 'synth', 'aux'][i]}`, x + 10, m.y + 6, 'in'));
+    else out.push(jack('mx.out', 'mx', 'Mixer master out', x + 10, m.y + 6, 'out'));
+    out.push(button(`mx.f${i}`, 'mx', `${['Groove', 'Synth', 'Aux', 'Master'][i]} fader`, x + 5, m.y + 34, 12, 54, 'fader'));
+    if (i < 3) out.push(button(`mx.m${i}`, 'mx', `Mute ${['groove', 'synth', 'aux'][i]}`, x + 2, m.y + 16, 18, 8));
+  }
+  // the speakers
+  out.push(jack('spk.in', 'spk', 'Speakers in', SPK_L.x + SPK_L.w - 10, SPK_L.y + 8, 'in'));
+  // the things on the desk you can touch
+  const thing = (id: string, label: string, b: Box) => out.push({ id, kind: 'thing', label, dev: 'desk', ...b });
+  thing('cl.mug', 'Coffee mug: take a sip', MUG);
+  thing('cl.notebook', 'Notebook: your projects', NOTEBOOK);
+  thing('cl.sticky', 'Sticky note: the next tip', STICKY);
+  thing('cl.phones', 'Headphones: mute or unmute', PHONES);
+  thing('cl.phone', 'Phone: metronome on or off', PHONE);
+  thing('cl.lamp', 'Desk lamp: on or off', LAMP);
+  thing('cl.cat', 'The cat: pet it', CAT);
+  thing('cl.cassette', 'Cassette deck: record a WAV', CASSETTE);
+  thing('cl.window', 'The window', WINDOW);
+  thing('cl.drawer', 'Pedal drawer', DRAWER);
+  thing('cl.plant', 'The plant', PLANT);
+  return out;
+}

@@ -38,7 +38,7 @@ export function tile(name: string, w: number, h: number, picture: boolean, icon 
 
 export interface Mini { el: HTMLElement; play: HTMLButtonElement; refresh(): void }
 export interface MiniSpec {
-  intensity: { get(): number; set(v: number): void; text?(v: number): string };
+  intensity: { get(): number; set(v: number): void; text?(v: number): string; label?: string };
   volume: { get(): number; set(v: number): void };
   onPlay(): void;
   announce(text: string): void;
@@ -52,9 +52,10 @@ export function makeMini(slot: HTMLElement, spec: MiniSpec): Mini {
   let unmuteTo = 80;
   const el = document.createElement('div');
   el.className = 'o-mini';
-  el.innerHTML = `<span class="o-mini-top" aria-hidden="true"><span class="o-label">Intensity</span><span class="o-val"></span></span>
+  const first = spec.intensity.label ?? 'Intensity';
+  el.innerHTML = `<span class="o-mini-top" aria-hidden="true"><span class="o-label">${first}</span><span class="o-val"></span></span>
     <button class="px-btn icon o-play" type="button"></button><span class="o-vol"><button class="o-spk" type="button"></button></span>`;
-  const inten = slider({ label: 'Intensity', bare: true, master: true, show: spec.intensity.text,
+  const inten = slider({ label: first, bare: true, master: true, show: spec.intensity.text,
     get: spec.intensity.get, set: v => { spec.intensity.set(v); m.refresh(); } });
   const vol = slider({ label: 'Volume', bare: true, get: spec.volume.get, set: v => { spec.volume.set(v); m.refresh(); } });
   inten.el.classList.add('o-int');
