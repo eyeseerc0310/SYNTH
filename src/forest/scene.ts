@@ -78,7 +78,7 @@ interface Bug {
 }
 interface Flyer { dragon: boolean; x: number; y: number; vx: number; vy: number; tx: number; ty: number; z: number; ph: number; rest: number; land: number; dir: number; leaving: boolean; trail: number[]; lay: number }
 interface Firefly { x: number; y: number; ph: number; blink: number; g: number; vx: number; vy: number }
-interface Leaf { x: number; y: number; z: number; d: number; spin: number; kind: number; L: number; age: number; fall: number }
+interface Leaf { x: number; y: number; z: number; d: number; spin: number; kind: number; shape: number; L: number; age: number; fall: number }
 interface Mote { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; c: RGB }
 interface Ring { x: number; y: number; age: number; life: number; R: number; moss: boolean }
 interface Web { x: number; y: number; R: number; spokes: number; rot: number; g: number; dew: number; dewLen: number; drip: number; sx: number; sy: number; move: number }
@@ -401,8 +401,9 @@ export class Scene {
   }
 
   private dropLeaf(): void {
-    if (this.leaves.length > 14) return;
-    this.leaves.push({ x: rnd(0.05, 0.95) * this.W, y: rnd(0.05, 0.95) * this.H, z: 1, d: Math.floor(Math.random() * 16), spin: rnd(-3, 3), kind: Math.floor(Math.random() * 3), L: rnd(2.5, 4.5), age: 0, fall: rnd(2.2, 3) });
+    // (big leaves, like those on the floor: a few at a time)
+    if (this.leaves.length > 3) return;
+    this.leaves.push({ x: rnd(0.1, 0.9) * this.W, y: rnd(0.1, 0.9) * this.H, z: 1, d: Math.floor(Math.random() * 16), spin: rnd(-1.6, 1.6), kind: Math.floor(Math.random() * 3), shape: Math.floor(Math.random() * 3), L: [10, 13, 16][Math.floor(Math.random() * 3)], age: 0, fall: rnd(3, 4) });
   }
 
   /** A ladybug runs right across (a fill). */
@@ -840,8 +841,8 @@ export class Scene {
 
     // leaves coming down: big and high first (their shadow far off), then lying on the ground
     for (const l of this.leaves) {
-      const sw = Math.sin(l.age * 2.3) * 4 * l.z * motion;
-      const s = S.leaf(l.d, l.L * (1 + 0.8 * l.z)), ink = S.leafInk(pal, l.kind);
+      const sw = Math.sin(l.age * 1.8) * 7 * l.z * motion;
+      const s = S.leaf(Math.round(l.d) % 16, l.L, l.shape), ink = S.leafInk(pal, l.kind);
       const fade = l.age > l.fall + 6 ? 1 - (l.age - l.fall - 6) / 3 : 1;
       if (l.z > 0.02) S.shadowOf(p, s, l.x, l.y, 1 + l.z * 12, 0.22 * (1 - l.z * 0.5));
       S.put(p, s, l.x + sw - l.z * 3, l.y - l.z * 4, ink, Math.min(1, fade) * Math.min(1, l.age * 3));

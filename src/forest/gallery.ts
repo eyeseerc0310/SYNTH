@@ -127,7 +127,7 @@ function drawSheet(t: number): void {
     bugs.push([S.cricket(0, true, 1), S.cricketInk(pal)]);
     for (let w = 0; w < 4; w++) bugs.push([S.butterfly(12, w), S.butterflyInk(pal)]);
     bugs.push([S.dragonfly(12, f), S.dragonInk(pal)], [S.spider(f >> 2), S.spiderInk(pal)]);
-    for (let k = 0; k < 3; k++) bugs.push([S.leaf(f % 16, 4), S.leafInk(pal, k)]);
+    for (let k = 0; k < 3; k++) bugs.push([S.leaf(f % 16, 10, k), S.leafInk(pal, k)]);
     bugs.forEach(([s, ink], i) => {
       const x = 7 + (i % 9) * 14, y = 52 + Math.floor(i / 9) * 13;
       S.shadowOf(p, s, x, y, 1, 0.25);

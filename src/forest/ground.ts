@@ -1,5 +1,5 @@
 // ground.ts — the forest floor itself, seen from straight above: soil, moss,
-// fallen leaves, twigs, big stones, roots and puddles that hold the sky, with
+// big fallen leaves, twigs, stones, roots and puddles that hold the sky, with
 // sunlight dappled through the canopy, swaying gently.
 //
 // It's worked out once for each size: every pixel gets a material and a
@@ -37,6 +37,40 @@ const CANOPY = (() => {
   }
   return T;
 })();
+
+// ---------- fallen leaves ----------
+// Real leaves, at the size they'd be next to an ant: a beech (oval, pointed),
+// an oak (lobed) and a chestnut (long and toothed), each with its stem, a
+// midrib and side veins slanting to the tip.
+export const LEAF_KINDS = 3;
+const LEAF_W = [0.44, 0.5, 0.3];
+/**
+ * One pixel of a leaf lying along +u (its base at u = −L, its tip at +L):
+ * −1 not the leaf, 0 its stem or a vein, 1 the leaf, 2 its edge.
+ */
+export function leafPixel(u: number, v: number, L: number, kind: number): number {
+  const t = u / L, av = Math.abs(v);
+  if (t < -1) return t > -1.28 && av < 0.75 ? 0 : -1;   // the stem
+  if (t > 1) return -1;
+  let f: number;
+  if (kind === 2) f = Math.pow(1 - t * t, 0.85) * (1 - 0.12 * (((t + 1) * L * 0.42) % 1));   // long, its edge toothed
+  else {
+    f = Math.pow(1 - t, 0.8) * Math.pow(1 + t, 0.55) * 0.98;                                // oval, pointed at the tip
+    if (kind === 1) f *= 0.64 + 0.36 * Math.pow(0.5 + 0.5 * Math.cos(Math.PI * 4.6 * (t + 1)), 0.7);   // lobed
+  }
+  const half = LEAF_W[kind] * L * f;
+  if (av > half) return -1;
+  if (av > half - 1) return 2;
+  if (av < 0.6 && t < 0.88) return 0;                    // the midrib
+  if (L >= 8 && av > 1.2) {                             // the side veins, slanting toward the tip
+    const sp = L / (kind === 2 ? 6 : 4.2);
+    const q = (u - av * (kind === 1 ? 0.6 : 0.85) + L) / sp;
+    if (q > 0.6 && Math.abs(q - Math.round(q)) * sp < 0.55) return 0;
+  }
+  return 1;
+}
+/** Is this side of a leaf (lying at angle `a`) turned to the light (from the top left)? */
+export const leafLit = (v: number, a: number): boolean => v * (Math.sin(a) - Math.cos(a)) > 0;
 
 export interface Root { pts: [number, number][]; len: number }
 export interface Puddle { x: number; y: number; rx: number; ry: number }
@@ -107,6 +141,36 @@ export class Ground {
       }
       this.roots.push({ pts, len: pts.length });
     }
+    // fallen leaves: a scattering of big ones (a beech leaf is a dozen ants
+    // long), more where the moss comes last, some overlapping; each casts a
+    // little shadow on what's under it. (Twigs fall on top of them.)
+    const lid = new Uint8Array(n);   // which leaf covers each pixel (1, 2, …; later ones on top)
+    const nl = Math.max(2, Math.min(36, Math.round((W * H) / 3800)));
+    for (let k = 0, tries = 0; k < nl && tries < nl * 12; tries++) {
+      const x0 = r() * W, y0 = r() * H, i0 = Math.min(H - 1, y0 | 0) * W + Math.min(W - 1, x0 | 0);
+      if (this.mat[i0] === Mat.Puddle || r() > 0.25 + 0.75 * this.mossAt[i0] / 255) continue;
+      k++;
+      const a = r() * Math.PI * 2, kind = (r() * LEAF_KINDS) | 0, L = 11 + r() * 13;
+      const m = (Mat.Leaf0 + ((r() * 3) | 0)) as Mat, base = 0.47 + r() * 0.18;
+      const ca = Math.cos(a), sa = Math.sin(a), R = L * 1.3 + 1;
+      for (let y = Math.floor(y0 - R); y <= y0 + R; y++) for (let x = Math.floor(x0 - R); x <= x0 + R; x++) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const dx = x + 0.5 - x0, dy = y + 0.5 - y0, u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+        const tone = leafPixel(u, v, L, kind);
+        if (tone < 0 || this.mat[y * W + x] === Mat.Puddle) continue;
+        const lit = leafLit(v, a);
+        // a little lighter toward the tip, the odd darker blotch where it's rotting
+        let sh = base + 0.05 * (u / L) - (fbm(x / 5, y / 5, 60 + k, 2) > 0.66 ? 0.13 : 0);
+        sh += tone === 0 ? -0.27 : tone === 2 ? (lit ? 0.24 : -0.22) : lit ? 0.1 : -0.06;
+        set(x, y, m, sh);
+        lid[y * W + x] = k;
+      }
+    }
+    for (let y = H - 1; y >= 2; y--) for (let x = W - 1; x >= 2; x--) {
+      const i = y * W + x, me = lid[i];
+      if (lid[i - W - 1] > me) this.shade[i] *= 0.6;
+      else if (lid[i - 2 * W - 2] > me) this.shade[i] *= 0.82;
+    }
     // twigs: thin, with a fork or two
     const nt = Math.round((W * H) / 9000) + 3;
     for (let k = 0; k < nt; k++) {
@@ -114,21 +178,6 @@ export class Ground {
       for (let i = 0; i < L; i++) set(x0 + Math.cos(a) * i, y0 + Math.sin(a) * i, Mat.Twig, i % 5 === 0 ? 0.2 : 0.6 + 0.2 * r());
       const f = 0.3 + r() * 0.4, b = a + (r() < 0.5 ? 0.6 : -0.6);
       for (let i = 0; i < L * 0.4; i++) set(x0 + Math.cos(a) * L * f + Math.cos(b) * i, y0 + Math.sin(a) * L * f + Math.sin(b) * i, Mat.Twig, 0.5);
-    }
-    // fallen leaves: lots of small ones, each with a darker vein, thickest
-    // where the moss comes last (so the first moss is clear green)
-    const nl = Math.round((W * H) / 60);
-    for (let k = 0; k < nl; k++) {
-      const x0 = r() * W, y0 = r() * H;
-      if (r() > 0.15 + 0.85 * (this.mossAt[(Math.min(H - 1, y0 | 0)) * W + Math.min(W - 1, x0 | 0)] / 255) ** 1.5) continue;
-      const a = r() * Math.PI * 2, L = 2.5 + r() * 3.5, w = L * (0.38 + r() * 0.15);
-      const kind = (r() * 3) | 0, m = (Mat.Leaf0 + kind) as Mat, light = 0.35 + r() * 0.5;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      for (let y = Math.floor(y0 - L - 1); y <= y0 + L + 1; y++) for (let x = Math.floor(x0 - L - 1); x <= x0 + L + 1; x++) {
-        const dx = x - x0, dy = y - y0, u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
-        const half = w * Math.sqrt(Math.max(0, 1 - (u / L) ** 2)) * (u > 0 ? 1 - 0.35 * (u / L) : 1);
-        if (Math.abs(u) <= L && Math.abs(v) <= half) set(x, y, m, Math.abs(v) < 0.5 ? light * 0.55 : light + (v * sa > 0 ? 0.12 : -0.05));
-      }
     }
     // a few big stones, lit from the top left
     this.stones = [];

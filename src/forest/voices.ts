@@ -20,7 +20,7 @@ import { loopFold, loopTail } from '../shared/dsp';
 const hz = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 // ---------- the bank: buffers and curves made once per context ----------
-export interface Bank { noise: AudioBuffer; metal: AudioBuffer; crackle: AudioBuffer; drive: WaveShaperNode['curve'] }
+export interface Bank { noise: AudioBuffer; metal: AudioBuffer; crackle: AudioBuffer; drive: WaveShaperNode['curve']; ceiling: WaveShaperNode['curve'] }
 
 export function makeBank(ctx: BaseAudioContext): Bank {
   const sr = ctx.sampleRate;
@@ -39,17 +39,17 @@ export function makeBank(ctx: BaseAudioContext): Bank {
       d[i] = v / 6 + (Math.random() * 2 - 1) * 0.15;
     }
   }
-  // vinyl: a soft hiss with dust ticks and the odd louder pop (loops without a seam)
+  // vinyl: a soft hiss with faint dust ticks (no pops: they sound like a fault, not a record) (loops without a seam)
   const len = Math.floor(sr * 6);
   const crackle = ctx.createBuffer(2, len, sr);
   for (let ch = 0; ch < 2; ch++) {
     const d = loopTail(len, sr);
     let lp = 0;
     for (let i = 0; i < d.length; i++) { lp += 0.08 * ((Math.random() * 2 - 1) - lp); d[i] = lp * 0.08; }
-    for (let i = 0, n = 6 * 38; i < n; i++) {
+    for (let i = 0, n = 6 * 24; i < n; i++) {
       const at = Math.floor(Math.random() * (d.length - 200));
-      const amp = (Math.random() < 0.08 ? 0.55 : 0.12) * Math.random();
-      const L = 4 + Math.floor(Math.random() * 40);
+      const amp = 0.06 * (0.3 + 0.7 * Math.random());
+      const L = 6 + Math.floor(Math.random() * 30);
       for (let k = 0; k < L; k++) d[at + k] += amp * (Math.random() * 2 - 1) * Math.exp(-6 * k / L);
     }
     crackle.copyToChannel(loopFold(d, len), ch);
@@ -57,7 +57,16 @@ export function makeBank(ctx: BaseAudioContext): Bank {
   // a soft saturation curve (the punchy kit's drive)
   const curve = new Float32Array(1024);
   for (let i = 0; i < curve.length; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 2.2) / Math.tanh(2.2); }
-  return { noise, metal, crackle, drive: curve };
+  // the master's ceiling: untouched up to 0.85, then easing into 1 (it only ever
+  // meets the odd peak the limiter lets past). Its input is halved first, so it
+  // covers ±2 and nothing is ever cut flat.
+  const ceiling = new Float32Array(2048);
+  for (let i = 0; i < ceiling.length; i++) {
+    const x = ((i / 2047) * 2 - 1) * 2, a = Math.abs(x);
+    const y = a <= 0.85 ? a : 0.85 + 0.15 * Math.tanh((a - 0.85) / 0.15);
+    ceiling[i] = (Math.sign(x) * y) / 2;
+  }
+  return { noise, metal, crackle, drive: curve, ceiling };
 }
 
 // ---------- small helpers ----------
@@ -463,7 +472,7 @@ export function crash(ctx: Ctx, out: AudioNode, t: number, vel: number, bank: Ba
   const s = ctx.createBufferSource();
   s.buffer = bank.metal;
   const g = gainAt(ctx);
-  hitEnv(g, t, vel * 0.35, 1.6, 0.002);
+  hitEnv(g, t, vel * 0.35, 0.9, 0.002);   // (gone before the metal runs out, a second in)
   s.connect(filt(ctx, 'highpass', 3500)).connect(g).connect(out);
   s.playbackRate.value = 0.8;
   s.start(t); s.stop(t + 0.8 / 0.8);

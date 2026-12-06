@@ -9,7 +9,7 @@
 //   kick snare hats perc bass chords lead arp texture
 //     └────┴─────┴────┴────┴─────┴─────┴───┴──────┘
 //                dry ─┐   reverb ─┤   delay ─┤
-//      tone filter → section filter → glue compressor → limiter → volume → speakers
+//      style trim → tone filter → section filter → glue compressor → limiter → ceiling → volume → speakers
 //
 // ONE CLOCK. A conductor on a 16th-note grid: a timer looks a little ahead
 // on the audio clock and schedules every step that falls inside it (a lot
@@ -58,7 +58,7 @@ export interface BeatParams {
 const LEVEL: Mix = { kick: 0.95, snare: 0.62, hats: 0.42, perc: 0.5, bass: 0.8, chords: 0.6, lead: 0.5, arp: 0.42, texture: 0.55 };
 const SEND: Mix = { kick: 0.04, snare: 0.22, hats: 0.08, perc: 0.22, bass: 0, chords: 0.5, lead: 0.42, arp: 0.38, texture: 0.55 };
 const ECHO: Mix = { kick: 0, snare: 0.1, hats: 0.04, perc: 0.2, bass: 0, chords: 0.22, lead: 0.32, arp: 0.28, texture: 0.15 };
-const DUCK: Mix = { kick: 0, snare: 0, hats: 0, perc: 0, bass: 0.4, chords: 0.6, lead: 0.25, arp: 0.38, texture: 0.25 };
+const DUCK: Mix = { kick: 0, snare: 0, hats: 0, perc: 0, bass: 0.3, chords: 0.42, lead: 0.15, arp: 0.25, texture: 0 };
 
 /** How much of each layer a section lets through. */
 const SECTION_MIX: Record<Section, Mix> = {
@@ -94,7 +94,7 @@ export class BeatAudio {
   private bus = {} as Record<Layer, GainNode>;     // the layer's level
   private touchBus!: GainNode;
   private tone!: BiquadFilterNode;
-  /** After the limiter: each style's level trim, so they all play about as loud. */
+  /** Before the compressor and limiter: each style's level trim, so they all play about as loud. */
   private trim!: GainNode;
   private secFilter!: BiquadFilterNode;
   private wetReturn!: GainNode;
@@ -123,6 +123,8 @@ export class BeatAudio {
   private grid = {} as Record<'kick' | 'snare' | 'hats' | 'perc' | 'bass' | 'stabs', Grid>;
   private fillFrom = 99;     // this bar's fill starts at this step (99: no fill)
   private openHat: GainNode | null = null;
+  /** Which offbeats may open the hat: drawn once a phrase (4 bars), so the groove repeats. */
+  private openAt = [1, 1, 1, 1];
   private bassFrom: number | undefined;
   private call: LeadNote[] = [];
   private answer: LeadNote[] = [];
@@ -169,17 +171,20 @@ export class BeatAudio {
 
     // --- the end of the chain: tone, the section's filter, glue, a limiter that never lets it clip, volume ---
     this.master = g(0);
+    // (gentle and slow, so it holds the mix together without pumping; the
+    // browser adds its own make-up gain to both of these)
     const glue = ctx.createDynamicsCompressor();
-    glue.threshold.value = -20; glue.knee.value = 10; glue.ratio.value = 2.5; glue.attack.value = 0.012; glue.release.value = 0.22;
+    glue.threshold.value = -18; glue.knee.value = 12; glue.ratio.value = 1.8; glue.attack.value = 0.025; glue.release.value = 0.3;
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -4; limiter.knee.value = 2; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
+    limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.1;
+    // a clean ceiling under the limiter: nothing ever gets past 0 dB, and nothing below it is touched
     const clip = ctx.createWaveShaper();
-    clip.curve = this.bank.drive;   // (a soft ceiling under the limiter: nothing ever gets past 0 dB)
-    const trim = (this.trim = g(0.8));
+    clip.curve = this.bank.ceiling;
+    this.trim = g(1);   // (each style's trim goes in before the limiter, so it holds the peaks)
     this.tone = flt('lowpass', 12000, 0.5);
     this.secFilter = flt('lowpass', 20000, 0.6);
     const sum = g(1);
-    sum.connect(this.tone).connect(this.secFilter).connect(glue).connect(limiter).connect(trim).connect(clip).connect(this.master).connect(ctx.destination);
+    sum.connect(this.trim).connect(this.tone).connect(this.secFilter).connect(glue).connect(limiter).connect(g(0.8 * 0.5)).connect(clip).connect(g(2)).connect(this.master).connect(ctx.destination);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.master.connect(this.analyser);
@@ -271,7 +276,7 @@ export class BeatAudio {
     const p = this.p, a = this.amt;
     for (const L of LAYERS) this.bus[L].gain.setTargetAtTime(LEVEL[L] * a[L], t, tc);
     this.tone.frequency.setTargetAtTime(700 * Math.pow(2, p.tone * 4.8), t, 0.1);
-    this.trim.gain.setTargetAtTime(0.8 * Math.pow(10, this.style.trim / 20), t, 0.3);
+    this.trim.gain.setTargetAtTime(Math.pow(10, this.style.trim / 20), t, 0.3);
     this.wetReturn.gain.setTargetAtTime(0.9 * p.reverb, t, 0.2);
     const d = Math.min(1, p.delay * (0.5 + this.style.delay));
     this.delayOut.gain.setTargetAtTime(0.75 * d, t, 0.2);
@@ -280,7 +285,7 @@ export class BeatAudio {
     this.dL.delayTime.setTargetAtTime(beat * 0.75, t, 0.05);   // a dotted eighth
     this.dR.delayTime.setTargetAtTime(beat * 0.75, t, 0.05);
     const dusty = this.p.kit === 'dusty' || this.p.style === 'lofi' || this.p.style === 'dub';
-    this.crackleGain.gain.setTargetAtTime(dusty ? 0.9 : 0.25, t, 0.5);
+    this.crackleGain.gain.setTargetAtTime(dusty ? 0.55 : 0.15, t, 0.5);
     this.windGain.gain.setTargetAtTime(0.18 + 0.3 * (1 - smooth(0.3, 0.9, p.intensity)), t, 1);
     if (!this.paused) this.master.gain.setTargetAtTime(this.masterLevel(), t, now ? 0.01 : 0.15);
   }
@@ -297,7 +302,8 @@ export class BeatAudio {
       for (let i = 0; i < skip; i++) { if (this.step % 16 === 15) this.bar++; this.step++; }
       this.nextT += skip * sd;
     }
-    const ahead = document.hidden ? 1.6 : 0.14;
+    // (a quarter of a second ahead: enough that a slow moment on a phone never makes a note late)
+    const ahead = document.hidden ? 1.6 : 0.25;
     while (this.nextT < now + ahead) {
       this.schedule(this.step, this.nextT);
       this.nextT += this.stepDur;
@@ -357,6 +363,7 @@ export class BeatAudio {
     // this bar's patterns
     const busy = Math.min(1, Math.max(0, p.busy * (0.45 + 0.6 * p.intensity) + (this.section === 'drop' ? 0.15 : 0) - (this.section === 'intro' || this.section === 'breakdown' ? 0.25 : 0)));
     for (const L of ['kick', 'snare', 'hats', 'perc', 'bass', 'stabs'] as const) this.grid[L] = barOf(this.motif[L], this.patBar, busy, MAYBES[L]);
+    if (this.patBar % 4 === 0 || this.bar === 0) this.openAt = this.openAt.map(() => Math.random());
     // a fill into the next section, and now and then at the end of 8 bars
     const last = this.secBar === this.secLen - 1 || !!this.pending;
     this.fillFrom = this.section === 'build' ? 99
@@ -441,9 +448,10 @@ export class BeatAudio {
       this.emit('kick', t, k.v * a.kick, sib);
       const rel = Math.min(0.16, sd * 1.4);
       for (const L of LAYERS) if (DUCK[L]) {
+        // (dipping over ~25 ms, not at once: a sudden dip clicks on a low bass)
         const g = this.duck[L].gain, depth = DUCK[L] * k.v * a.kick;
-        g.setTargetAtTime(1 - depth, t, 0.004);
-        g.setTargetAtTime(1, t + 0.03, rel / 2.5);
+        g.setTargetAtTime(1 - depth, t, 0.009);
+        g.setTargetAtTime(1, t + 0.035, rel / 2.2);
       }
     }
 
@@ -472,7 +480,7 @@ export class BeatAudio {
     if (h && on('hats') && !(sib >= this.fillFrom && sib % 2)) {
       const openness = smooth(0.45, 1, p.intensity) * (this.section === 'drop' ? 1 : 0.8);
       let open = h.k === 'o' || h.k === 'p';
-      if (!open && sib % 4 === 2 && Math.random() < 0.35 * openness) open = true;
+      if (!open && sib % 4 === 2 && this.openAt[sib >> 2] < 0.35 * openness) open = true;
       if (this.openHat && !open) { V.choke(this.openHat, t); this.openHat = null; }
       const g = V.hat(ctx, this.inp.hats, t, h.v * (sib % 4 === 0 ? 1 : 0.8), kit, this.bank, open, openness);
       if (open) this.openHat = g;
