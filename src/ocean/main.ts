@@ -493,10 +493,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     setSide(true);
     if (e.detail === 0) pinBtn.focus();   // from the keyboard: carry on inside the panel
   };
-  edge.addEventListener('click', bringBack);
-  let edgeT = 0;
-  edge.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') edgeT = window.setTimeout(() => setSide(true), 250); });
-  edge.addEventListener('pointerleave', () => clearTimeout(edgeT));
+  edge.addEventListener('click', bringBack);   // (only a click: hovering over it doesn't open the panel)
   panel.addEventListener('pointerenter', () => clearTimeout(awayT));
   panel.addEventListener('pointerleave', e => {
     if (e.pointerType !== 'mouse' || !autoHides()) return;
@@ -506,8 +503,8 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       if (autoHides() && !panel.matches(':hover') && !panel.querySelector(':focus-visible')) setSide(false);
     }, 3000);
   });
-  // with a finger there's no "leaving": a touch on the sea puts it away
-  canvas.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && autoHides()) setSide(false); });
+  // a click or a touch on the sea puts it away (unless it's pinned)
+  canvas.addEventListener('pointerdown', () => { if (autoHides()) setSide(false); });
 
   // The panel's own scrollbar, in the frame's style (the browser's is hidden):
   // a cream thumb on a thin line; drag it, or tap the line to jump there.
@@ -754,7 +751,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const fsDoc = document as FsDoc;
   const fsEl = document.documentElement as FsEl;
   const canFull = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
-  const fullBtn = $('full');
+  const fullBtns = [$('full'), $('full-panel')];   // the top bar's (on a phone) and the side panel's
   const isFull = () => !!(fsDoc.fullscreenElement || fsDoc.webkitFullscreenElement);
   function toggleFull(): void {
     if (!canFull) return;
@@ -765,12 +762,14 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     else fsEl.webkitRequestFullscreen?.();
   }
   function showFull(): void {
-    fullBtn.innerHTML = isFull() ? ICON.unfull : ICON.full;
+    for (const b of fullBtns) b.innerHTML = isFull() ? ICON.unfull : ICON.full;
     body.classList.toggle('full', isFull());
     wake();
   }
-  fullBtn.hidden = !canFull;
-  fullBtn.addEventListener('click', toggleFull);
+  for (const b of fullBtns) {
+    b.hidden = !canFull;
+    b.addEventListener('click', toggleFull);
+  }
   on(document, 'fullscreenchange', showFull);
   on(document, 'webkitfullscreenchange', showFull);
   showFull();
