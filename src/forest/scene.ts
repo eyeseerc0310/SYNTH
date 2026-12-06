@@ -66,6 +66,8 @@ interface Flower { x: number; y: number; n: number; L: number; rot: number; hue:
 interface Fern { x: number; y: number; fronds: { a: number; L: number; bend: number }[]; rank: number; g: number; ph: number }
 interface Tuft { x: number; y: number; blades: { a: number; L: number }[]; rank: number; g: number; sh: number }
 interface Pebble { x: number; y: number; s: number; hit: number }
+/** A worm's length (segments) and the gap between them (pixels). */
+const WORM_SEGS = 26, WORM_GAP = 1.5;
 interface Worm { seg: [number, number][]; a: number; ph: number; rank: number; g: number; rip: { age: number; v: number }[] }
 interface Trail { pts: Float32Array; ang: Float32Array; n: number }
 interface Ant { tr: number; s: number; to: number; side: number; f: number; scx: number; scy: number; sc: number }
@@ -196,8 +198,8 @@ export class Scene {
     for (let i = 0; i < nf; i++) {
       const at = place(10);
       if (!at) continue;
-      const k = 5 + Math.floor(r() * 4), a0 = r() * TAU, fronds = [];
-      for (let j = 0; j < k; j++) fronds.push({ a: a0 + (j / k) * TAU + (r() - 0.5) * 0.4, L: 11 + r() * 8, bend: (r() - 0.5) * 0.06 });
+      const k = 6 + Math.floor(r() * 4), a0 = r() * TAU, fronds = [];
+      for (let j = 0; j < k; j++) fronds.push({ a: a0 + (j / k) * TAU + (r() - 0.5) * 0.4, L: 17 + r() * 11, bend: (r() - 0.5) * 0.05 });
       this.ferns.push({ x: at[0], y: at[1], fronds, rank: (i + r() * 0.8) / nf, g: 0, ph: r() * TAU });
     }
     // flowers
@@ -232,9 +234,9 @@ export class Scene {
     const keepW = this.worms;
     this.worms = [];
     for (let i = 0; i < 3; i++) {
-      const at = place(3, 20) ?? [W * (0.2 + 0.3 * i), H * 0.6];
+      const at = place(5, 20) ?? [W * (0.2 + 0.3 * i), H * 0.6];
       const a = r() * TAU, seg: [number, number][] = [];
-      for (let k = 0; k < 12; k++) seg.push([at[0] - Math.cos(a) * k * 1.3, at[1] - Math.sin(a) * k * 1.3]);
+      for (let k = 0; k < WORM_SEGS; k++) seg.push([at[0] - Math.cos(a) * k * WORM_GAP, at[1] - Math.sin(a) * k * WORM_GAP]);
       this.worms.push({ seg, a, ph: r() * TAU, rank: (i + 0.2) / 3, g: keepW[i]?.g ?? 0, rip: [] });
     }
     // two ant trails, edge to edge, a little past each edge (they come and go out of sight)
@@ -582,7 +584,7 @@ export class Scene {
       for (let i = 1; i < w.seg.length; i++) {
         const [px, py] = w.seg[i - 1], [qx, qy] = w.seg[i];
         const d = Math.hypot(qx - px, qy - py) || 1;
-        w.seg[i] = [px + ((qx - px) / d) * 1.25, py + ((qy - py) / d) * 1.25];
+        w.seg[i] = [px + ((qx - px) / d) * WORM_GAP, py + ((qy - py) / d) * WORM_GAP];
       }
     }
   }
@@ -879,22 +881,29 @@ export class Scene {
 
   private drawWorms(f: Frame): void {
     const { p } = this, pal = f.pal;
-    const c0 = pack(pal.worm[0]), c1 = pack(pal.worm[1]), hole = pack(pal.soil[0]);
+    const c0 = pack(pal.worm[0]), c1 = pack(pal.worm[1]), hi = pack(mix(pal.worm[1], pal.light, 0.45)), hole = pack(pal.soil[0]);
     for (const w of this.worms) {
       if (w.g <= 0.02) continue;
       const n = w.seg.length, vis = Math.max(1, Math.round(n * w.g));
-      for (let i = 0; i < vis; i++) {
-        const [x, y] = w.seg[i];
-        let bulge = 0;
-        for (const r of w.rip) { const pos = (r.age / 0.45) * n; bulge += r.v * Math.exp(-((i - pos) ** 2) / 3) * (1 - r.age / 0.9); }
-        p.put(x, y, i === 0 ? c0 : (i + Math.round(w.ph * 3)) % 4 === 0 ? c0 : c1);
-        if (bulge > 0.35) {
-          const [qx, qy] = w.seg[Math.min(n - 1, i + 1)], ang = Math.atan2(y - qy, x - qx);
-          p.put(x - Math.sin(ang), y + Math.cos(ang), c1);
-          p.blend(x, y, pal.light, Math.min(0.5, bulge * 0.4));
-        }
+      // a fat body, thickest a third of the way back, the saddle (clitellum)
+      // a darker band; the light catches its top-left; a ripple swells it
+      const rad = (i: number) => {
+        const u = i / (n - 1);
+        let b = 0;
+        for (const r of w.rip) { const pos = (r.age / 0.45) * n; b += r.v * Math.exp(-((i - pos) ** 2) / 4) * (1 - r.age / 0.9); }
+        return (0.9 + 0.95 * Math.sin(Math.PI * Math.min(1, u * 1.1 + 0.08))) * (1 + Math.min(0.45, b * 0.3));
+      };
+      if (vis < n) { const [x, y] = w.seg[vis]; p.disc(x, y, 1.6, hole); }
+      for (let i = vis - 1; i >= 0; i -= 3) { const [x, y] = w.seg[i]; p.shadow(x + 1.2, y + 1.4, rad(i) + 0.8, rad(i) + 0.8, 0.16); }
+      for (let i = vis - 1; i >= 0; i--) {
+        const [x, y] = w.seg[i], R = rad(i);
+        const band = i >= Math.round(n * 0.22) && i <= Math.round(n * 0.32);
+        p.disc(x, y, R, band || (i + Math.round(w.ph * 3)) % 3 === 0 ? c0 : c1);
       }
-      if (vis < n) { const [x, y] = w.seg[vis]; p.put(x, y, hole); }
+      for (let i = 0; i < vis; i++) {
+        const [x, y] = w.seg[i], R = rad(i);
+        if (R > 1.1 && i % 2 === 0) p.put(x - R * 0.45, y - R * 0.45, hi);
+      }
     }
   }
 
@@ -1001,7 +1010,7 @@ export class Scene {
           p.tint(X + 2, Y + 2, -0.28);
           p.put(X, Y, c1);
           // leaflets on both sides, shorter toward the tip
-          const w = Math.round((1 - u) * 3.2 * Math.min(1, fe.g * 1.4));
+          const w = Math.round((1 - u) * 4.6 * Math.min(1, fe.g * 1.4));
           if (w > 0 && i % 2 === 0 && i > 0) {
             const nx = -Math.sin(a), ny = Math.cos(a);
             for (let k = 1; k <= w; k++) {

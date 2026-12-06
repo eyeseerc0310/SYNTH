@@ -13,9 +13,10 @@ export const LAYERS = ['kick', 'snare', 'hats', 'perc', 'bass', 'chords', 'lead'
 export type Layer = (typeof LAYERS)[number];
 export type Mix = Record<Layer, number>;
 
+/** Each layer named for what you see of it (what it plays is for you to find out). */
 export const LAYER_NAMES: Record<Layer, string> = {
-  kick: 'Kick', snare: 'Snare', hats: 'Hats', perc: 'Perc', bass: 'Bass',
-  chords: 'Chords', lead: 'Lead', arp: 'Arp', texture: 'Texture',
+  kick: 'Shrooms', snare: 'Beetles', hats: 'Ants', perc: 'Crickets', bass: 'Worms',
+  chords: 'Flowers', lead: 'Wings', arp: 'Firefly', texture: 'Breeze',
 };
 
 /** 0 below a, 1 above b, smooth in between. */

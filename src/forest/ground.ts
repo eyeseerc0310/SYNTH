@@ -38,6 +38,8 @@ const CANOPY = (() => {
   return T;
 })();
 
+const TAU = Math.PI * 2;
+
 // ---------- fallen leaves ----------
 // Real leaves, at the size they'd be next to an ant: a beech (oval, pointed),
 // an oak (lobed) and a chestnut (long and toothed), each with its stem, a
@@ -109,16 +111,55 @@ export class Ground {
       this.shade[i] = Math.min(255, Math.max(0, s * 255));
       this.mossAt[i] = 255;
     };
-    // puddles: one or two, holding the sky
+    // puddles: one or two, lying in a hollow and holding the sky. Each is a
+    // few overlapping lobes run together (so it has bays and points, not a
+    // round edge), with a rim of wet mud, a shallow band where the mud shows
+    // through, the sky deepening toward the middle, a sunlit streak across it
+    // and the canopy's dark reflection in patches
     this.puddles = [];
     const np = W * H > 50000 ? 2 : 1;
     for (let k = 0; k < np; k++) {
-      const p = { x: W * (0.15 + 0.7 * r()), y: H * (0.2 + 0.6 * r()), rx: 9 + r() * 10, ry: 6 + r() * 6 };
-      this.puddles.push(p);
-      for (let y = Math.floor(p.y - p.ry - 3); y <= p.y + p.ry + 3; y++) for (let x = Math.floor(p.x - p.rx - 3); x <= p.x + p.rx + 3; x++) {
-        const dx = (x - p.x) / p.rx, dy = (y - p.y) / p.ry, d = Math.sqrt(dx * dx + dy * dy) + (fbm(x / 4, y / 4, 21 + k, 2) - 0.5) * 0.5;
-        if (d < 1) set(x, y, Mat.Puddle, 0.3 + 0.5 * (1 - d) + ((x + y) % 7 === 0 ? 0.1 : 0));
-        else if (d < 1.25 && x >= 0 && y >= 0 && x < W && y < H) { const i = y * W + x; this.shade[i] = this.shade[i] * 0.55; this.mossAt[i] = Math.min(this.mossAt[i], 40); }
+      let cx = 0, cy = 0;
+      for (let tries = 0; tries < 12; tries++) {   // (well apart from the other)
+        cx = W * (0.18 + 0.64 * r()); cy = H * (0.2 + 0.6 * r());
+        if (this.puddles.every(q => Math.hypot((cx - q.x) / (q.rx + 30), (cy - q.y) / (q.ry + 22)) > 1)) break;
+      }
+      const rx0 = 15 + r() * 8, ry0 = 9 + r() * 5, tilt = (r() - 0.5) * 0.8;
+      const lobes: { x: number; y: number; rx: number; ry: number }[] = [{ x: cx, y: cy, rx: rx0, ry: ry0 }];
+      for (let j = 0, nl = 3 + Math.floor(r() * 3), a0 = r() * TAU; j < nl; j++) {
+        const a = a0 + (j / nl) * TAU + (r() - 0.5) * 0.9, d = 0.6 + r() * 0.35;
+        lobes.push({ x: cx + Math.cos(a) * rx0 * d, y: cy + Math.sin(a) * ry0 * d, rx: rx0 * (0.4 + r() * 0.3), ry: ry0 * (0.45 + r() * 0.35) });
+      }
+      let ex = 0, ey = 0;
+      for (const l of lobes) { ex = Math.max(ex, Math.abs(l.x - cx) + l.rx); ey = Math.max(ey, Math.abs(l.y - cy) + l.ry); }
+      this.puddles.push({ x: cx, y: cy, rx: ex, ry: ey });
+      const ca = Math.cos(tilt), sa = Math.sin(tilt);
+      const field = (x: number, y: number) => {
+        let F = 0;
+        for (const l of lobes) {
+          const dx0 = x - l.x, dy0 = y - l.y, dx = (dx0 * ca + dy0 * sa) / l.rx, dy = (-dx0 * sa + dy0 * ca) / l.ry;
+          F += Math.exp(-(dx * dx + dy * dy) * 1.9);
+        }
+        return F + (fbm(x / 8, y / 8, 21 + k, 3) - 0.5) * 0.24 + (fbm(x / 3, y / 3, 31 + k, 2) - 0.5) * 0.06;
+      };
+      for (let y = Math.floor(cy - ey - 4); y <= cy + ey + 4; y++) for (let x = Math.floor(cx - ex - 4); x <= cx + ex + 4; x++) {
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const F = field(x + 0.5, y + 0.5), i = y * W + x;
+        if (F >= 0.5) {
+          const depth = Math.min(1, (F - 0.5) * 2.2);
+          // light streak: a band across the water, from the sun at the top left
+          const u = ((x - cx) * 0.7 - (y - cy) * 0.7) / ex;
+          const streak = Math.max(0, 1 - Math.abs(u + 0.15) * 7) * (0.6 + 0.4 * depth);
+          const dark = fbm(x / 6 + 3, y / 6, 77 + k, 2) > 0.62 ? 0.22 : 0;
+          let v = F < 0.56 ? 0.12 : 0.62 - 0.22 * depth + 0.3 * streak - dark;
+          if (F >= 0.56 && F < 0.62 && (x + y) % 3 === 0) v -= 0.08;   // the shallows' edge
+          set(x, y, Mat.Puddle, v);
+        } else if (F >= 0.3) {
+          // wet mud round it: dark, no moss
+          this.mat[i] = Mat.Soil;
+          this.shade[i] = Math.min(this.shade[i], (0.08 + (F < 0.4 ? 0.12 : 0)) * 255 + hash(x, y, 13) * 20);
+          this.mossAt[i] = 255;
+        } else if (F >= 0.2) { this.shade[i] *= 0.75; this.mossAt[i] = Math.max(this.mossAt[i], 140); }
       }
     }
     // roots: wandering from the edges, a pixel or two thick
@@ -148,9 +189,11 @@ export class Ground {
     const nl = Math.max(2, Math.min(36, Math.round((W * H) / 3800)));
     for (let k = 0, tries = 0; k < nl && tries < nl * 12; tries++) {
       const x0 = r() * W, y0 = r() * H, i0 = Math.min(H - 1, y0 | 0) * W + Math.min(W - 1, x0 | 0);
-      if (this.mat[i0] === Mat.Puddle || r() > 0.25 + 0.75 * this.mossAt[i0] / 255) continue;
-      k++;
+      if (r() > 0.25 + 0.75 * this.mossAt[i0] / 255) continue;
       const a = r() * Math.PI * 2, kind = (r() * LEAF_KINDS) | 0, L = 11 + r() * 13;
+      // (never in or touching a puddle)
+      if (this.puddles.some(q => ((x0 - q.x) / (q.rx + L * 1.3 + 3)) ** 2 + ((y0 - q.y) / (q.ry + L * 1.3 + 3)) ** 2 < 1)) continue;
+      k++;
       const m = (Mat.Leaf0 + ((r() * 3) | 0)) as Mat, base = 0.47 + r() * 0.18;
       const ca = Math.cos(a), sa = Math.sin(a), R = L * 1.3 + 1;
       for (let y = Math.floor(y0 - R); y <= y0 + R; y++) for (let x = Math.floor(x0 - R); x <= x0 + R; x++) {
@@ -181,15 +224,24 @@ export class Ground {
     }
     // a few big stones, lit from the top left
     this.stones = [];
-    const ns = 2 + Math.round(r() * 2);
-    for (let k = 0; k < ns; k++) {
-      const s = { x: W * (0.08 + 0.84 * r()), y: H * (0.1 + 0.8 * r()), r: 4 + r() * 6 };
+    // (big ones, and smaller ones lying beside them)
+    const ns = Math.max(3, Math.round((W * H) / 9000) + Math.round(r() * 2));
+    for (let k = 0, tries = 0; k < ns && tries < ns * 8; tries++) {
+      const near = k > 0 && r() < 0.4 ? this.stones[Math.floor(r() * this.stones.length)] : null;
+      const rr = near ? 2.5 + r() * 2.5 : 4 + r() * 6;
+      const x0 = near ? near.x + (r() - 0.5) * 2 * (near.r * 1.2 + rr + 1) : W * (0.08 + 0.84 * r());
+      const y0 = near ? near.y + (r() < 0.5 ? -1 : 1) * (near.r + rr * 0.8) : H * (0.1 + 0.8 * r());
+      if (x0 < 3 || y0 < 3 || x0 > W - 3 || y0 > H - 3) continue;
+      const i0 = (y0 | 0) * W + (x0 | 0);
+      if (this.mat[i0] === Mat.Puddle || this.stones.some(o => Math.hypot(o.x - x0, o.y - y0) < (o.r + rr) * 0.9)) continue;
+      const s = { x: x0, y: y0, r: rr };
       this.stones.push(s);
       for (let y = Math.floor(s.y - s.r); y <= s.y + s.r; y++) for (let x = Math.floor(s.x - s.r * 1.2); x <= s.x + s.r * 1.2; x++) {
         const dx = (x - s.x) / (s.r * 1.2), dy = (y - s.y) / s.r, d = Math.sqrt(dx * dx + dy * dy) + (fbm(x / 3, y / 3, 41 + k, 2) - 0.5) * 0.3;
         if (d < 1) set(x, y, Mat.Stone, 0.55 - 0.45 * (dx + dy) * 0.6 - d * 0.25 + hash(x, y, 9) * 0.1);
         else if (d < 1.2) { const xx = x + 1, yy = y + 1; if (xx < W && yy < H) this.shade[yy * W + xx] *= 0.6; }
       }
+      k++;
     }
   }
 
