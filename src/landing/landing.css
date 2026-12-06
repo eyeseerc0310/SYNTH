@@ -27,9 +27,9 @@ body.landing {
 .l-canvas { z-index: 0; }
 .l-near { z-index: 3; pointer-events: none; }
 body.lit .l-canvas { opacity: 1; }
-body.instant .l-canvas { transition: none; }   /* back from SHALLOWS' own page: already in the fog */
-body.at-sea .l-canvas, body.at-sea .l-mute, body.at-sea .l-main { visibility: hidden; }
-/* while SHALLOWS zooms in or away, it and the fog cover the sky entirely: only the fog's canvas is needed */
+body.instant .l-canvas { transition: none; }   /* back from a place's own page: already in the fog */
+body.away .l-canvas, body.away .l-mute, body.away .l-main { visibility: hidden; }
+/* while a place zooms in or away, it and the fog (or the trees) cover the sky entirely: only the front canvas is needed */
 body.deep .l-canvas:not(#near) { visibility: hidden; }
 
 /* ---------- the title ---------- */
@@ -93,11 +93,12 @@ body.deep .l-canvas:not(#near) { visibility: hidden; }
 .l-rule.l svg { transform: scaleX(-1); }
 @media (min-width: 520px) and (min-height: 480px) { .l-title { font-size: 32px; --ls: 8px; --pv: 7; --ph: 14; --lk: 2; } }
 @media (min-width: 900px) and (min-height: 640px) { .l-title { font-size: 48px; --ls: 16px; --u: 3px; } }
-@media (max-width: 359px) { .l-title { --ls: 2px; --ph: 7; --lk: 1.25; } body .l-main { gap: 14px; } body .l-places { row-gap: 14px; } body .l-label { letter-spacing: 1px; text-indent: 1px; padding-inline: 2px; } }
+@media (max-width: 359px) { .l-title { --ls: 2px; --ph: 7; --lk: 1.25; } body .l-main { gap: 14px; } body .l-places { row-gap: 14px; } }
 /* a phone: everything a little closer together, and the sound button in the bottom corner (clear of the title) */
 @media (max-width: 519px) {
   .l-main { gap: 20px; }
-  .l-label { gap: 6px; padding: 8px 6px; }
+  /* (letters closer, so UNDERGROWTH fits the narrower card) */
+  body .l-label { gap: 6px; padding: 8px 0; letter-spacing: 1px; text-indent: 1px; }
   body .l-mute { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
 .l-title.in { opacity: 1; transform: none; }
@@ -114,8 +115,14 @@ body.leaving .l-title { opacity: 0; transition: opacity .45s var(--o-ease); }
   pointer-events: none;
 }
 @media (max-width: 640px) {
-  .l-places { --card: min(150px, 40vw, 25vh); gap: 20px 16px; }
+  /* (two across, as wide as fits: the page's 16 px sides, the 16 px between) */
+  .l-places { --card: min(170px, calc(50vw - 26px), 25vh); gap: 20px 16px; }
 }
+@media (max-width: 379px) { body .l-label { letter-spacing: 0; text-indent: 0; } }
+/* a phone on its side: the cards are small to fit the height, so their names are too */
+@media (max-height: 479px) and (min-width: 520px) { body .l-label { font-size: 12px; letter-spacing: 0; text-indent: 0; padding-inline: 0; } }
+/* (the narrowest phones are 2× screens, where the pixel font is crisp at 12 px too) */
+@media (max-width: 339px) { body .l-label { font-size: 12px; letter-spacing: 1px; text-indent: 1px; } }
 .l-card {
   position: relative; padding: 0; margin: 0;
   border: 0; background: none; color: inherit; font: inherit;
@@ -217,11 +224,11 @@ body.leaving .l-places .l-card:not(.chosen) { opacity: 0; transition: opacity .4
 .l-card.chosen .l-lift { animation: l-swell 1s cubic-bezier(.5, 0, .75, .3) forwards; }
 @keyframes l-swell { to { transform: scale(2.4); opacity: 0; } }
 
-/* ---------- SHALLOWS, dived down to ---------- */
-.l-ocean { position: fixed; inset: 0; z-index: 2; visibility: hidden; transform-origin: 50% 50%; }
-.l-ocean.on { visibility: visible; }
+/* ---------- a place, dived down to (SHALLOWS, UNDERGROWTH) ---------- */
+.l-place { position: fixed; inset: 0; z-index: 2; visibility: hidden; transform-origin: 50% 50%; }
+.l-place.on { visibility: visible; }
 /* its bar and panel wait until we've landed */
-.l-ocean.arriving .o-bar, .l-ocean.arriving .o-panel, .l-ocean.arriving .o-edge { opacity: 0; pointer-events: none; }
+.l-place.arriving .o-bar, .l-place.arriving .o-panel, .l-place.arriving .o-edge { opacity: 0; pointer-events: none; }
 
 /* ---------- sound on / off ---------- */
 .l-mute {

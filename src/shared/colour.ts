@@ -8,6 +8,13 @@ export const hexes = (...s: string[]): RGB[] => s.map(hex);
 
 export const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
+/** One value a step toward another: numbers and colours glide, lists of them too (at any depth). */
+function glideVal(a: unknown, b: unknown, k: number): unknown {
+  if (typeof b === 'number') return (a as number) + (b - (a as number)) * k;
+  if (Array.isArray(b) && Array.isArray(a)) return typeof b[0] === 'number' ? mix(a as RGB, b as RGB, k) : b.map((c, i) => glideVal(a[i], c, k));
+  return b;
+}
+
 /**
  * Move palette `cur` a step toward `to` (colours glide when you switch). Any
  * palette shape works: numbers, colours and lists of colours glide, anything
@@ -16,12 +23,7 @@ export const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k
 export function glideAll<P extends object>(cur: P, to: P, k: number): P {
   const out = { ...to } as Record<string, unknown>;
   const a0 = cur as Record<string, unknown>, b0 = to as Record<string, unknown>;
-  for (const key of Object.keys(to)) {
-    const a = a0[key], b = b0[key];
-    if (typeof b === 'number') out[key] = (a as number) + (b - (a as number)) * k;
-    else if (Array.isArray(b) && typeof b[0] === 'number') out[key] = mix(a as RGB, b as RGB, k);
-    else if (Array.isArray(b)) out[key] = (b as RGB[]).map((c, i) => mix((a as RGB[])[i], c, k));
-  }
+  for (const key of Object.keys(to)) out[key] = glideVal(a0[key], b0[key], k);
   return out as P;
 }
 

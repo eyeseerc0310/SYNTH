@@ -1,0 +1,1120 @@
+// scene.ts — UNDERGROWTH's picture: the forest floor from straight above,
+// and everything living on it, each part acting out its layer of the beat at
+// the moment it's heard.
+//
+//   kick     mushroom caps bounce, the moss pulses out from them, plants lean
+//   snare    beetles hop and a puff of spores pops up
+//   hats     ants step forward in their lines (one step a hat); open hats
+//            make the grass tips shimmer
+//   perc     crickets flick, pebbles tick
+//   bass     worms ripple, roots glow along their length
+//   chords   flowers open and close, their colour following the chord
+//   lead     a butterfly (or the dragonfly) flies the tune: higher notes
+//            further up the screen; its path traces the melody
+//   arp      fireflies blink in turn
+//   texture  leaves drift down, dew gathers on the web, gusts sway the ferns
+//   build / drop / breakdown   the light brightens and the bugs gather /
+//            a burst of pollen and everything bounces / the light dims and
+//            the bugs slow and scatter
+//   fill     a ladybug runs across
+//
+// TIMING. Every event carries the moment it's heard. When it arrives (on the
+// first frame at or after that moment) it starts its thing's clock at how
+// late we already are, so a bounce is in the same place whichever frame
+// first shows it. Hits have a quick attack and a smooth release.
+//
+// GROWTH. Nothing pops in. Plants grow and shrink back (each has its place
+// in the order they come: the first mushrooms are first to push up); bugs
+// walk, fly or jump in from the edges and leave the same way.
+
+import { Ground } from './ground';
+import { Paint } from './paint';
+import * as S from './sprites';
+import { mix, pack, type RGB } from '../shared/colour';
+import { rng } from '../shared/noise';
+import { POKE, smooth, type BeatEvent, type EventType, type Layer, type Mix, type Section } from './life';
+import type { Palette } from './palettes';
+
+const TAU = Math.PI * 2;
+const clamp = (v: number, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+/** A hit: up quickly, then a smooth fall. */
+export const hitEnv = (age: number, rel = 0.2, att = 0.025): number => (age < 0 ? 0 : age < att ? Math.sin((age / att) * (Math.PI / 2)) : Math.exp(-(age - att) / rel));
+/** A spring: out, back with a little overshoot, still. */
+const springEnv = (age: number, rel = 0.28, hz = 2.4): number => (age < 0 ? 0 : age < 0.03 ? age / 0.03 : Math.exp(-(age - 0.03) / rel) * Math.cos((age - 0.03) * hz * TAU));
+const FAR = 99;
+
+export type LeadLook = 'flute' | 'square' | 'bell';
+
+export interface Frame {
+  dt: number;        // seconds since the last frame (slows to 0 while paused)
+  now: number;       // the clock the events are stamped on
+  I: number;         // intensity 0–1, eased
+  amt: Mix;          // how much of each layer is there (0–1), eased
+  pal: Palette;
+  events: BeatEvent[];
+  bugs: number;      // the Bug amount setting, 0–1
+  beat: number;      // one beat (s)
+  lead: LeadLook;    // the lead's sound: a dragonfly for the square, else a butterfly
+  calm: boolean;     // reduced motion: smaller moves, no flashes
+}
+
+// ---------- the things ----------
+interface Mush { x: number; y: number; R: number; kind: number; rank: number; g: number; hit: number; v: number; cl: number }
+interface Cluster { x: number; y: number; r: number }
+interface Flower { x: number; y: number; n: number; L: number; rot: number; hue: number; rank: number; g: number; open: number; col: RGB; age: number; rel: number; hit: number }
+interface Fern { x: number; y: number; fronds: { a: number; L: number; bend: number }[]; rank: number; g: number; ph: number }
+interface Tuft { x: number; y: number; blades: { a: number; L: number }[]; rank: number; g: number; sh: number }
+interface Pebble { x: number; y: number; s: number; hit: number }
+interface Worm { seg: [number, number][]; a: number; ph: number; rank: number; g: number; rip: { age: number; v: number }[] }
+interface Trail { pts: Float32Array; ang: Float32Array; n: number }
+interface Ant { tr: number; s: number; to: number; side: number; f: number; scx: number; scy: number; sc: number }
+const BEETLE = 0, LADY = 1, CRICKET = 2;
+interface Bug {
+  kind: number; x: number; y: number; a: number; tx: number; ty: number; wait: number;
+  leaving: boolean; runner: boolean;
+  hop: number; hv: number; flip: number; fly: number; chirp: number;
+  jump: { x0: number; y0: number; x1: number; y1: number; age: number; dur: number; h: number } | null;
+}
+interface Flyer { dragon: boolean; x: number; y: number; vx: number; vy: number; tx: number; ty: number; z: number; ph: number; rest: number; land: number; dir: number; leaving: boolean; trail: number[]; lay: number }
+interface Firefly { x: number; y: number; ph: number; blink: number; g: number; vx: number; vy: number }
+interface Leaf { x: number; y: number; z: number; d: number; spin: number; kind: number; L: number; age: number; fall: number }
+interface Mote { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; c: RGB }
+interface Ring { x: number; y: number; age: number; life: number; R: number; moss: boolean }
+interface Web { x: number; y: number; R: number; spokes: number; rot: number; g: number; dew: number; dewLen: number; drip: number; sx: number; sy: number; move: number }
+
+export interface Hit { kind: number; x: number; y: number }
+
+export class Scene {
+  W = 0;
+  H = 0;
+  img!: ImageData;
+  px = new Uint32Array(0);
+  readonly ground = new Ground();
+  private p = new Paint();
+  /** Reduced motion (set by the page). */
+  calm = false;
+  /** How crowded it is for its size (the gallery's small floors are fuller). */
+  dense = 1;
+  private get area(): number { return ((this.W * this.H) / 72000) * this.dense; }
+
+  // the layout (worked out for each size)
+  private mush: Mush[] = [];
+  private clusters: Cluster[] = [];
+  private flowers: Flower[] = [];
+  private ferns: Fern[] = [];
+  private tufts: Tuft[] = [];
+  private pebbles: Pebble[] = [];
+  private worms: Worm[] = [];
+  private trails: Trail[] = [];
+  private web: Web | null = null;
+  private rootGlow: { age: number; v: number }[][] = [];
+
+  // what comes and goes
+  private ants: Ant[] = [];
+  private bugs: Bug[] = [];
+  private flyers: Flyer[] = [];
+  private flies: Firefly[] = [];        // the arp's fireflies, in a row
+  private air: Firefly[] = [];          // fireflies in the air (night, Swarm)
+  private leaves: Leaf[] = [];
+  private motes: Mote[] = [];
+  private dust: Mote[] = [];            // pollen hanging in the air at Swarm
+  private rings: Ring[] = [];
+  private birds: { x: number; y: number; vx: number; vy: number; age: number }[] = [];
+
+  // the beat
+  private time = 0;
+  private lean = FAR; private leanV = 0;
+  private drop = FAR;
+  private gust = FAR;
+  private chord = 0;
+  private section: Section = 'groove';
+  private light = 1;
+  private lift = 0;
+  private flash = 0;
+  private gather = 0;   // build: bugs gather (+1); breakdown: they scatter (-1)
+  private slow = 1;
+  private moss = 0;
+  private puff = 0;
+  private settled = false;
+
+  resize(W: number, H: number): void {
+    const oldW = this.W || W, oldH = this.H || H;
+    this.W = W; this.H = H;
+    this.img = new ImageData(W, H);
+    this.px = new Uint32Array(this.img.data.buffer);
+    this.p.bind(this.px, W, H);
+    this.ground.resize(W, H);
+    this.layout();
+    // the bugs keep their places (stretched to the new size)
+    const sx = W / oldW, sy = H / oldH;
+    for (const b of this.bugs) { b.x *= sx; b.y *= sy; b.tx *= sx; b.ty *= sy; b.jump = null; }
+    for (const f of this.flyers) { f.x *= sx; f.y *= sy; f.tx *= sx; f.ty *= sy; f.trail = []; }
+    for (const a of this.ants) a.tr = Math.min(a.tr, this.trails.length - 1);
+    this.leaves = []; this.motes = []; this.rings = [];
+    this.settled = false;
+  }
+
+  /** Where everything that stays put goes (the same every time for a size). */
+  private layout(): void {
+    const { W, H } = this, g = this.ground, r = rng(13);
+    const A = this.area;
+    const taken: { x: number; y: number; r: number }[] = [];
+    const ok = (x: number, y: number, rr: number) => {
+      if (x < 3 || y < 3 || x > W - 3 || y > H - 3) return false;
+      for (const s of g.stones) if (Math.hypot(x - s.x, y - s.y) < s.r * 1.2 + rr) return false;
+      for (const q of g.puddles) if (((x - q.x) / (q.rx + rr + 2)) ** 2 + ((y - q.y) / (q.ry + rr + 2)) ** 2 < 1) return false;
+      for (const t of taken) if (Math.hypot(x - t.x, y - t.y) < t.r + rr) return false;
+      return true;
+    };
+    const place = (rr: number, tries = 40): [number, number] | null => {
+      for (let i = 0; i < tries; i++) {
+        const x = 4 + r() * (W - 8), y = 4 + r() * (H - 8);
+        if (ok(x, y, rr)) { taken.push({ x, y, r: rr }); return [x, y]; }
+      }
+      return null;
+    };
+    // mushrooms in clusters; a cluster pushes up together, the next one after it
+    this.mush = []; this.clusters = [];
+    const nc = Math.max(2, Math.round(5.5 * A));
+    for (let c = 0; c < nc; c++) {
+      const at = place(9);
+      if (!at) continue;
+      const kind = c % 3, n = 2 + Math.floor(r() * 4), ci = this.clusters.length;
+      this.clusters.push({ x: at[0], y: at[1], r: 6 });
+      // the big one in the middle, the small ones round it (touching, not on top)
+      const R0 = 4.5 + r() * 2.5, a0 = r() * TAU;
+      for (let i = 0; i < n; i++) {
+        const R = i === 0 ? R0 : 2.2 + r() * 2, a = a0 + i * 2.1 + r() * 0.5, d = i === 0 ? 0 : R0 + R * 0.8 + 0.5;
+        this.mush.push({ x: at[0] + Math.cos(a) * d, y: at[1] + Math.sin(a) * d, R, kind, rank: (c + 0.15 + i * 0.12 + r() * 0.1) / nc, g: 0, hit: FAR, v: 0, cl: ci });
+      }
+    }
+    this.mush.sort((a, b) => a.y - b.y);
+    // ferns: big, few
+    this.ferns = [];
+    const nf = Math.max(1, Math.round(4.5 * A));
+    for (let i = 0; i < nf; i++) {
+      const at = place(10);
+      if (!at) continue;
+      const k = 5 + Math.floor(r() * 4), a0 = r() * TAU, fronds = [];
+      for (let j = 0; j < k; j++) fronds.push({ a: a0 + (j / k) * TAU + (r() - 0.5) * 0.4, L: 11 + r() * 8, bend: (r() - 0.5) * 0.06 });
+      this.ferns.push({ x: at[0], y: at[1], fronds, rank: (i + r() * 0.8) / nf, g: 0, ph: r() * TAU });
+    }
+    // flowers
+    this.flowers = [];
+    const nfl = Math.max(3, Math.round(16 * A));
+    for (let i = 0; i < nfl; i++) {
+      const at = place(4);
+      if (!at) continue;
+      this.flowers.push({ x: at[0], y: at[1], n: r() < 0.5 ? 5 : 6, L: 3 + Math.floor(r() * 2.2), rot: Math.floor(r() * 8), hue: r() < 0.65 ? 0 : 2, rank: r(), g: 0, open: 0.5, col: [200, 200, 200], age: FAR, rel: 0.4, hit: FAR });
+    }
+    // grass tufts
+    this.tufts = [];
+    const nt = Math.round(26 * A);
+    for (let i = 0; i < nt; i++) {
+      const at = place(2.5, 20);
+      if (!at) continue;
+      const k = 4 + Math.floor(r() * 4), blades = [];
+      for (let j = 0; j < k; j++) blades.push({ a: -Math.PI / 2 + (r() - 0.5) * 2.6, L: 3 + r() * 3.5 });
+      this.tufts.push({ x: at[0], y: at[1], blades, rank: r(), g: 0, sh: FAR });
+    }
+    // pebbles: always there (the bare floor has them)
+    this.pebbles = [];
+    const np = Math.round(30 * A);
+    for (let i = 0; i < np; i++) {
+      const at = place(1.2, 10);
+      if (at) this.pebbles.push({ x: at[0], y: at[1], s: r() < 0.3 ? 2 : 1, hit: FAR });
+    }
+    // the web, strung between two plants (it waits for its spider)
+    const wat = place(11);
+    this.web = wat ? { x: wat[0], y: wat[1], R: 9 + r() * 3, spokes: 9 + Math.floor(r() * 3), rot: r() * TAU, g: this.web?.g ?? 0, dew: FAR, dewLen: 1, drip: FAR, sx: 0, sy: 0, move: 6 } : null;
+    // worms: three places to come up
+    const keepW = this.worms;
+    this.worms = [];
+    for (let i = 0; i < 3; i++) {
+      const at = place(3, 20) ?? [W * (0.2 + 0.3 * i), H * 0.6];
+      const a = r() * TAU, seg: [number, number][] = [];
+      for (let k = 0; k < 12; k++) seg.push([at[0] - Math.cos(a) * k * 1.3, at[1] - Math.sin(a) * k * 1.3]);
+      this.worms.push({ seg, a, ph: r() * TAU, rank: (i + 0.2) / 3, g: keepW[i]?.g ?? 0, rip: [] });
+    }
+    // two ant trails, edge to edge, a little past each edge (they come and go out of sight)
+    this.trails = [];
+    for (let i = 0; i < 2; i++) {
+      const sideA = i === 0 ? 0 : 2;
+      const P = (side: number): [number, number] => side === 0 ? [-6, H * (0.2 + 0.6 * r())] : side === 1 ? [W + 6, H * (0.2 + 0.6 * r())] : side === 2 ? [W * (0.2 + 0.6 * r()), -6] : [W * (0.2 + 0.6 * r()), H + 6];
+      const [x0, y0] = P(sideA), [x2, y2] = P(sideA + 1);
+      const x1 = W * (0.25 + 0.5 * r()), y1 = H * (0.25 + 0.5 * r());
+      // a curve, then walked at one pixel a step
+      const raw: number[] = [];
+      for (let k = 0; k <= 400; k++) {
+        const t = k / 400, u = 1 - t;
+        raw.push(u * u * x0 + 2 * u * t * x1 + t * t * x2 + Math.sin(t * 9 + i) * 3, u * u * y0 + 2 * u * t * y1 + t * t * y2 + Math.cos(t * 7 + i) * 3);
+      }
+      const pts: number[] = [raw[0], raw[1]];
+      let lx = raw[0], ly = raw[1];
+      for (let k = 2; k < raw.length; k += 2) {
+        const d = Math.hypot(raw[k] - lx, raw[k + 1] - ly);
+        if (d >= 1) { lx = raw[k]; ly = raw[k + 1]; pts.push(lx, ly); }
+      }
+      const n = pts.length / 2, ang = new Float32Array(n);
+      for (let k = 0; k < n; k++) { const a = Math.max(0, k - 2), b = Math.min(n - 1, k + 2); ang[k] = Math.atan2(pts[b * 2 + 1] - pts[a * 2 + 1], pts[b * 2] - pts[a * 2]); }
+      this.trails.push({ pts: Float32Array.from(pts), ang, n });
+    }
+    this.rootGlow = this.ground.roots.map(() => []);
+    // the arp's fireflies keep their row
+    if (!this.flies.length) for (let i = 0; i < 8; i++) this.flies.push({ x: 0, y: 0, ph: Math.random() * TAU, blink: FAR, g: 0, vx: 0, vy: 0 });
+  }
+
+  // ---------- the beat ----------
+  private ev(e: BeatEvent, f: Frame): void {
+    const age = Math.max(0, f.now - e.t), motion = f.calm ? 0.4 : 1;
+    const layerAmt = (L: Layer) => Math.max(0.12, f.amt[L]);
+    const v = (L: Layer) => clamp(e.vel / layerAmt(L));
+    switch (e.type as EventType) {
+      case 'kick': {
+        const k = v('kick');
+        for (const m of this.mush) { m.hit = age; m.v = k * motion; }
+        this.lean = age; this.leanV = k * motion * smooth(0, 0.5, f.amt.kick);
+        // the moss pulses out from each cluster that's up
+        for (const c of this.clusters) {
+          if (!this.mush.some(m => m.cl === this.clusters.indexOf(c) && m.g > 0.4)) continue;
+          this.rings.push({ x: c.x, y: c.y, age, life: 0.5, R: 16, moss: true });
+        }
+        break;
+      }
+      case 'snare': case 'clap': case 'rim': case 'ghost': {
+        const k = v('snare') * (e.type === 'ghost' ? 0.35 : e.type === 'rim' ? 0.6 : 1);
+        for (const b of this.bugs) if (b.kind === BEETLE && b.flip > 1.6) { b.hop = age; b.hv = k * motion; }
+        if (e.type !== 'ghost' && e.type !== 'rim') this.spores(f, k);
+        break;
+      }
+      case 'hat':
+        for (const a of this.ants) { a.to += 1.6; a.f++; }
+        break;
+      case 'ohat':
+        for (const a of this.ants) { a.to += 1.6; a.f++; }
+        for (const t of this.tufts) t.sh = age - (t.x / this.W) * 0.12;   // a ripple across the grass
+        break;
+      case 'perc': {
+        if (e.idx === 1 || e.idx === 3) {
+          // woodblock, click: a pebble ticks (in turn)
+          if (this.pebbles.length) this.pebbles[(this.puff++ * 7) % this.pebbles.length].hit = age;
+        } else {
+          const cr = this.bugs.filter(b => b.kind === CRICKET && !b.jump);
+          if (cr.length) this.leap(cr[this.puff++ % cr.length], 5 + 7 * v('perc'), 0.26);
+          else if (this.pebbles.length) this.pebbles[(this.puff++ * 7) % this.pebbles.length].hit = age;
+        }
+        break;
+      }
+      case 'bass': {
+        const k = v('bass');
+        for (const w of this.worms) if (w.g > 0.05) w.rip.push({ age, v: k });
+        if (this.rootGlow.length) this.rootGlow[(e.idx >>> 0) % this.rootGlow.length].push({ age, v: k });
+        break;
+      }
+      case 'chord': {
+        this.chord = e.idx;
+        const k = v('chords');
+        for (const fl of this.flowers) { fl.age = age; fl.rel = Math.max(0.12, (e.dur ?? 0.4) * 0.55); fl.open = Math.max(fl.open, 0.3 * k); }
+        break;
+      }
+      case 'lead':
+        for (const fy of this.flyers) this.flyTo(fy, clamp(e.pitch ?? 0.5));
+        break;
+      case 'arp': {
+        const n = this.flies.filter(q => q.g > 0.3).length || 1;
+        this.flies[e.idx % n].blink = age;
+        break;
+      }
+      case 'leaf': this.dropLeaf(); break;
+      case 'gust':
+        this.gust = age;
+        if (f.amt.texture > 0.1) { this.dropLeaf(); if (Math.random() < 0.5) this.dropLeaf(); }
+        break;
+      case 'fx':
+        if (this.web && this.web.g > 0.3) { this.web.dew = age; this.web.dewLen = e.dur ?? 1; }
+        break;
+      case 'bird':
+        if (f.pal.bio < 0.5) {
+          const fromLeft = Math.random() < 0.5, y = rnd(0.1, 0.9) * this.H;
+          this.birds.push({ x: fromLeft ? -20 : this.W + 20, y, vx: (fromLeft ? 1 : -1) * this.W / 1.3, vy: rnd(-20, 20), age });
+        }
+        break;
+      case 'cricket': {
+        const cr = this.bugs.filter(b => b.kind === CRICKET);
+        if (cr.length) cr[e.idx % cr.length].chirp = age;
+        break;
+      }
+      case 'fill':
+        if (f.bugs > 0.02) this.runner();
+        break;
+      case 'build': this.section = 'build'; break;
+      case 'breakdown': this.section = 'breakdown'; break;
+      case 'groove': this.section = 'groove'; break;
+      case 'drop': {
+        this.section = 'drop';
+        this.drop = age;
+        if (!f.calm) this.flash = 0.35;
+        this.burst(f);
+        for (const b of this.bugs) if (b.kind === BEETLE) { b.hop = age; b.hv = motion; }
+        for (const fl of this.flowers) { fl.age = age; fl.rel = 0.6; }
+        for (const t of this.tufts) t.sh = age;
+        break;
+      }
+      case 'touch': {
+        const x = (e.x ?? 0.5) * this.W, y = (e.y ?? 0.5) * this.H;
+        this.rings.push({ x, y, age, life: 0.7, R: 12, moss: false });
+        for (const m of this.mush) if (Math.hypot(m.x - x, m.y - y) < 16) { m.hit = age; m.v = 0.8 * motion; }
+        for (const fl of this.flowers) if (Math.hypot(fl.x - x, fl.y - y) < 16) fl.hit = age;
+        for (const t of this.tufts) if (Math.hypot(t.x - x, t.y - y) < 18) t.sh = age;
+        break;
+      }
+      case 'poke': this.poked(e.idx, (e.x ?? 0.5) * this.W, (e.y ?? 0.5) * this.H, age, f); break;
+    }
+  }
+
+  /** A puff of spores (or dust) from near a beetle, a mushroom or the moss. */
+  private spores(f: Frame, k: number): void {
+    const beetles = this.bugs.filter(b => b.kind === BEETLE && !b.leaving);
+    const caps = this.mush.filter(m => m.g > 0.5);
+    let x: number, y: number;
+    const i = this.puff++;
+    if (beetles.length && i % 2 === 0) { const b = beetles[i % beetles.length]; x = b.x; y = b.y; }
+    else if (caps.length) { const m = caps[(i * 5) % caps.length]; x = m.x; y = m.y; }
+    else { x = rnd(0.2, 0.8) * this.W; y = rnd(0.2, 0.8) * this.H; }
+    const n = Math.round((f.calm ? 4 : 7) * (0.5 + k));
+    for (let j = 0; j < n; j++) {
+      const a = Math.random() * TAU, sp = rnd(4, 14);
+      this.motes.push({ x, y, z: 0, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: rnd(4, 9), age: 0, life: rnd(0.6, 1.3), c: f.pal.spore });
+    }
+  }
+
+  /** The drop: pollen bursts up from the flowers (or the middle). */
+  private burst(f: Frame): void {
+    const open = this.flowers.filter(fl => fl.g > 0.5);
+    const n = f.calm ? 24 : 60;
+    for (let j = 0; j < n; j++) {
+      const src = open.length ? open[j % open.length] : { x: this.W / 2, y: this.H / 2 };
+      const a = Math.random() * TAU, sp = rnd(8, f.calm ? 14 : 30);
+      this.motes.push({ x: src.x, y: src.y, z: 0, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: rnd(6, 14), age: 0, life: rnd(1.2, 2.4), c: f.pal.pollen });
+    }
+  }
+
+  private dropLeaf(): void {
+    if (this.leaves.length > 14) return;
+    this.leaves.push({ x: rnd(0.05, 0.95) * this.W, y: rnd(0.05, 0.95) * this.H, z: 1, d: Math.floor(Math.random() * 16), spin: rnd(-3, 3), kind: Math.floor(Math.random() * 3), L: rnd(2.5, 4.5), age: 0, fall: rnd(2.2, 3) });
+  }
+
+  /** A ladybug runs right across (a fill). */
+  private runner(): void {
+    if (this.bugs.filter(b => b.runner).length > 1) return;
+    const left = Math.random() < 0.5, y = rnd(0.15, 0.85) * this.H;
+    const b = this.newBug(LADY, left ? -6 : this.W + 6, y);
+    b.runner = true;
+    b.tx = left ? this.W + 10 : -10; b.ty = y + rnd(-0.2, 0.2) * this.H;
+    b.a = Math.atan2(b.ty - y, b.tx - b.x);
+    this.bugs.push(b);
+  }
+
+  private newBug(kind: number, x: number, y: number): Bug {
+    return { kind, x, y, a: Math.atan2(this.H / 2 - y, this.W / 2 - x), tx: x, ty: y, wait: 0, leaving: false, runner: false, hop: FAR, hv: 0, flip: FAR, fly: -1, chirp: FAR, jump: null };
+  }
+
+  /** A cricket jumps (`d` pixels, roughly the way it faces). */
+  private leap(b: Bug, d: number, dur: number, toward?: [number, number]): void {
+    let a = b.a + rnd(-0.7, 0.7);
+    if (toward) a = Math.atan2(toward[1] - b.y, toward[0] - b.x);
+    else {
+      // keep in the picture, and off the water
+      const nx = b.x + Math.cos(a) * d, ny = b.y + Math.sin(a) * d;
+      if (nx < 6 || ny < 6 || nx > this.W - 6 || ny > this.H - 6) a = Math.atan2(this.H / 2 - b.y, this.W / 2 - b.x) + rnd(-0.5, 0.5);
+    }
+    b.a = a;
+    b.jump = { x0: b.x, y0: b.y, x1: b.x + Math.cos(a) * d, y1: b.y + Math.sin(a) * d, age: 0, dur, h: Math.min(2, d / 6) };
+  }
+
+  private flyTo(fy: Flyer, pitch: number): void {
+    fy.rest = 0;
+    fy.land = -1;
+    if (fy.leaving) return;
+    const W = this.W;
+    let tx = fy.x + fy.dir * rnd(0.07, 0.18) * W;
+    if (tx < W * 0.08 || tx > W * 0.92) { fy.dir *= -1; tx = fy.x + fy.dir * rnd(0.07, 0.18) * W; }
+    fy.tx = clamp(tx, W * 0.05, W * 0.95);
+    fy.ty = this.H * (0.88 - 0.76 * pitch);
+    if (this.gather > 0) { fy.tx += (W / 2 - fy.tx) * 0.4 * this.gather; }
+  }
+
+  private poked(kind: number, x: number, y: number, age: number, f: Frame): void {
+    const near = <T extends { x: number; y: number }>(list: T[]) => list.reduce<T | null>((best, b) => (!best || Math.hypot(b.x - x, b.y - y) < Math.hypot(best.x - x, best.y - y) ? b : best), null);
+    if (kind === POKE.beetle) { const b = near(this.bugs.filter(q => q.kind === BEETLE)); if (b) b.flip = age; }
+    else if (kind === POKE.ladybug) { const b = near(this.bugs.filter(q => q.kind === LADY && q.fly < 0)); if (b) { b.fly = age; b.leaving = true; } }
+    else if (kind === POKE.cricket) { const b = near(this.bugs.filter(q => q.kind === CRICKET)); if (b) this.leap(b, 14, 0.34); }
+    else if (kind === POKE.ants) {
+      for (const a of this.ants) {
+        const [ax, ay] = this.antAt(a);
+        const d = Math.hypot(ax - x, ay - y);
+        if (d > 16) continue;
+        const ang = Math.atan2(ay - y, ax - x) + rnd(-0.6, 0.6), push = (16 - d) * 0.6 + 4;
+        a.scx = Math.cos(ang) * push; a.scy = Math.sin(ang) * push; a.sc = age;
+      }
+    } else if (kind === POKE.mushroom) {
+      const m = near(this.mush.filter(q => q.g > 0.4));
+      if (m) { m.hit = age; m.v = f.calm ? 0.5 : 1.4; this.spores(f, 0.8); }
+    }
+  }
+
+  // ---------- each frame ----------
+  update(f: Frame): void {
+    const dt = f.dt, a = f.amt;
+    this.time += dt;
+    for (const e of f.events) this.ev(e, f);
+    const k = (tc: number) => 1 - Math.exp(-dt / tc);
+    const first = !this.settled;
+    this.settled = true;
+    const grow = (g: number, to: number, rate: number) => (first ? to : g + clamp(to - g, -rate * dt, rate * dt));
+
+    // the light and the bugs' mood follow the section
+    const sec = this.section;
+    const lightTo = sec === 'build' ? 1.45 : sec === 'drop' ? 1.12 : sec === 'breakdown' ? 0.62 : 1;
+    this.light += (lightTo - this.light) * k(sec === 'build' ? 3 : 0.8);
+    this.lift += ((sec === 'build' ? 0.05 : sec === 'breakdown' ? -0.07 : 0) - this.lift) * k(1.2);
+    this.gather += ((sec === 'build' ? 1 : sec === 'breakdown' ? -1 : 0) - this.gather) * k(1.5);
+    this.slow += ((sec === 'breakdown' ? 0.45 : 1) - this.slow) * k(1);
+    this.flash *= Math.exp(-dt / 0.35);
+    // moss spreads as the beat fills out
+    const mossTo = Math.min(0.78, 0.8 * (0.15 * a.texture + 0.25 * a.chords + 0.3 * a.kick + 0.15 * a.bass + 0.05 * (a.hats + a.perc) + 0.12 * a.snare));
+    this.moss = first ? mossTo : this.moss + (mossTo - this.moss) * k(2.5);
+
+    // ages
+    this.lean += dt; this.drop += dt; this.gust += dt;
+    for (const m of this.mush) { m.hit += dt; m.g = grow(m.g, m.rank < a.kick ? 1 : 0, 0.35); }
+    for (const fl of this.flowers) {
+      fl.age += dt; fl.hit += dt;
+      fl.g = grow(fl.g, fl.rank < a.chords ? 1 : 0, 0.3);
+      const to = 0.5 + 0.5 * Math.max(hitEnv(fl.age, fl.rel, 0.1), 0.6 * hitEnv(fl.hit, 0.4, 0.06));
+      fl.open += (to - fl.open) * k(to > fl.open ? 0.05 : 0.18);
+      const want = f.pal.flower[(this.chord + fl.hue) % f.pal.flower.length];
+      fl.col = first ? want : mix(fl.col, want, k(0.25));
+    }
+    const fernWant = a.texture * (0.35 + 0.65 * f.I) + 0.3 * a.bass;
+    for (const fe of this.ferns) fe.g = grow(fe.g, fe.rank < fernWant ? 1 : 0, 0.22);
+    const grassWant = Math.max(a.hats, a.texture * 0.4, a.perc * 0.6);
+    for (const t of this.tufts) { t.sh += dt; t.g = grow(t.g, t.rank < grassWant ? 1 : 0, 0.5); }
+    for (const pb of this.pebbles) pb.hit += dt;
+    for (const rg of this.rootGlow) { for (const q of rg) q.age += dt; while (rg.length && rg[0].age > 1.2) rg.shift(); }
+    if (this.web) {
+      const w = this.web;
+      w.g = grow(w.g, a.texture > 0.18 ? 1 : 0, 0.25);
+      w.dew += dt;
+      if (w.dew > w.dewLen && w.dew - dt <= w.dewLen) w.drip = 0;   // the swell lands: a drop falls
+      w.drip += dt;
+      // the spider waits; now and then it moves a little
+      w.move -= dt * this.slow;
+      if (w.move < 0) { w.move = rnd(5, 12); const ang = Math.random() * TAU, d = Math.random() < 0.5 ? 0 : rnd(2, w.R * 0.6); w.sx = Math.cos(ang) * d; w.sy = Math.sin(ang) * d; }
+    }
+
+    this.updateWorms(f, first);
+    this.updateAnts(f, first);
+    this.updateBugs(f, first);
+    this.updateFlyers(f, first);
+    this.updateFireflies(f, first);
+
+    // leaves, specks, rings, birds
+    for (const l of this.leaves) {
+      l.age += dt;
+      l.z = Math.max(0, 1 - l.age / l.fall);
+      if (l.z > 0) l.d = (l.d + l.spin * dt * 2 + 16) % 16;
+    }
+    this.leaves = this.leaves.filter(l => l.age < l.fall + 9);
+    for (const m of this.motes) {
+      m.age += dt;
+      m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
+      m.vx *= Math.exp(-dt * 1.6); m.vy *= Math.exp(-dt * 1.6); m.vz -= 9 * dt;
+      if (m.z < 0) { m.z = 0; m.vz = 0; }
+    }
+    this.motes = this.motes.filter(m => m.age < m.life);
+    if (this.motes.length > 400) this.motes.splice(0, this.motes.length - 400);
+    const dustWant = Math.round(46 * smooth(0.78, 1, f.I) * Math.max(a.chords, a.lead) * (f.calm ? 0.5 : 1));
+    while (this.dust.length < dustWant) this.dust.push({ x: rnd(0, this.W), y: rnd(0, this.H), z: rnd(0, 1), vx: rnd(-3, 3), vy: rnd(-3, 3), vz: 0, age: first ? 1 : 0, life: rnd(6, 14), c: f.pal.pollen });
+    for (const d of this.dust) {
+      d.age += dt;
+      d.vx += Math.sin(this.time * 0.7 + d.life) * dt * 2; d.vy += Math.cos(this.time * 0.6 + d.life * 1.3) * dt * 2;
+      d.x += d.vx * dt * this.slow; d.y += d.vy * dt * this.slow;
+      if (d.x < -2) d.x += this.W + 4; else if (d.x > this.W + 2) d.x -= this.W + 4;
+      if (d.y < -2) d.y += this.H + 4; else if (d.y > this.H + 2) d.y -= this.H + 4;
+      if (d.age > d.life) { d.age = 0; d.x = rnd(0, this.W); d.y = rnd(0, this.H); }
+    }
+    if (this.dust.length > dustWant) {
+      // the ones over the count fade out rather than vanish
+      for (let i = dustWant; i < this.dust.length; i++) if (this.dust[i].age < this.dust[i].life - 1) this.dust[i].age = this.dust[i].life - 1;
+      this.dust = this.dust.filter((d, i) => i < dustWant || d.age < d.life);
+    }
+    for (const r of this.rings) r.age += dt;
+    this.rings = this.rings.filter(r => r.age < r.life);
+    for (const b of this.birds) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; }
+    this.birds = this.birds.filter(b => b.x > -40 && b.x < this.W + 40 && b.age < 4);
+  }
+
+  private updateWorms(f: Frame, first: boolean): void {
+    const dt = f.dt;
+    const want = f.amt.bass;
+    for (const w of this.worms) {
+      const to = w.rank < want ? 1 : 0;
+      w.g = first ? to : w.g + clamp(to - w.g, -0.4 * dt, 0.3 * dt);
+      for (const r of w.rip) r.age += dt;
+      w.rip = w.rip.filter(r => r.age < 0.9);
+      if (w.g <= 0) continue;
+      // it crawls, slowly, wiggling; a bass note gives it a push
+      const push = w.rip.reduce((s, r) => s + hitEnv(r.age, 0.15) * r.v, 0);
+      const sp = (1.2 + 5 * push) * this.slow;
+      w.ph += dt;
+      w.a += Math.sin(w.ph * 1.3) * 0.9 * dt;
+      const [hx, hy] = w.seg[0];
+      const m = 14;
+      if (hx < m || hy < m || hx > this.W - m || hy > this.H - m) {
+        const toC = Math.atan2(this.H / 2 - hy, this.W / 2 - hx);
+        let d = toC - w.a; d = Math.atan2(Math.sin(d), Math.cos(d));
+        w.a += d * Math.min(1, dt * 1.5);
+      }
+      w.seg[0] = [hx + Math.cos(w.a) * sp * dt, hy + Math.sin(w.a) * sp * dt];
+      for (let i = 1; i < w.seg.length; i++) {
+        const [px, py] = w.seg[i - 1], [qx, qy] = w.seg[i];
+        const d = Math.hypot(qx - px, qy - py) || 1;
+        w.seg[i] = [px + ((qx - px) / d) * 1.25, py + ((qy - py) / d) * 1.25];
+      }
+    }
+  }
+
+  private antAt(a: Ant): [number, number, number] {
+    const t = this.trails[a.tr], i = clamp(Math.floor(a.s), 0, t.n - 1);
+    const ang = t.ang[i];
+    const sc = a.sc < 0.25 ? Math.sin((a.sc / 0.25) * (Math.PI / 2)) : Math.max(0, 1 - (a.sc - 0.25) / 1.6) ** 2;
+    return [t.pts[i * 2] - Math.sin(ang) * a.side + a.scx * sc, t.pts[i * 2 + 1] + Math.cos(ang) * a.side + a.scy * sc, ang];
+  }
+
+  private updateAnts(f: Frame, first: boolean): void {
+    const dt = f.dt;
+    if (!this.trails.length) return;
+    const per = Math.round(15 * f.amt.hats * f.bugs * 1.6 * Math.sqrt(this.area));
+    for (let tr = 0; tr < this.trails.length; tr++) {
+      const t = this.trails[tr];
+      const mine = this.ants.filter(q => q.tr === tr);
+      if (first && mine.length < per) {
+        for (let i = mine.length; i < per; i++) this.ants.push({ tr, s: t.n * ((i + 0.5) / per), to: 0, side: rnd(-0.7, 0.7), f: i, scx: 0, scy: 0, sc: FAR });
+        for (const q of this.ants) q.to = q.s;
+        continue;
+      }
+      const surplus = mine.length - per;
+      // a new ant comes in at the start, once there's room behind the last
+      if (surplus < 0 && !mine.some(q => q.s < 5)) this.ants.push({ tr, s: 0, to: 0, side: rnd(-0.7, 0.7), f: 0, scx: 0, scy: 0, sc: FAR });
+      for (const q of mine) {
+        if (surplus > 0) q.to += 6 * dt;                 // too many: they walk on and off by themselves
+        q.s += (q.to - q.s) * (1 - Math.exp(-dt / 0.035));
+        q.sc += dt;
+      }
+    }
+    // at the end of the trail: round again (out of sight), or gone if there are too many
+    const counts = this.trails.map((_, tr) => this.ants.filter(q => q.tr === tr).length);
+    this.ants = this.ants.filter(q => {
+      const t = this.trails[q.tr];
+      if (q.s < t.n - 1) return true;
+      if (counts[q.tr] > per) { counts[q.tr]--; return false; }
+      q.s -= t.n - 1; q.to -= t.n - 1;
+      return true;
+    });
+  }
+
+  private updateBugs(f: Frame, first: boolean): void {
+    const dt = f.dt, { W, H } = this, A = this.area, bk = f.bugs * 1.6;
+    const want = [
+      Math.round(3.4 * f.amt.snare * bk * A),
+      Math.round(2.2 * f.amt.snare * bk * A),
+      Math.round(4.2 * f.amt.perc * bk * A),
+    ];
+    const edge = (): [number, number] => {
+      const s = Math.floor(Math.random() * 4);
+      return s === 0 ? [-5, rnd(0.1, 0.9) * H] : s === 1 ? [W + 5, rnd(0.1, 0.9) * H] : s === 2 ? [rnd(0.1, 0.9) * W, -5] : [rnd(0.1, 0.9) * W, H + 5];
+    };
+    const inside = (): [number, number] => {
+      let x = rnd(0.08, 0.92) * W, y = rnd(0.08, 0.92) * H;
+      const g = this.gather;
+      if (g > 0) { x += (W / 2 - x) * 0.6 * g; y += (H / 2 - y) * 0.6 * g; }
+      else if (g < 0) { const ax = x - W / 2, ay = y - H / 2, d = Math.hypot(ax, ay) || 1; x = clamp(x + (ax / d) * 30 * -g, 6, W - 6); y = clamp(y + (ay / d) * 30 * -g, 6, H - 6); }
+      for (const q of this.ground.puddles) if (((x - q.x) / (q.rx + 3)) ** 2 + ((y - q.y) / (q.ry + 3)) ** 2 < 1) { y = q.y + (y > q.y ? 1 : -1) * (q.ry + 5); }
+      return [clamp(x, 4, W - 4), clamp(y, 4, H - 4)];
+    };
+    for (let kind = 0; kind < 3; kind++) {
+      const here = this.bugs.filter(b => b.kind === kind && !b.leaving && !b.runner);
+      if (here.length < want[kind]) {
+        if (first) for (let i = here.length; i < want[kind]; i++) { const [x, y] = inside(); const b = this.newBug(kind, x, y); b.a = Math.random() * TAU; b.wait = rnd(0, 2); this.bugs.push(b); }
+        else if (Math.random() < dt * 1.2) {
+          // walk (or jump) in from an edge
+          const [x, y] = edge(), b = this.newBug(kind, x, y);
+          const [tx, ty] = inside();
+          b.tx = tx; b.ty = ty; b.a = Math.atan2(ty - y, tx - x);
+          this.bugs.push(b);
+          if (kind === CRICKET) this.leap(b, 12, 0.3, [tx, ty]);
+        }
+      } else if (here.length > want[kind]) {
+        // the newest leave first, by the nearest edge
+        const b = here[here.length - 1];
+        b.leaving = true;
+        const ex = b.x < W / 2 ? -12 : W + 12, ey = b.y < H / 2 ? -12 : H + 12;
+        if (Math.abs(ex - b.x) < Math.abs(ey - b.y)) { b.tx = ex; b.ty = b.y; } else { b.tx = b.x; b.ty = ey; }
+        b.wait = 0;
+      }
+    }
+    for (const b of this.bugs) {
+      b.hop += dt; b.flip += dt; b.chirp += dt;
+      if (b.fly >= 0) {
+        // a ladybug flying off: up toward us, faster and faster
+        b.fly += dt;
+        const sp = 20 + 90 * b.fly;
+        b.x += Math.cos(b.a) * sp * dt; b.y += Math.sin(b.a) * sp * dt;
+        continue;
+      }
+      if (b.jump) {
+        const j = b.jump;
+        j.age += dt;
+        const u = clamp(j.age / j.dur), e = u * u * (3 - 2 * u);
+        b.x = j.x0 + (j.x1 - j.x0) * e; b.y = j.y0 + (j.y1 - j.y0) * e;
+        if (u >= 1) b.jump = null;
+        continue;
+      }
+      if (b.flip < 1.6) continue;   // on its back, legs going
+      if (b.wait > 0) { b.wait -= dt * this.slow; continue; }
+      const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy);
+      const speed = (b.runner ? W / 1.5 : b.kind === BEETLE ? 2.6 : b.kind === LADY ? 11 : 0) * (b.runner ? 1 : this.slow);
+      if (b.kind === CRICKET) {
+        // crickets don't walk: they jump (in, out, or now and then)
+        if (b.leaving && Math.random() < dt * 2.5) this.leap(b, 14, 0.3, [b.tx, b.ty]);
+        else if (!b.leaving && Math.random() < dt * 0.05 * this.slow) this.leap(b, 6, 0.25);
+        continue;
+      }
+      if (d < 1.5) {
+        if (b.leaving || b.runner) continue;
+        [b.tx, b.ty] = b.kind === LADY ? [clamp(b.x + rnd(-24, 24), 4, W - 4), clamp(b.y + rnd(-24, 24), 4, H - 4)] : inside();
+        b.wait = b.kind === BEETLE ? rnd(1, 4) : rnd(0.3, 1.3);
+        continue;
+      }
+      let turn = Math.atan2(dy, dx) - b.a;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      const maxTurn = (b.kind === LADY ? 5 : 1.4) * dt;
+      b.a += clamp(turn, -maxTurn, maxTurn);
+      const go = Math.min(d, speed * dt) * (Math.abs(turn) > 1.2 && !b.runner ? 0.3 : 1);
+      b.x += Math.cos(b.a) * go; b.y += Math.sin(b.a) * go;
+    }
+    this.bugs = this.bugs.filter(b => b.x > -20 && b.y > -20 && b.x < W + 20 && b.y < H + 20 && !(b.fly > 2.5));
+  }
+
+  private updateFlyers(f: Frame, first: boolean): void {
+    const dt = f.dt, { W, H } = this;
+    const wantDragon = f.lead === 'square';
+    const want = f.amt.lead > 0.05 && f.bugs > 0.02;
+    for (const fy of this.flyers) if (!want || fy.dragon !== wantDragon) {
+      if (!fy.leaving) { fy.leaving = true; fy.land = -1; fy.tx = fy.x < W / 2 ? -30 : W + 30; fy.ty = fy.y - H * 0.3; }
+    }
+    if (want && !this.flyers.some(q => !q.leaving)) {
+      const left = Math.random() < 0.5;
+      const x = first ? W * 0.4 : left ? -10 : W + 10, y = first ? H * 0.4 : rnd(0.2, 0.6) * H;
+      this.flyers.push({ dragon: wantDragon, x, y, vx: 0, vy: 0, tx: W * rnd(0.3, 0.7), ty: H * rnd(0.3, 0.6), z: 1, ph: 0, rest: 0, land: -1, dir: left ? 1 : -1, leaving: false, trail: [], lay: 0 });
+    }
+    for (const fy of this.flyers) {
+      fy.rest += dt;
+      // resting (no tune for a while): it lands on an open flower
+      if (!fy.leaving && fy.land < 0 && fy.rest > f.beat * 6) {
+        let best = -1, bd = 1e9;
+        this.flowers.forEach((fl, i) => { if (fl.g > 0.6) { const d = Math.hypot(fl.x - fy.x, fl.y - fy.y); if (d < bd) { bd = d; best = i; } } });
+        if (best >= 0) { fy.land = best; fy.tx = this.flowers[best].x; fy.ty = this.flowers[best].y - 1; }
+        else fy.rest = 0;
+      }
+      if (fy.land >= 0 && this.flowers[fy.land]?.g < 0.4) { fy.land = -1; fy.rest = 0; }
+      const landed = fy.land >= 0 && Math.hypot(fy.tx - fy.x, fy.ty - fy.y) < 1.5;
+      fy.z += ((landed ? 0.12 : 1) - fy.z) * (1 - Math.exp(-dt / 0.25));
+      // a soft spring toward where it's going (the dragonfly's is quick and stiff)
+      const K = fy.dragon ? 60 : 7, C = fy.dragon ? 14 : 4.2;
+      const flutter = fy.dragon ? 0 : (1 - (landed ? 1 : 0)) * 14;
+      fy.vx += ((fy.tx - fy.x) * K - fy.vx * C + Math.sin(this.time * 7.3 + fy.dir) * flutter) * dt;
+      fy.vy += ((fy.ty - fy.y) * K - fy.vy * C + Math.cos(this.time * 5.9) * flutter) * dt;
+      fy.x += fy.vx * dt * (fy.dragon ? 1 : this.slow * 0.5 + 0.5);
+      fy.y += fy.vy * dt * (fy.dragon ? 1 : this.slow * 0.5 + 0.5);
+      if (landed) { fy.vx *= 0.8; fy.vy *= 0.8; }
+      fy.ph += dt * (landed ? 1.2 : fy.dragon ? 30 : 11);
+      // its path, a dotted line that fades
+      fy.lay += dt;
+      if (!landed && fy.lay > 0.04) { fy.lay = 0; fy.trail.push(fy.x, fy.y, 0); }
+      for (let i = 2; i < fy.trail.length; i += 3) fy.trail[i] += dt;
+      while (fy.trail.length && fy.trail[2] > 1.6) fy.trail.splice(0, 3);
+    }
+    this.flyers = this.flyers.filter(fy => !(fy.leaving && (fy.x < -25 || fy.x > W + 25 || fy.y < -25)));
+  }
+
+  private updateFireflies(f: Frame, first: boolean): void {
+    const dt = f.dt, { W, H } = this, t = this.time;
+    const n = Math.round(8 * Math.min(1, f.amt.arp * 1.3));
+    this.flies.forEach((q, i) => {
+      q.blink += dt;
+      const to = i < n ? 1 : 0;
+      q.g = first ? to : q.g + clamp(to - q.g, -0.5 * dt, 0.7 * dt);
+      // a loose row across the middle, drifting; a build draws it together
+      const g = this.gather;
+      let ax = W * (0.12 + 0.76 * (i / 7)), ay = H * (0.48 + 0.2 * Math.sin(i * 0.85 + t * 0.07));
+      if (g > 0) { ax += (W / 2 - ax) * 0.45 * g; ay += (H / 2 - ay) * 0.45 * g; }
+      else if (g < 0) { ax += (ax - W / 2) * 0.2 * -g; ay += (ay - H / 2) * 0.4 * -g; }
+      const tx = ax + Math.sin(t * 0.5 + q.ph) * 7, ty = ay + Math.cos(t * 0.43 + q.ph * 1.3) * 6;
+      if (first || q.g <= 0.01) { q.x = tx; q.y = ty; } else { q.x += (tx - q.x) * (1 - Math.exp(-dt / 0.8)); q.y += (ty - q.y) * (1 - Math.exp(-dt / 0.8)); }
+    });
+    // fireflies in the air: at night with the forest's sounds, and at Swarm
+    const airWant = Math.round(16 * Math.max(smooth(0.8, 1, f.I) * Math.max(f.amt.arp, f.amt.texture) * 0.8, f.pal.bio * f.amt.texture * 0.7) * Math.min(1, f.bugs * 1.6));
+    while (this.air.length < airWant) this.air.push({ x: rnd(0, W), y: rnd(0, H), ph: Math.random() * TAU, blink: rnd(0, 3), g: first ? 1 : 0, vx: rnd(-4, 4), vy: rnd(-4, 4) });
+    this.air.forEach((q, i) => {
+      q.blink += dt;
+      if (q.blink > 2.5 && Math.random() < dt * 0.5) q.blink = 0;
+      q.g = clamp(q.g + (i < airWant ? 0.4 : -0.4) * dt);
+      q.vx += Math.sin(t * 0.8 + q.ph) * dt * 4; q.vy += Math.cos(t * 0.7 + q.ph * 1.7) * dt * 4;
+      q.vx *= Math.exp(-dt * 0.4); q.vy *= Math.exp(-dt * 0.4);
+      q.x += q.vx * dt * this.slow; q.y += q.vy * dt * this.slow;
+      if (q.x < -4) q.x += W + 8; else if (q.x > W + 4) q.x -= W + 8;
+      if (q.y < -4) q.y += H + 8; else if (q.y > H + 4) q.y -= H + 8;
+    });
+    this.air = this.air.filter((q, i) => i < airWant || q.g > 0);
+  }
+
+  // ---------- drawing ----------
+  render(f: Frame): void {
+    const { p } = this, pal = f.pal, t = this.time, motion = f.calm ? 0.4 : 1;
+    const gustE = this.gust < 3.5 ? Math.sin((Math.PI * this.gust) / 3.5) : 0;
+    // the canopy sways (and a gust pushes it)
+    const ox = t * 0.5 + Math.sin(t * 0.13) * 6 * motion + gustE * 6 * motion, oy = t * 0.2 + Math.cos(t * 0.11) * 5 * motion;
+    this.ground.render(this.px, pal, this.moss, this.light + this.flash, ox, oy, t, this.lift);
+
+    // the roots glow along their length with each bass note
+    const glowC = mix(pal.glow, pal.light, 0.4 * (1 - pal.bio));
+    this.ground.roots.forEach((rt, ri) => {
+      const list = this.rootGlow[ri];
+      if (!list?.length) return;
+      let base = 0;
+      for (const q of list) base = Math.max(base, hitEnv(q.age, 0.35) * q.v);
+      for (let i = 0; i < rt.pts.length; i++) {
+        let a = base * 0.22;
+        for (const q of list) { const head = (q.age / 0.7) * rt.pts.length, d = head - i; if (d >= 0 && d < 10) a += (1 - d / 10) * 0.6 * q.v * Math.exp(-q.age / 0.9); }
+        if (a > 0.02) p.blend(rt.pts[i][0], rt.pts[i][1], glowC, a * (0.6 + 0.4 * pal.bio));
+      }
+    });
+
+    // the moss's pulse: a ring running out from each cluster, lighting the moss it crosses
+    const mossLit = pal.moss[pal.moss.length - 1];
+    for (const r of this.rings) {
+      if (!r.moss) continue;
+      const u = r.age / r.life, R = 2 + r.R * Math.sqrt(u), a = (1 - u) * 0.6 * motion + 0.1;
+      const n = Math.ceil(R * 6.3);
+      for (let i = 0; i < n; i++) {
+        const x = r.x + Math.cos((i / n) * TAU) * R, y = r.y + Math.sin((i / n) * TAU) * R;
+        if (this.ground.isMoss(x, y, this.moss)) p.blend(x, y, mossLit, a);
+      }
+    }
+
+    // pebbles (they tick with the perc)
+    const st = pal.stone;
+    const pc = [pack(st[1]), pack(st[2]), pack(st[3])];
+    for (const pb of this.pebbles) {
+      const h = hitEnv(pb.hit, 0.12) * motion;
+      const y = pb.y - (h > 0.5 ? 1 : 0);
+      if (h > 0.05) p.tint(pb.x + 1, pb.y + 1, -0.3);
+      p.put(pb.x, y, pc[1]);
+      if (pb.s > 1) { p.put(pb.x + 1, y, pc[0]); p.put(pb.x, y + 1, pc[0]); p.put(pb.x + 1, y + 1, pc[0]); }
+      if (h > 0.05) p.blend(pb.x, y, pal.light, h);
+      else if (pb.s > 1) p.put(pb.x, y, pc[2]);
+    }
+
+    this.drawWorms(f);
+    this.drawGrass(f, gustE);
+    this.drawAnts(f);
+    this.drawBugs(f, false);
+    this.drawFlowers(f);
+    this.drawFerns(f, gustE);
+    this.drawMushrooms(f);
+    this.drawWeb(f);
+    this.drawBugs(f, true);   // what's off the ground (a ladybug flying, a cricket mid-jump)
+
+    // leaves coming down: big and high first (their shadow far off), then lying on the ground
+    for (const l of this.leaves) {
+      const sw = Math.sin(l.age * 2.3) * 4 * l.z * motion;
+      const s = S.leaf(l.d, l.L * (1 + 0.8 * l.z)), ink = S.leafInk(pal, l.kind);
+      const fade = l.age > l.fall + 6 ? 1 - (l.age - l.fall - 6) / 3 : 1;
+      if (l.z > 0.02) S.shadowOf(p, s, l.x, l.y, 1 + l.z * 12, 0.22 * (1 - l.z * 0.5));
+      S.put(p, s, l.x + sw - l.z * 3, l.y - l.z * 4, ink, Math.min(1, fade) * Math.min(1, l.age * 3));
+    }
+
+    this.drawFlyers(f);
+    this.drawFireflies(f);
+
+    // specks in the air: spores, pollen
+    for (const m of this.motes) {
+      const a = (1 - m.age / m.life) * 0.9;
+      if (m.z > 1) p.tint(m.x + m.z * 0.6, m.y + m.z * 0.5, -0.12 * a);
+      p.blend(m.x - m.z * 0.2, m.y - m.z * 0.4, m.c, a);
+      if (pal.bio > 0.3) p.glow(m.x, m.y - m.z * 0.4, 2.5, m.c, a * pal.bio * 0.3);
+    }
+    for (const d of this.dust) {
+      const a = Math.min(1, d.age, d.life - d.age) * 0.65;
+      if (a > 0) p.blend(d.x, d.y, pal.pollen, a * (0.6 + 0.4 * Math.sin(this.time * 2 + d.life)));
+    }
+    // taps: a ring
+    for (const r of this.rings) {
+      if (r.moss) continue;
+      const u = r.age / r.life, R = 1 + r.R * Math.sqrt(u), a = (1 - u) * 0.7;
+      const n = Math.ceil(R * 6.3);
+      for (let i = 0; i < n; i++) p.blend(r.x + Math.cos((i / n) * TAU) * R, r.y + Math.sin((i / n) * TAU) * R, pal.light, a);
+    }
+    // a bird's shadow, flying over
+    for (const b of this.birds) {
+      const flap = Math.sin(b.age * 14) * 0.5 + 0.5;
+      p.shadow(b.x, b.y, 2.5, 1.6, 0.16);
+      for (let i = 1; i <= 6; i++) for (const sd of [-1, 1]) p.tint(b.x - i * 0.6 * Math.sign(b.vx), b.y + sd * i * (0.5 + 0.6 * flap), -0.16);
+    }
+  }
+
+  private drawWorms(f: Frame): void {
+    const { p } = this, pal = f.pal;
+    const c0 = pack(pal.worm[0]), c1 = pack(pal.worm[1]), hole = pack(pal.soil[0]);
+    for (const w of this.worms) {
+      if (w.g <= 0.02) continue;
+      const n = w.seg.length, vis = Math.max(1, Math.round(n * w.g));
+      for (let i = 0; i < vis; i++) {
+        const [x, y] = w.seg[i];
+        let bulge = 0;
+        for (const r of w.rip) { const pos = (r.age / 0.45) * n; bulge += r.v * Math.exp(-((i - pos) ** 2) / 3) * (1 - r.age / 0.9); }
+        p.put(x, y, i === 0 ? c0 : (i + Math.round(w.ph * 3)) % 4 === 0 ? c0 : c1);
+        if (bulge > 0.35) {
+          const [qx, qy] = w.seg[Math.min(n - 1, i + 1)], ang = Math.atan2(y - qy, x - qx);
+          p.put(x - Math.sin(ang), y + Math.cos(ang), c1);
+          p.blend(x, y, pal.light, Math.min(0.5, bulge * 0.4));
+        }
+      }
+      if (vis < n) { const [x, y] = w.seg[vis]; p.put(x, y, hole); }
+    }
+  }
+
+  private drawGrass(f: Frame, gustE: number): void {
+    const { p } = this, pal = f.pal, motion = f.calm ? 0.4 : 1;
+    const lean = springEnv(this.lean) * this.leanV;
+    const lx = 0.8 * lean * 1.6, ly = 0.6 * lean * 1.6;
+    const g0 = pack(pal.grass[0]), g1 = pack(pal.grass[1]), g2 = pack(pal.grass[2]);
+    for (const t of this.tufts) {
+      if (t.g <= 0.02) continue;
+      const sh = hitEnv(t.sh, 0.25, 0.03);
+      const sway = Math.sin(this.time * 1.1 + t.x * 0.1) * 0.5 * motion + gustE * 1.6 * motion;
+      for (const b of t.blades) {
+        const L = b.L * t.g;
+        const tx = t.x + Math.cos(b.a) * L + (lx + sway) * (L / 6), ty = t.y + Math.sin(b.a) * L + ly * (L / 6);
+        const n = Math.max(1, Math.round(L));
+        for (let i = 1; i <= n; i++) { const u = i / n; p.tint(t.x + (tx - t.x) * u + 1, t.y + (ty - t.y) * u + 1, -0.25); }
+        for (let i = 0; i <= n; i++) {
+          const u = i / n, x = t.x + (tx - t.x) * u, y = t.y + (ty - t.y) * u;
+          p.put(x, y, u < 0.3 ? g0 : u < 0.75 ? g1 : g2);
+        }
+        if (sh > 0.03) p.blend(tx, ty, pal.light, sh * 0.9);
+      }
+    }
+  }
+
+  private drawAnts(f: Frame): void {
+    const ink = S.antInk(f.pal);
+    for (const a of this.ants) {
+      const [x, y, ang] = this.antAt(a);
+      const sc = a.sc < 2 ? a.sc : FAR;
+      const d = S.dir16(sc < 1.8 && (a.scx || a.scy) ? Math.atan2(a.scy, a.scx) : ang);
+      S.put(this.p, S.ant(d, a.f), x, y, ink);
+    }
+  }
+
+  private drawBugs(f: Frame, aloft: boolean): void {
+    const { p } = this, pal = f.pal;
+    const inks = [S.beetleInk(pal), S.ladyInk(pal), S.cricketInk(pal)];
+    for (const b of this.bugs) {
+      const up = b.fly >= 0 || !!b.jump;
+      if (up !== aloft) continue;
+      const d = S.dir16(b.a);
+      if (b.kind === BEETLE) {
+        const flipped = b.flip < 1.6;
+        const hop = hitEnv(b.hop, 0.16, 0.04) * b.hv;
+        const s = S.beetle(d, flipped, Math.floor(this.time * 10), hop > 0.5 ? 2 : hop > 0.2 ? 1 : 0);
+        S.shadowOf(p, s, b.x, b.y, 1 + hop * 3, 0.3);
+        S.put(p, s, b.x, b.y - hop * 1.5, inks[0]);
+      } else if (b.kind === LADY) {
+        const z = b.fly >= 0 ? Math.min(2, Math.floor(b.fly * 3)) : 0;
+        const s = S.ladybug(d, b.fly >= 0 && b.fly > 0.08, z);
+        S.shadowOf(p, s, b.x, b.y, 1 + (b.fly >= 0 ? b.fly * 14 : 0), 0.28);
+        S.put(p, s, b.x, b.y, inks[1], b.fly > 1.6 ? Math.max(0, 1 - (b.fly - 1.6)) : 1);
+      } else {
+        let h = 0;
+        if (b.jump) { const u = clamp(b.jump.age / b.jump.dur); h = Math.sin(Math.PI * u) * b.jump.h; }
+        const ch = b.chirp < 0.25 ? (Math.floor(b.chirp * 40) & 1) : 0;
+        const s = S.cricket(d, !!b.jump, h > 1.2 ? 2 : h > 0.5 ? 1 : 0);
+        S.shadowOf(p, s, b.x, b.y, 1 + h * 2.5, 0.28);
+        S.put(p, s, b.x + ch, b.y - h * 1.5, inks[2]);
+      }
+    }
+  }
+
+  private drawFlowers(f: Frame): void {
+    const { p } = this, pal = f.pal;
+    const lean = springEnv(this.lean) * this.leanV;
+    const leafC = pack(pal.grass[1]), leafD = pack(pal.grass[0]);
+    for (const fl of this.flowers) {
+      if (fl.g <= 0.02) continue;
+      // its leaves first, then the flower
+      for (let i = 0; i < 3; i++) {
+        const a = fl.rot + i * 2.1, L = 2 + fl.g * 2;
+        for (let k = 1; k <= L; k++) p.put(fl.x + Math.cos(a) * k, fl.y + Math.sin(a) * k, k === 1 ? leafD : leafC);
+      }
+      const x = fl.x + lean * 0.8, y = fl.y + lean * 0.6;
+      const s = fl.g < 0.45 ? S.flower(fl.n, 0, fl.rot, 0.4 + fl.g * 2.2) : S.flower(fl.n, fl.L * fl.open * Math.min(1, (fl.g - 0.45) * 2.4), fl.rot, 1.5);
+      S.shadowOf(p, s, x, y, 1.2, 0.22);
+      S.put(p, s, x, y, S.flowerInk(pal, fl.col));
+      if (pal.bio > 0.3) p.glow(x, y, 4, fl.col, 0.18 * pal.bio * fl.open);
+    }
+  }
+
+  private drawFerns(f: Frame, gustE: number): void {
+    const { p } = this, pal = f.pal, motion = f.calm ? 0.4 : 1;
+    const lean = springEnv(this.lean) * this.leanV;
+    const c0 = pack(pal.fern[0]), c1 = pack(pal.fern[1]), c2 = pack(pal.fern[2]);
+    for (const fe of this.ferns) {
+      if (fe.g <= 0.02) continue;
+      const sway = (Math.sin(this.time * 0.6 + fe.ph) * 0.05 + gustE * 0.22 * Math.sin(this.time * 3.2 + fe.ph)) * motion;
+      for (const fr of fe.fronds) {
+        // the frond uncurls as the fern grows: its tip is a curl until it's fully open
+        const L = fr.L * (0.25 + 0.75 * fe.g);
+        const curl = (1 - fe.g) * 3.2;
+        let a = fr.a + sway, x = fe.x, y = fe.y;
+        const n = Math.round(L);
+        for (let i = 0; i < n; i++) {
+          const u = i / n;
+          a += fr.bend + (u > 0.55 ? curl * (u - 0.55) * 0.9 : 0);
+          const sh = (lean * 0.9 + gustE * 0.4 * motion) * u;
+          x += Math.cos(a); y += Math.sin(a);
+          const X = x + sh, Y = y + sh * 0.7;
+          p.tint(X + 2, Y + 2, -0.28);
+          p.put(X, Y, c1);
+          // leaflets on both sides, shorter toward the tip
+          const w = Math.round((1 - u) * 3.2 * Math.min(1, fe.g * 1.4));
+          if (w > 0 && i % 2 === 0 && i > 0) {
+            const nx = -Math.sin(a), ny = Math.cos(a);
+            for (let k = 1; k <= w; k++) {
+              const ex = Math.cos(a) * k * 0.4, ey = Math.sin(a) * k * 0.4;
+              p.tint(X + nx * k + ex + 2, Y + ny * k + ey + 2, -0.22);
+              p.tint(X - nx * k + ex + 2, Y - ny * k + ey + 2, -0.22);
+              p.put(X + nx * k + ex, Y + ny * k + ey, c2);
+              p.put(X - nx * k + ex, Y - ny * k + ey, k === w ? c1 : c2);
+            }
+          }
+        }
+      }
+      p.put(fe.x, fe.y, c0);
+    }
+  }
+
+  private drawMushrooms(f: Frame): void {
+    const { p } = this, pal = f.pal;
+    const drop = hitEnv(this.drop, 0.3, 0.03) * (f.calm ? 0.4 : 1);
+    for (const m of this.mush) {
+      if (m.g <= 0.02) continue;
+      const b = Math.min(1.4, hitEnv(m.hit, 0.18, 0.025) * m.v + drop);
+      const R = m.R * (0.25 + 0.75 * m.g) * (1 + 0.2 * b);
+      const s = S.cap(m.kind, R);
+      if (pal.bio > 0.25) p.glow(m.x, m.y, R * 2.6 + 2, pal.glow, pal.bio * (0.1 + 0.3 * b) * m.g);
+      S.shadowOf(p, s, m.x, m.y, 0.8 + m.g * 1.2 + b * 2.2, 0.3);
+      S.put(p, s, m.x - b * 0.5, m.y - b * 0.8, S.capInk(pal, m.kind, pal.bio * (0.12 + 0.35 * b)), Math.min(1, m.g * 3));
+    }
+  }
+
+  private drawWeb(f: Frame): void {
+    const w = this.web;
+    if (!w || w.g <= 0.02) return;
+    const { p } = this, pal = f.pal;
+    const a = 0.32 * w.g;
+    const pt = (k: number, r: number): [number, number] => { const ang = w.rot + (k / w.spokes) * TAU; return [w.x + Math.cos(ang) * r, w.y + Math.sin(ang) * r]; };
+    // spokes, then the spiral (spun from the middle out as it grows)
+    for (let k = 0; k < w.spokes; k++) { const [x, y] = pt(k, w.R * Math.min(1, w.g * 1.5)); p.lineA(w.x, w.y, x, y, pal.web, a); }
+    const rings = Math.floor(5 * w.g);
+    for (let j = 1; j <= rings; j++) {
+      const r = w.R * (0.22 + 0.16 * j);
+      for (let k = 0; k < w.spokes; k++) { const [x0, y0] = pt(k, r), [x1, y1] = pt(k + 1, r); p.lineA(x0, y0, x1, y1, pal.web, a * 0.8); }
+    }
+    // dew: it gathers through a swell, then a drop falls when it lands
+    const dew = w.dew < w.dewLen ? w.dew / w.dewLen : w.dew < w.dewLen + 1.5 ? 1 - (w.dew - w.dewLen) / 1.5 : 0;
+    if (dew > 0.02) for (let k = 0; k < w.spokes; k++) for (let j = 2; j <= rings; j += 2) {
+      const [x, y] = pt(k + 0.5 * (j & 1), w.R * (0.22 + 0.16 * j));
+      p.blend(x, y, pal.light, dew * 0.85 * w.g);
+    }
+    if (w.drip < 0.6) { const [x, y] = pt(w.spokes >> 1, w.R * (0.9 + w.drip * 1.5)); p.blend(x, y, pal.web, (1 - w.drip / 0.6) * 0.9); }
+    // the spider, waiting
+    const s = S.spider(Math.floor(this.time * 0.5));
+    S.put(p, s, w.x + w.sx, w.y + w.sy, S.spiderInk(pal), Math.min(1, (w.g - 0.5) * 3));
+  }
+
+  private drawFlyers(f: Frame): void {
+    const { p } = this, pal = f.pal;
+    for (const fy of this.flyers) {
+      // the path it flew: the tune, drawn
+      const tc = fy.dragon ? pal.wing[2] : pal.wing[1];
+      for (let i = 0; i < fy.trail.length; i += 6) p.blend(fy.trail[i], fy.trail[i + 1], tc, (1 - fy.trail[i + 2] / 1.6) * 0.5);
+      const heading = Math.atan2(fy.vy, fy.vx);
+      const landed = fy.z < 0.3;
+      const d = S.dir16(landed ? -Math.PI / 2 : Math.hypot(fy.vx, fy.vy) > 2 ? heading : -Math.PI / 2);
+      let s: S.Stamp, ink: S.Ink;
+      if (fy.dragon) { s = S.dragonfly(d, Math.floor(fy.ph)); ink = S.dragonInk(pal); }
+      else {
+        const seq = landed ? [0, 0, 1, 2, 1, 0] : [0, 1, 2, 3, 2, 1];
+        s = S.butterfly(d, seq[Math.floor(fy.ph) % 6]);
+        ink = S.butterflyInk(pal);
+      }
+      S.shadowOf(p, s, fy.x, fy.y, 1 + fy.z * 7, 0.18);
+      S.put(p, s, fy.x, fy.y, ink);
+    }
+  }
+
+  private drawFireflies(f: Frame): void {
+    const { p } = this, pal = f.pal, bio = pal.bio;
+    const body = pack(pal.ant), tail = pack(pal.glow);
+    const one = (q: Firefly, b: number) => {
+      if (q.g <= 0.02) return;
+      const r = 2.5 + 5.5 * bio;
+      const glow = (b * (0.55 + 0.45 * bio) + 0.08 * bio) * q.g;
+      p.glow(q.x, q.y, r, pal.glow, glow);
+      if (q.g > 0.5) { p.put(q.x, q.y, body); if (b > 0.25) p.put(q.x + 1, q.y, tail); }
+      if (b > 0.4) p.blend(q.x + 1, q.y, [255, 255, 255], (b - 0.4) * 0.6);
+    };
+    for (const q of this.flies) one(q, hitEnv(q.blink, 0.32, 0.02));
+    for (const q of this.air) one(q, q.blink < 1.2 ? Math.sin((q.blink / 1.2) * Math.PI) : 0);
+  }
+
+  // ---------- taps ----------
+  /** What's under a tap at (u, v) (0–1), within `r` pixels. */
+  hit(u: number, v: number, r: number): Hit | null {
+    const x = u * this.W, y = v * this.H;
+    let best: Hit | null = null, bd = r;
+    const consider = (kind: number, qx: number, qy: number, reach = 0) => {
+      const d = Math.hypot(qx - x, qy - y) - reach;
+      if (d < bd) { bd = d; best = { kind, x: qx, y: qy }; }
+    };
+    for (const b of this.bugs) if (b.fly < 0) consider(b.kind === BEETLE ? POKE.beetle : b.kind === LADY ? POKE.ladybug : POKE.cricket, b.x, b.y, 1);
+    for (const a of this.ants) { const [ax, ay] = this.antAt(a); consider(POKE.ants, ax, ay); }
+    if (!best) for (const m of this.mush) if (m.g > 0.4) consider(POKE.mushroom, m.x, m.y, m.R * m.g);
+    return best;
+  }
+
+  /** How many of each thing there are now (for tests and the gallery). */
+  census(): Record<string, number> {
+    const up = (l: { g: number }[]) => l.filter(q => q.g > 0.5).length;
+    return {
+      mushrooms: up(this.mush), flowers: up(this.flowers), ferns: up(this.ferns), grass: up(this.tufts), worms: up(this.worms),
+      ants: this.ants.length, beetles: this.bugs.filter(b => b.kind === BEETLE).length, ladybugs: this.bugs.filter(b => b.kind === LADY).length,
+      crickets: this.bugs.filter(b => b.kind === CRICKET).length, flyers: this.flyers.length, fireflies: up(this.flies) + up(this.air),
+      moss: Math.round(this.moss * 100), web: this.web && this.web.g > 0.5 ? 1 : 0,
+    };
+  }
+}

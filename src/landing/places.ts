@@ -11,13 +11,13 @@ export interface Place {
   name: string;                 // on the card's label
   says: string;                 // what a screen reader hears
   href?: string;                // where it opens (none: coming soon)
-  picture: 'reef' | 'fog';
+  picture: 'reef' | 'forest' | 'fog';
   tint?: Tint;                  // the fog's colour
 }
 
 export const PLACES: Place[] = [
   { id: 'shallows', name: 'SHALLOWS', says: 'SHALLOWS: a living reef with its own sound. Open.', href: './ocean.html', picture: 'reef' },
-  { id: 'soon', name: '? ? ?', says: 'Another place, coming soon.', picture: 'fog', tint: 'night' },
+  { id: 'undergrowth', name: 'UNDERGROWTH', says: 'UNDERGROWTH: a forest floor with its own beat. Open.', href: './undergrowth.html', picture: 'forest' },
   { id: 'soon-2', name: '? ? ?', says: 'One more place, coming soon.', picture: 'fog', tint: 'dusk' },
 ];
 

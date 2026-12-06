@@ -200,7 +200,9 @@ body.side-away .o-edge:hover, body.side-away .o-edge:focus-visible { opacity: 1;
 body.sheet .o-mini { padding-top: 0; }
 .o-mini-top { grid-area: top; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-size: 16px; line-height: 18px; letter-spacing: 1px; }
 .o-mini-top .o-label { color: var(--o-text); }
-.o-mini-top .o-val { color: var(--o-line); font-variant-numeric: tabular-nums; }
+.o-mini-top .o-val { color: var(--o-line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* UNDERGROWTH's value carries the stage too ("58 · BLOOM"): the top line runs over the volume as well */
+body.forest .o-mini-top { grid-column: 2 / -1; }
 .o-mini .o-play { grid-area: play; }
 .o-mini .o-int { grid-area: int; }
 .o-mini .o-slider { height: 44px; }
@@ -288,6 +290,23 @@ body.sheet .o-mini { padding-top: 0; }
 .o-mute:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
 .lrow .o-label, .lrow .o-slider { transition: opacity .5s var(--o-ease); }
 .lrow.dim .o-label, .lrow.dim .o-slider { opacity: .38; }
+/* with solo (UNDERGROWTH): an S at the end of the row; on, it's filled */
+.o-row.lrow.solo { grid-template-columns: 34px 92px minmax(0, 1fr) 34px; }
+.o-row.lrow .o-solo { grid-column: 4; grid-row: 1; }
+.o-solo {
+  width: 34px; height: 44px; padding: 0;
+  border: 0; border-radius: 0;
+  background: none; color: var(--o-dim);
+  font: 16px/1 var(--o-px);
+  cursor: pointer; opacity: .55;
+  transition: color .3s var(--o-ease), opacity .3s var(--o-ease), background .3s var(--o-ease);
+}
+.o-solo:hover { opacity: 1; color: var(--o-text); }
+.o-solo[aria-pressed="true"] {
+  opacity: 1; color: var(--o-ink); background: var(--o-acc);
+  clip-path: polygon(0 6px, 2px 6px, 2px 4px, 4px 4px, 4px 2px, 6px 2px, 6px 0, calc(100% - 6px) 0, calc(100% - 6px) 2px, calc(100% - 4px) 2px, calc(100% - 4px) 4px, calc(100% - 2px) 4px, calc(100% - 2px) 6px, 100% 6px, 100% calc(100% - 6px), calc(100% - 2px) calc(100% - 6px), calc(100% - 2px) calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) calc(100% - 2px), calc(100% - 6px) calc(100% - 2px), calc(100% - 6px) 100%, 6px 100%, 6px calc(100% - 2px), 4px calc(100% - 2px), 4px calc(100% - 4px), 2px calc(100% - 4px), 2px calc(100% - 6px), 0 calc(100% - 6px));
+}
+.o-solo:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -2px; }
 
 /* each layer's light: a solid square, brighter the more of it there is, a blink when it plays */
 .o-led {
@@ -366,6 +385,14 @@ body.sheet .o-mini { padding-top: 0; }
 .o-seg button:hover { color: var(--o-text); }
 .o-seg button:focus-visible { outline: 2px solid var(--o-acc); outline-offset: -4px; }
 .o-seg button.on { background: var(--o-line); color: var(--o-ink); }
+/* more choices than fit in a row: three to a row */
+.o-row.two .o-seg { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.o-row.two .o-seg button:nth-child(3n + 1) { border-left: 0; }
+.o-row.two .o-seg button:nth-child(n + 4) { border-top: 2px solid var(--o-line); }
+.o-row.two .o-seg button.on { clip-path: none; }
+/* a row of buttons that do something now (New pattern, Build, Breakdown) */
+.o-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 16px 0 4px; }
+.o-actions .px-btn { min-width: 0; padding: 0 4px; justify-content: center; }
 /* (at the ends the chosen one follows the frame's stepped corners) */
 .o-seg button.on:first-child { clip-path: polygon(4px 0, 100% 0, 100% 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px), 0 4px, 2px 4px, 2px 2px, 4px 2px); }
 .o-seg button.on:last-child { clip-path: polygon(0 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 0 100%); }
