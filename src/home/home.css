@@ -1,0 +1,61 @@
+/* home.css — HOMEBASE: the desk's stage (the picture and the controls laid
+   over it, zoomed and moved together), the controls themselves (invisible:
+   the picture is what you see; they only show a ring when focused from the
+   keyboard), the knob tooltip and the camera's buttons. */
+
+body.home { background: #120f0e; overflow: hidden; }
+body.home .place-canvas { position: absolute; left: 0; top: 0; width: 640px; height: 360px; transition: none; }
+body.home.paused .place-canvas { filter: none; }
+.hb-stage {
+  position: fixed; left: 0; top: 0; width: 640px; height: 360px;
+  transform-origin: 0 0;
+  /* slow, fast, slow */
+  transition: transform .7s cubic-bezier(.65, 0, .35, 1);
+  touch-action: none;
+}
+.hb-stage.still { transition: none; }
+@media (prefers-reduced-motion: reduce) { .hb-stage { transition: transform .2s linear; } }
+.hb-ctls { position: absolute; inset: 0; }
+.hb-c {
+  position: absolute; margin: 0; padding: 0; border: 0; background: none; color: inherit;
+  cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.hb-c.knob { cursor: ns-resize; border-radius: 50%; }
+.hb-c.fader { cursor: ns-resize; }
+.hb-c.jack { cursor: crosshair; border-radius: 50%; }
+.hb-c.handle { cursor: grab; }
+.hb-c.thing { cursor: pointer; }
+/* (one art pixel thick: it's scaled with the desk) */
+.hb-c:focus-visible { outline: 1px solid var(--o-acc, #f2c46a); outline-offset: 1px; box-shadow: 0 0 0 2px rgba(0, 0, 0, .5); }
+.hb-c.knob:focus-visible, .hb-c.jack:focus-visible { border-radius: 50%; }
+.hb-tip {
+  position: fixed; z-index: 30; pointer-events: none;
+  transform: translate(-50%, -100%);
+  padding: 4px 8px 3px; font: 16px/1 var(--o-px); letter-spacing: 1px; color: #fff4dc;
+  background: rgba(20, 16, 14, .88); box-shadow: 0 0 0 2px rgba(255, 240, 210, .5);
+  opacity: 0; transition: opacity .15s;
+  white-space: nowrap;
+}
+.hb-tip.on { opacity: 1; }
+body.quiet .hb-tip { opacity: 0; }
+
+/* the camera's buttons: in the top bar */
+.hb-nav { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; }
+.hb-nav .px-btn { font-size: 16px; padding: 4px 8px; opacity: .7; }
+.hb-nav .px-btn:hover, .hb-nav .px-btn:focus-visible, .hb-nav .px-btn[aria-pressed="true"] { opacity: 1; }
+.hb-nav .px-btn[aria-pressed="true"] { --bc: var(--o-acc); color: var(--o-acc); }
+body.home .o-bar { flex-wrap: wrap; }
+body.sheet .hb-nav .px-btn { padding: 4px 6px; font-size: 16px; }
+@media (max-width: 420px) { .hb-nav { gap: 4px; } .hb-nav .px-btn { padding: 3px 4px; letter-spacing: 0; } }
+
+/* the panel's own pieces */
+.hb-song-slots { display: flex; gap: 6px; flex-wrap: wrap; grid-column: 1 / -1; }
+.hb-song-slots .px-btn { min-width: 34px; padding: 4px 0; }
+.hb-user, .hb-proj { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.hb-proj .px-btn:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.hb-slot { display: flex; align-items: center; gap: 6px; }
+.hb-slot .o-label { flex: 1; min-width: 0; }
+.hb-slot .px-btn { padding: 4px 6px; min-width: 32px; }
+.hb-input { font: 16px/1 var(--o-px); color: var(--o-text); background: rgba(0, 0, 0, .3); border: 2px solid var(--o-line); padding: 6px 8px; width: 100%; grid-column: 1 / -1; }
+.hb-input:focus-visible { outline: 2px solid var(--o-acc); outline-offset: 2px; }

@@ -1,0 +1,301 @@
+// model.ts (HOMEBASE) — what a project is: the groovebox's patterns and
+// tracks, the synth's settings, the pedals, the cables and the mixer. Plain
+// data (it's saved, shared as a link and undone), checked on the way in, and
+// the generator that writes a beat in a style.
+
+export const TRACKS = ['kick', 'snare', 'clap', 'chh', 'ohh', 'perc', 'tom', 'cym', 'synth'] as const;
+export type Track = (typeof TRACKS)[number];
+export const DRUMS = 8;   // the first eight tracks are drums (with their own outputs); the ninth plays the synth
+export const TRACK_NAME: Record<Track, string> = {
+  kick: 'Kick', snare: 'Snare', clap: 'Clap', chh: 'Closed hat', ohh: 'Open hat', perc: 'Perc', tom: 'Tom', cym: 'Cymbal', synth: 'Synth',
+};
+export const TRACK_SHORT: Record<Track, string> = {
+  kick: 'KICK', snare: 'SNARE', clap: 'CLAP', chh: 'C.HAT', ohh: 'O.HAT', perc: 'PERC', tom: 'TOM', cym: 'CYMBAL', synth: 'SYNTH',
+};
+export const STEPS = 16;
+export const PATTERNS = 4;
+export const PAT_NAME = ['A', 'B', 'C', 'D'];
+
+/** One pattern: for each track, 16 steps. vel 0 = off, 1–3 soft/mid/hard; prob 0–3 = 100/75/50/25 %; rat 1–4 hits; note: the synth track's notes (MIDI). */
+export interface Pattern { vel: number[][]; prob: number[][]; rat: number[][]; note: number[] }
+export interface TrackSet { vol: number; pitch: number; decay: number; tone: number; mute: boolean; solo: boolean }
+
+export type Wave = 'saw' | 'square' | 'tri' | 'sine';
+export const WAVES: Wave[] = ['saw', 'square', 'tri', 'sine'];
+export type FType = 'lp' | 'hp' | 'bp';
+export const FTYPES: FType[] = ['lp', 'hp', 'bp'];
+export type LfoTarget = 'pitch' | 'filter' | 'amp';
+export const LFO_TARGETS: LfoTarget[] = ['pitch', 'filter', 'amp'];
+export type ArpMode = 'off' | 'up' | 'down' | 'random';
+export const ARP_MODES: ArpMode[] = ['off', 'up', 'down', 'random'];
+export const SCALES: Record<string, number[]> = {
+  minor: [0, 2, 3, 5, 7, 8, 10], major: [0, 2, 4, 5, 7, 9, 11], dorian: [0, 2, 3, 5, 7, 9, 10], penta: [0, 3, 5, 7, 10], chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+};
+export type ScaleId = keyof typeof SCALES;
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+/** The synth: every knob 0–1 unless said. */
+export interface SynthSet {
+  w1: Wave; w2: Wave; det: number; mix: number; sub: number; noise: number;
+  ftype: FType; cut: number; res: number; env: number;            // env: 0.5 = none, below closes, above opens
+  fa: number; fd: number; fs: number; fr: number;                 // the filter's envelope
+  a: number; d: number; s: number; r: number;                     // the amp's envelope
+  lfoRate: number; lfoDepth: number; lfoTarget: LfoTarget;
+  glide: number; mono: boolean; arp: ArpMode; arpRate: number;    // arpRate 0–3: 8ths, 16ths, 16th triplets, 32nds
+  arpOct: number;                                                 // 1–3
+  level: number;
+}
+
+export type PedalKind = 'drive' | 'fuzz' | 'crush' | 'wah' | 'chorus' | 'phaser' | 'trem' | 'delay' | 'verb' | 'comp' | 'loop';
+export const PEDAL_KINDS: PedalKind[] = ['drive', 'fuzz', 'crush', 'wah', 'chorus', 'phaser', 'trem', 'delay', 'verb', 'comp', 'loop'];
+export interface PedalInfo { name: string; label: string; knobs: string[]; defaults: number[]; colour: string }
+/** Each pedal: its name in pixel letters, its knobs (2–3) and their starting places. */
+export const PEDALS: Record<PedalKind, PedalInfo> = {
+  drive: { name: 'Overdrive', label: 'DRIVE', knobs: ['GAIN', 'TONE', 'LEVEL'], defaults: [0.45, 0.55, 0.6], colour: '#e0b23a' },
+  fuzz: { name: 'Fuzz', label: 'FUZZ', knobs: ['FUZZ', 'TONE', 'LEVEL'], defaults: [0.6, 0.45, 0.5], colour: '#c8553d' },
+  crush: { name: 'Bitcrusher', label: 'CRUSH', knobs: ['BITS', 'RATE', 'MIX'], defaults: [0.55, 0.4, 0.7], colour: '#6aa84f' },
+  wah: { name: 'Filter wah', label: 'WAH', knobs: ['SENS', 'RESO', 'RANGE'], defaults: [0.6, 0.55, 0.5], colour: '#9b5fc0' },
+  chorus: { name: 'Chorus', label: 'CHORUS', knobs: ['RATE', 'DEPTH', 'MIX'], defaults: [0.35, 0.5, 0.5], colour: '#5fb3c8' },
+  phaser: { name: 'Phaser', label: 'PHASE', knobs: ['RATE', 'DEPTH', 'FDBK'], defaults: [0.3, 0.6, 0.4], colour: '#e07a3a' },
+  trem: { name: 'Tremolo', label: 'TREM', knobs: ['DEPTH', 'RATE', 'SHAPE'], defaults: [0.6, 0.5, 0.3], colour: '#c8c35f' },
+  delay: { name: 'Delay', label: 'DELAY', knobs: ['TIME', 'FDBK', 'TONE'], defaults: [0.5, 0.4, 0.5], colour: '#3d7fc8' },
+  verb: { name: 'Reverb', label: 'VERB', knobs: ['MIX', 'SIZE', 'TONE'], defaults: [0.4, 0.5, 0.55], colour: '#7f8fa8' },
+  comp: { name: 'Compressor', label: 'COMP', knobs: ['SQUASH', 'ATTACK', 'LEVEL'], defaults: [0.5, 0.4, 0.5], colour: '#a8a8a8' },
+  loop: { name: 'Looper', label: 'LOOP', knobs: ['LEVEL', 'BARS'], defaults: [0.8, 0.34], colour: '#d6d0c0' },
+};
+export interface PedalSet { kind: PedalKind; on: boolean; k: number[] }
+
+/** A patch cable: from an output jack to an input jack (ids: see engine.ts). */
+export interface Cable { from: string; to: string; col: number }
+
+export interface MixerSet { groove: number; synth: number; aux: number; master: number; mute: [boolean, boolean, boolean] }
+
+export interface Project {
+  v: 1;
+  name: string;
+  bpm: number; swing: number;          // swing 0–1
+  root: number; scale: ScaleId;        // the key: the synth's scale lock and the generator's notes
+  lock: boolean;                       // scale lock on the keys
+  pats: Pattern[];
+  cur: number;                         // the pattern playing (0–3)
+  chain: number[]; chainOn: boolean;   // the song: patterns in order
+  tracks: TrackSet[];
+  synth: SynthSet;
+  pedals: PedalSet[];                  // all eleven, in any order
+  board: PedalKind[];                  // the five on the board, left to right (the rest are in the drawer)
+  cables: Cable[];
+  mixer: MixerSet;
+  octave: number;                      // the keyboard's lowest C (MIDI)
+}
+
+// ---------- making things ----------
+const grid = (v = 0) => TRACKS.map(() => new Array<number>(STEPS).fill(v));
+export const emptyPattern = (): Pattern => ({ vel: grid(0), prob: grid(0), rat: grid(1), note: new Array<number>(STEPS).fill(0) });
+export const clonePattern = (p: Pattern): Pattern => ({ vel: p.vel.map(r => r.slice()), prob: p.prob.map(r => r.slice()), rat: p.rat.map(r => r.slice()), note: p.note.slice() });
+
+export const SYNTH_PRESETS: Record<string, SynthSet> = {
+  Pad: { w1: 'saw', w2: 'saw', det: 0.35, mix: 0.5, sub: 0.15, noise: 0.04, ftype: 'lp', cut: 0.45, res: 0.15, env: 0.62, fa: 0.55, fd: 0.6, fs: 0.6, fr: 0.6, a: 0.6, d: 0.5, s: 0.8, r: 0.65, lfoRate: 0.18, lfoDepth: 0.25, lfoTarget: 'filter', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
+  Pluck: { w1: 'saw', w2: 'square', det: 0.12, mix: 0.4, sub: 0.1, noise: 0.02, ftype: 'lp', cut: 0.3, res: 0.3, env: 0.85, fa: 0, fd: 0.28, fs: 0, fr: 0.2, a: 0, d: 0.35, s: 0, r: 0.25, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.65 },
+  Bass: { w1: 'saw', w2: 'square', det: 0.05, mix: 0.35, sub: 0.6, noise: 0, ftype: 'lp', cut: 0.22, res: 0.35, env: 0.75, fa: 0, fd: 0.3, fs: 0.15, fr: 0.2, a: 0, d: 0.4, s: 0.7, r: 0.12, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'filter', glide: 0.15, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
+  Lead: { w1: 'square', w2: 'saw', det: 0.2, mix: 0.5, sub: 0.1, noise: 0, ftype: 'lp', cut: 0.55, res: 0.4, env: 0.7, fa: 0.05, fd: 0.4, fs: 0.4, fr: 0.3, a: 0.04, d: 0.4, s: 0.7, r: 0.3, lfoRate: 0.45, lfoDepth: 0.15, lfoTarget: 'pitch', glide: 0.25, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.55 },
+  Keys: { w1: 'tri', w2: 'sine', det: 0.08, mix: 0.35, sub: 0.05, noise: 0.01, ftype: 'lp', cut: 0.5, res: 0.1, env: 0.65, fa: 0, fd: 0.45, fs: 0.3, fr: 0.35, a: 0.01, d: 0.55, s: 0.35, r: 0.4, lfoRate: 0.5, lfoDepth: 0.12, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
+  Bell: { w1: 'sine', w2: 'tri', det: 0.9, mix: 0.45, sub: 0, noise: 0, ftype: 'hp', cut: 0.25, res: 0.2, env: 0.5, fa: 0, fd: 0.5, fs: 0.2, fr: 0.5, a: 0, d: 0.6, s: 0.15, r: 0.7, lfoRate: 0.6, lfoDepth: 0.06, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
+};
+export const PRESET_ORDER = ['Pad', 'Pluck', 'Bass', 'Lead', 'Keys', 'Bell'];
+
+export const TRACK_DEFAULT: TrackSet = { vol: 0.75, pitch: 0.5, decay: 0.5, tone: 0.5, mute: false, solo: false };
+const TRACK_VOL = [0.85, 0.72, 0.66, 0.55, 0.5, 0.6, 0.62, 0.45, 0.75];
+
+/** The default patch: the beat into the mixer, the synth through the delay and the reverb, the mixer into the speakers. */
+export const DEFAULT_CABLES: Cable[] = [
+  { from: 'gb.main', to: 'mx.in0', col: 0 },
+  { from: 'syn.out', to: 'pd.delay.in', col: 1 },
+  { from: 'pd.delay.out', to: 'pd.verb.in', col: 2 },
+  { from: 'pd.verb.out', to: 'mx.in1', col: 3 },
+  { from: 'mx.out', to: 'spk.in', col: 4 },
+];
+
+export function newProject(): Project {
+  const pats = [0, 1, 2, 3].map(() => emptyPattern());
+  const p: Project = {
+    v: 1, name: 'Untitled', bpm: 96, swing: 0.25, root: 9, scale: 'minor', lock: true,
+    pats, cur: 0, chain: [0, 0, 1, 0], chainOn: false,
+    tracks: TRACKS.map((_, i) => ({ ...TRACK_DEFAULT, vol: TRACK_VOL[i] })),
+    synth: { ...SYNTH_PRESETS.Keys },
+    pedals: PEDAL_KINDS.map(kind => ({ kind, on: true, k: PEDALS[kind].defaults.slice() })),
+    board: ['drive', 'wah', 'delay', 'verb', 'loop'],
+    cables: DEFAULT_CABLES.map(c => ({ ...c })),
+    mixer: { groove: 0.8, synth: 0.7, aux: 0.7, master: 0.8, mute: [false, false, false] },
+    octave: 48,
+  };
+  p.pedals.find(x => x.kind === 'drive')!.on = false;
+  p.pedals.find(x => x.kind === 'wah')!.on = false;
+  // the opening beat: a lo-fi groove in A minor, its B a little busier, with keys on top
+  generate(p, 0, 'lofi', 0.25, 7);
+  generate(p, 1, 'lofi', 0.5, 11);
+  generate(p, 2, 'house', 0.3, 5);
+  generate(p, 3, 'dub', 0.3, 3);
+  return p;
+}
+
+// ---------- checking what comes in (saved, or from a link) ----------
+const num = (v: unknown, d: number, lo = 0, hi = 1) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+const int = (v: unknown, d: number, lo: number, hi: number) => Math.round(num(v, d, lo, hi));
+const one = <T>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
+const JACK = /^(gb\.(main|t[0-7])|syn\.out|pd\.[a-z]+\.(in|out)|mx\.(in[0-2]|out)|spk\.in)$/;
+
+export function checkProject(x: unknown): Project {
+  const d = newProject();
+  if (!x || typeof x !== 'object') return d;
+  const o = x as Record<string, unknown>;
+  const p: Project = { ...d };
+  p.name = typeof o.name === 'string' ? o.name.slice(0, 40) : d.name;
+  p.bpm = int(o.bpm, d.bpm, 60, 180);
+  p.swing = num(o.swing, d.swing);
+  p.root = int(o.root, d.root, 0, 11);
+  p.scale = one(o.scale, Object.keys(SCALES), d.scale);
+  p.lock = typeof o.lock === 'boolean' ? o.lock : d.lock;
+  if (Array.isArray(o.pats)) {
+    p.pats = d.pats.map((dp, i) => {
+      const q = (o.pats as unknown[])[i] as Record<string, unknown> | undefined;
+      if (!q) return dp;
+      const rows = (v: unknown, lo: number, hi: number, dv: number) => TRACKS.map((_, t) => {
+        const r = Array.isArray(v) ? (v as unknown[])[t] : null;
+        return Array.from({ length: STEPS }, (_, s) => int(Array.isArray(r) ? r[s] : null, dv, lo, hi));
+      });
+      return {
+        vel: rows(q.vel, 0, 3, 0), prob: rows(q.prob, 0, 3, 0), rat: rows(q.rat, 1, 4, 1),
+        note: Array.from({ length: STEPS }, (_, s) => int(Array.isArray(q.note) ? (q.note as unknown[])[s] : null, 0, 0, 108)),
+      };
+    });
+  }
+  p.cur = int(o.cur, 0, 0, PATTERNS - 1);
+  p.chain = Array.isArray(o.chain) ? (o.chain as unknown[]).slice(0, 16).map(v => int(v, 0, 0, PATTERNS - 1)) : d.chain;
+  if (!p.chain.length) p.chain = [0];
+  p.chainOn = typeof o.chainOn === 'boolean' ? o.chainOn : false;
+  p.tracks = TRACKS.map((_, i) => {
+    const t = (Array.isArray(o.tracks) ? (o.tracks as unknown[])[i] : null) as Record<string, unknown> | null;
+    const dt = d.tracks[i];
+    if (!t) return dt;
+    return { vol: num(t.vol, dt.vol), pitch: num(t.pitch, dt.pitch), decay: num(t.decay, dt.decay), tone: num(t.tone, dt.tone), mute: t.mute === true, solo: t.solo === true };
+  });
+  p.synth = checkSynth(o.synth, d.synth);
+  p.pedals = PEDAL_KINDS.map(kind => {
+    const f = Array.isArray(o.pedals) ? (o.pedals as Record<string, unknown>[]).find(q => q && q.kind === kind) : null;
+    const def = PEDALS[kind].defaults;
+    return { kind, on: f ? f.on !== false : true, k: def.map((v, i) => num(Array.isArray(f?.k) ? (f!.k as unknown[])[i] : null, v)) };
+  });
+  if (Array.isArray(o.board)) {
+    const b = (o.board as unknown[]).filter((k): k is PedalKind => PEDAL_KINDS.includes(k as PedalKind));
+    p.board = [...new Set(b)].slice(0, 5);
+    for (const k of d.board) if (p.board.length < 5 && !p.board.includes(k)) p.board.push(k);
+    for (const k of PEDAL_KINDS) if (p.board.length < 5 && !p.board.includes(k)) p.board.push(k);
+  }
+  if (Array.isArray(o.cables)) {
+    p.cables = (o.cables as Record<string, unknown>[])
+      .filter(c => c && typeof c.from === 'string' && typeof c.to === 'string' && JACK.test(c.from) && JACK.test(c.to))
+      .slice(0, 40)
+      .map(c => ({ from: c.from as string, to: c.to as string, col: int(c.col, 0, 0, 6) }));
+  }
+  const m = (o.mixer ?? {}) as Record<string, unknown>;
+  p.mixer = {
+    groove: num(m.groove, d.mixer.groove), synth: num(m.synth, d.mixer.synth), aux: num(m.aux, d.mixer.aux), master: num(m.master, d.mixer.master),
+    mute: [0, 1, 2].map(i => Array.isArray(m.mute) && m.mute[i] === true) as [boolean, boolean, boolean],
+  };
+  p.octave = int(o.octave, d.octave, 24, 84);
+  return p;
+}
+
+export function checkSynth(x: unknown, d: SynthSet): SynthSet {
+  if (!x || typeof x !== 'object') return { ...d };
+  const o = x as Record<string, unknown>;
+  const s = { ...d };
+  for (const k of ['det', 'mix', 'sub', 'noise', 'cut', 'res', 'env', 'fa', 'fd', 'fs', 'fr', 'a', 'd', 's', 'r', 'lfoRate', 'lfoDepth', 'glide', 'level'] as const) s[k] = num(o[k], d[k]);
+  s.w1 = one(o.w1, WAVES, d.w1); s.w2 = one(o.w2, WAVES, d.w2);
+  s.ftype = one(o.ftype, FTYPES, d.ftype);
+  s.lfoTarget = one(o.lfoTarget, LFO_TARGETS, d.lfoTarget);
+  s.mono = typeof o.mono === 'boolean' ? o.mono : d.mono;
+  s.arp = one(o.arp, ARP_MODES, d.arp);
+  s.arpRate = int(o.arpRate, d.arpRate, 0, 3);
+  s.arpOct = int(o.arpOct, d.arpOct, 1, 3);
+  return s;
+}
+
+// ---------- the generator ----------
+export type GenStyle = 'house' | 'hiphop' | 'lofi' | 'breakbeat' | 'techno' | 'dub';
+export const GEN_STYLES: { id: GenStyle; name: string; bpm: number; swing: number }[] = [
+  { id: 'house', name: 'House', bpm: 122, swing: 0.1 },
+  { id: 'hiphop', name: 'Hip hop', bpm: 90, swing: 0.45 },
+  { id: 'lofi', name: 'Lo-fi', bpm: 84, swing: 0.55 },
+  { id: 'breakbeat', name: 'Breaks', bpm: 132, swing: 0.15 },
+  { id: 'techno', name: 'Techno', bpm: 128, swing: 0 },
+  { id: 'dub', name: 'Dub', bpm: 76, swing: 0.3 },
+];
+
+/** How likely each track hits on each step (0–1), and how hard (1–3), per style. One string per track: '.' never, 1–9 a chance, X always. */
+const SHAPES: Record<GenStyle, Partial<Record<Track, string>>> = {
+  house: { kick: 'X...X...X...X...', snare: '................', clap: '....X.......X...', chh: '..X...X...X...X.', ohh: '..2...2...2...2.', perc: '...2..3....2.3..', tom: '..............2.', cym: '1...............' },
+  hiphop: { kick: 'X.....3.X.4..2..', snare: '....X.......X...', clap: '............2...', chh: 'X.X.X.X.X.X.X.X.', ohh: '..............3.', perc: '.....2.....2....', tom: '...............2', cym: '' },
+  lofi: { kick: 'X......4..X..3..', snare: '....X.......X..1', clap: '', chh: 'X.6.X.6.X.6.X.6.', ohh: '.......2........', perc: '...2.......3....', tom: '..............1.', cym: '' },
+  breakbeat: { kick: 'X.........X.....', snare: '....X..3.4..X..3', clap: '', chh: 'X.X.X.X.X.X.X.X.', ohh: '.....3.........3', perc: '..2.....2..2....', tom: '.............3..', cym: '1.......1.......' },
+  techno: { kick: 'X...X...X...X...', snare: '................', clap: '....5.......X...', chh: 'XXXXXXXXXXXXXXXX', ohh: '..X...X...X...X.', perc: '.3..3..3.3..3...', tom: '......2.......2.', cym: '' },
+  dub: { kick: 'X.........X.....', snare: '........X.......', clap: '', chh: '..4...4...4...4.', ohh: '......2.........', perc: '...3.......3....', tom: '.............2..', cym: '' },
+};
+/** Accents: where the hard hits go. */
+const ACCENT = [3, 1, 2, 1, 3, 1, 2, 1, 3, 1, 2, 1, 3, 1, 2, 1];
+/** The synth line's rhythm per style (1 = a note). */
+const LINE: Record<GenStyle, string> = {
+  house: '..X...X...X...X.', hiphop: 'X.....X...X.....', lofi: 'X.......X...X...', breakbeat: 'X..X..X...X..X..', techno: '..X.X...X.X...X.', dub: 'X.......X.......',
+};
+
+function rand(seed: number): () => number {
+  let a = seed >>> 0 || 1;
+  return () => { a ^= a << 13; a ^= a >>> 17; a ^= a << 5; return (a >>> 0) / 4294967296; };
+}
+
+/** Write a beat in `style` into pattern `at`. `wild` 0–1: from plain to ghost notes, ratchets, chance and syncopation. */
+export function generate(p: Project, at: number, style: GenStyle, wild: number, seed = Math.floor(Math.random() * 1e9)): void {
+  const r = rand(seed);
+  const pat = emptyPattern();
+  const shape = SHAPES[style];
+  TRACKS.forEach((tr, t) => {
+    if (tr === 'synth') return;
+    const s = shape[tr] ?? '';
+    for (let i = 0; i < STEPS; i++) {
+      const c = s[i] ?? '.';
+      let chance = c === 'X' ? 1 : c === '.' ? 0 : Number(c) / 10;
+      // wildness: extra hits off the grid's strong places, and fewer of the sure ones
+      if (c === '.') chance = wild * wild * (tr === 'chh' || tr === 'perc' ? 0.35 : tr === 'kick' ? 0.14 : tr === 'cym' || tr === 'tom' ? 0.06 : 0.1) * (i % 2 ? 1 : 0.6);
+      if (r() >= chance) continue;
+      const strong = c === 'X';
+      pat.vel[t][i] = strong ? Math.max(2, ACCENT[i]) : r() < 0.6 ? 1 : 2;
+      if (tr === 'chh' && !strong) pat.vel[t][i] = 1 + (ACCENT[i] > 1 ? 1 : 0);
+      if (!strong && wild > 0.3 && r() < wild * 0.5) pat.prob[t][i] = 1 + Math.floor(r() * 2);
+      if ((tr === 'chh' || tr === 'snare' || tr === 'perc') && wild > 0.35 && r() < wild * 0.18) pat.rat[t][i] = 2 + Math.floor(r() * (wild > 0.7 ? 3 : 2));
+    }
+  });
+  // the synth's line: notes of the scale, round the root, on the style's rhythm (and a few more when wild)
+  const sc = SCALES[p.scale];
+  const base = 36 + p.root + (style === 'dub' || style === 'techno' || style === 'house' ? 0 : 12);
+  const line = LINE[style];
+  let deg = 0;
+  for (let i = 0; i < STEPS; i++) {
+    const on = line[i] === 'X' || (wild > 0.2 && r() < wild * 0.2 && i % 2 === 1);
+    if (!on) continue;
+    if (r() < 0.55) deg += Math.floor(r() * 5) - 2;
+    deg = Math.max(-2, Math.min(9, deg));
+    const oct = Math.floor(deg / sc.length), di = ((deg % sc.length) + sc.length) % sc.length;
+    pat.note[i] = base + oct * 12 + sc[di];
+    pat.vel[DRUMS][i] = i % 4 === 0 ? 3 : 2;
+  }
+  p.pats[at] = pat;
+}
+
+/** A note snapped to the scale (the nearest note of it, going down on a tie). */
+export function snap(n: number, root: number, scale: ScaleId): number {
+  const sc = SCALES[scale];
+  for (let d = 0; d < 12; d++) {
+    for (const m of [n - d, n + d]) if (sc.includes((((m - root) % 12) + 12) % 12)) return m;
+  }
+  return n;
+}

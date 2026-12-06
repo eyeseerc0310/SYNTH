@@ -11,14 +11,14 @@ export interface Place {
   name: string;                 // on the card's label
   says: string;                 // what a screen reader hears
   href?: string;                // where it opens (none: coming soon)
-  picture: 'reef' | 'forest' | 'fog';
+  picture: 'reef' | 'forest' | 'desk' | 'fog';
   tint?: Tint;                  // the fog's colour
 }
 
 export const PLACES: Place[] = [
   { id: 'shallows', name: 'SHALLOWS', says: 'SHALLOWS: a living reef with its own sound. Open.', href: './ocean.html', picture: 'reef' },
   { id: 'undergrowth', name: 'UNDERGROWTH', says: 'UNDERGROWTH: a forest floor with its own beat. Open.', href: './undergrowth.html', picture: 'forest' },
-  { id: 'soon-2', name: '? ? ?', says: 'One more place, coming soon.', picture: 'fog', tint: 'dusk' },
+  { id: 'homebase', name: 'HOMEBASE', says: 'HOMEBASE: a desk studio with a groovebox, a synth and pedals to patch. Open.', href: './homebase.html', picture: 'desk' },
 ];
 
 /** The cards, as real buttons. Each has a frame (the picture) and a label. */

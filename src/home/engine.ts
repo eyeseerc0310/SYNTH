@@ -1,0 +1,559 @@
+// engine.ts (HOMEBASE) — the studio's sound: the groovebox's conductor and
+// tracks, the synth, the pedals, the mixer, the speakers, and the patch
+// cables between them.
+//
+// THE PATCH. Every jack is a node: an output jack is where a device's sound
+// comes out, an input jack is where it goes in. A cable is a gain from one
+// to the other, faded in and out over about 20 ms when it's plugged or
+// pulled (no clicks). Sound only reaches you through the speakers' input:
+// a chain that isn't patched to them is silent. A cable that would make a
+// loop (a device feeding itself) is refused (the desk shows a spark).
+//
+//   groovebox MAIN, track outs 1–8 ┐            ┌─ pedal IN → effect → OUT ─┐
+//   synth OUT ─────────────────────┼─ cables ───┤                            ├─ mixer IN 1–3 → faders → MASTER ─ cable ─ speakers IN → limiter → volume
+//                                                └────────────────────────────┘
+//
+// A drum track whose own output is patched leaves the MAIN mix (as on real gear).
+//
+// ONE CLOCK. A conductor on a 16th-note grid looks a little ahead on the
+// audio clock and schedules each step that falls inside it (much further
+// ahead while the tab is hidden, where timers run about once a second);
+// each step's time is the last one's plus a 16th, counted on the audio
+// clock, so nothing drifts. The arpeggiator and the looper's bar lines use
+// the same grid. Everything that plays is queued for the picture with the
+// moment it's heard.
+
+import { DRUMS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
+import { DRUM_VOICES } from './drums';
+import { Synth } from './synth';
+import { makePedal, type Pedal } from './pedals';
+import { loadWorklets, wav } from './worklet';
+import { makeBank, type Bank } from '../forest/voices';
+
+export type HomeEvent =
+  | { t: number; k: 'hit'; tr: number; vel: number }
+  | { t: number; k: 'note'; n: number; vel: number; dur: number }
+  | { t: number; k: 'step'; s: number }
+  | { t: number; k: 'bar'; pat: number; pos: number }
+  | { t: number; k: 'tick'; beat: number };
+
+const VEL = [0, 0.45, 0.72, 1];
+const PROB = [1, 0.75, 0.5, 0.25];
+
+// ---------- jacks ----------
+export const isOut = (j: string) => /^(gb\.(main|t[0-7])|syn\.out|pd\.[a-z]+\.out|mx\.out)$/.test(j);
+export const isIn = (j: string) => /^(pd\.[a-z]+\.in|mx\.in[0-2]|spk\.in)$/.test(j);
+/** Which device a jack is on: gb, syn, pd.<kind>, mx or spk. */
+export const deviceOf = (j: string) => (j.startsWith('pd.') ? j.split('.').slice(0, 2).join('.') : j.split('.')[0]);
+
+/** Would a cable from `from` to `to` make a loop (with the cables there already)? */
+export function wouldLoop(from: string, to: string, cables: { from: string; to: string }[]): boolean {
+  const target = deviceOf(from);
+  const seen = new Set<string>();
+  const stack = [deviceOf(to)];
+  while (stack.length) {
+    const d = stack.pop()!;
+    if (d === target) return true;
+    if (seen.has(d)) continue;
+    seen.add(d);
+    for (const c of cables) if (deviceOf(c.from) === d) stack.push(deviceOf(c.to));
+  }
+  return false;
+}
+
+export class Studio {
+  ctx: AudioContext | null = null;
+  p: Project;
+  private bank!: Bank;
+  synth!: Synth;
+  pedals = new Map<PedalKind, Pedal>();
+  private jacks = new Map<string, GainNode>();
+  private wires = new Map<string, GainNode>();             // "from>to" → the cable's gain
+  private meters = new Map<string, { a: AnalyserNode; v: number }>();
+  private buf = new Float32Array(256);
+  private trackOut: GainNode[] = [];                        // each track's level (after mute and solo)
+  private toMain: GainNode[] = [];
+  private toOwn: GainNode[] = [];
+  private chIn: GainNode[] = [];
+  private chFader: GainNode[] = [];
+  private masterFader!: GainNode;
+  private volume!: GainNode;
+  private post!: GainNode;                                  // after the limiter (the tape listens here)
+  private side!: GainNode;                                  // the metronome and the cat (heard whatever's patched)
+  private analyser!: AnalyserNode;
+  private wave = new Float32Array(1024);
+  private tape: AudioWorkletNode | null = null;
+  private worklets = false;
+  timer = 0;
+  private events: HomeEvent[] = [];
+  private openHat: GainNode | null = null;
+  private fadeK = 1;
+  vol = 0.8;
+  muted = false;
+
+  // ---------- the transport ----------
+  playing = false;
+  recording = false;
+  metronome = false;
+  private step = 0;           // the next 16th to schedule, counted from when the clock started
+  private nextT = 0;          // its time (before swing)
+  private stepZero = 0;       // when step 0 was (for quantizing what you play)
+  /** The step playing in the pattern (0–15), and the bar since Play. */
+  private patStep = 0;
+  chainPos = 0;
+  queued: number | null = null;
+  private skip = new Set<string>();
+  /** Pads held down with FILL on (track → how hard). */
+  fills = new Map<number, number>();   // "track:step" hits already played live (recorded just now)
+  /** The arpeggiator's held notes, and where it is in them. */
+  private arpHeld: number[] = [];
+  private arpI = 0;
+  private arpLast = -1;
+
+  constructor(p: Project) { this.p = p; }
+
+  get running(): boolean { return !!this.ctx && this.ctx.state === 'running'; }
+  get stepDur(): number { return 60 / this.p.bpm / 4; }
+  /** The audio clock as heard (minus the output's latency). */
+  heard(): number {
+    if (!this.ctx) return 0;
+    const lat = Math.min(0.3, (this.ctx as AudioContext & { outputLatency?: number }).outputLatency || this.ctx.baseLatency || 0);
+    return this.ctx.currentTime - lat;
+  }
+
+  async start(shared?: AudioContext): Promise<void> {
+    if (this.ctx) return;
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = 'playback';
+    const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 'interactive' }));
+    this.worklets = await loadWorklets(ctx);
+    const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
+    this.bank = makeBank(ctx);
+
+    // the speakers: a limiter that never lets it clip, a clean ceiling, the volume
+    const spk = g(1);
+    this.jacks.set('spk.in', spk);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
+    const clip = ctx.createWaveShaper();
+    clip.curve = this.bank.ceiling;
+    this.post = g(1);
+    this.side = g(1);
+    this.volume = g(0);
+    spk.connect(limiter).connect(g(0.45)).connect(clip).connect(g(2)).connect(this.post);
+    this.side.connect(this.post);
+    this.post.connect(this.volume).connect(ctx.destination);
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 1024;
+    this.post.connect(this.analyser);
+    if (this.worklets) {
+      this.tape = new AudioWorkletNode(ctx, 'hb-tape', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
+      this.post.connect(this.tape);
+    }
+
+    // the groovebox: each drum track into MAIN, or (patched) its own output
+    const main = g(1);
+    this.jacks.set('gb.main', main);
+    for (let i = 0; i < DRUMS; i++) {
+      const tOut = g(0), m = g(1), own = g(0), jack = g(1);
+      tOut.connect(m).connect(main);
+      tOut.connect(own).connect(jack);
+      this.trackOut.push(tOut); this.toMain.push(m); this.toOwn.push(own);
+      this.jacks.set(`gb.t${i}`, jack);
+    }
+    // the synth
+    this.synth = new Synth(ctx, this.bank.noise, this.p.synth);
+    const synOut = g(1);
+    this.synth.out.connect(synOut);
+    this.jacks.set('syn.out', synOut);
+    // the pedals (all eleven exist; only the five on the board can be patched)
+    for (const kind of PEDAL_KINDS) {
+      const pd = makePedal(ctx, kind, this.worklets);
+      this.pedals.set(kind, pd);
+      this.jacks.set(`pd.${kind}.in`, pd.input);
+      this.jacks.set(`pd.${kind}.out`, pd.output);
+    }
+    // the mixer
+    const sum = g(1);
+    this.masterFader = g(1);
+    for (let i = 0; i < 3; i++) {
+      const inp = g(1), f = g(1);
+      inp.connect(f).connect(sum);
+      this.chIn.push(inp); this.chFader.push(f);
+      this.jacks.set(`mx.in${i}`, inp);
+    }
+    const mxOut = g(1);
+    sum.connect(this.masterFader).connect(mxOut);
+    this.jacks.set('mx.out', mxOut);
+
+    this.sync(true);
+    const t = ctx.currentTime;
+    this.volume.gain.setValueAtTime(0, t);
+    this.volume.gain.setTargetAtTime(this.volLevel(), t + 0.05, 0.4);   // a soft fade in
+    this.nextT = t + 0.12;
+    this.stepZero = this.nextT;
+    this.step = 0;
+    this.timer = window.setInterval(() => this.tick(), 25);
+    await ctx.resume();
+    this.tick();
+  }
+
+  /** A new project (loaded, undone): everything follows it. */
+  setProject(p: Project): void {
+    this.p = p;
+    if (this.ctx) { this.synth.set(p.synth); this.sync(false); }
+  }
+
+  /** Every level and setting from the project (they glide; cables fade in and out). */
+  sync(now = false): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime, tc = now ? 0.005 : 0.02, p = this.p;
+    const solo = p.tracks.some(x => x.solo);
+    for (let i = 0; i < DRUMS; i++) {
+      const tr = p.tracks[i];
+      const heard = solo ? tr.solo : !tr.mute;
+      this.trackOut[i].gain.setTargetAtTime(heard ? tr.vol * tr.vol * 1.2 : 0, t, tc);
+      const own = p.cables.some(c => c.from === `gb.t${i}`);
+      this.toMain[i].gain.setTargetAtTime(own ? 0 : 1, t, 0.008);
+      this.toOwn[i].gain.setTargetAtTime(own ? 1 : 0, t, 0.008);
+    }
+    this.synth.set(p.synth);
+    for (const pd of p.pedals) {
+      const node = this.pedals.get(pd.kind)!;
+      node.set(pd.k, p.bpm);
+      node.setOn(pd.on);
+    }
+    const m = p.mixer;
+    [m.groove, m.synth, m.aux].forEach((v, i) => this.chFader[i].gain.setTargetAtTime(m.mute[i] ? 0 : v * v * 1.3, t, tc));
+    this.masterFader.gain.setTargetAtTime(m.master * m.master * 1.3, t, tc);
+    this.patch();
+    this.volume.gain.setTargetAtTime(this.volLevel(), t, 0.05);
+  }
+  private volLevel(): number { return this.muted ? 0 : Math.pow(this.vol, 1.6) * this.fadeK; }
+  setVolume(v: number, muted: boolean): void {
+    this.vol = v; this.muted = muted;
+    if (this.ctx) this.volume.gain.setTargetAtTime(this.volLevel(), this.ctx.currentTime, 0.05);
+  }
+  /** Fade everything (leaving, the sleep timer): 1 full … 0 silent. */
+  fade(k: number, tc = 0.1): void {
+    this.fadeK = k;
+    if (this.ctx) this.volume.gain.setTargetAtTime(this.volLevel(), this.ctx.currentTime, tc);
+  }
+
+  /** Plug and pull cables to match the project (each fades over ~20 ms). */
+  private patch(): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const want = new Set<string>();
+    for (const c of this.p.cables) {
+      const a = this.jacks.get(c.from), b = this.jacks.get(c.to);
+      if (!a || !b) continue;
+      const key = `${c.from}>${c.to}`;
+      want.add(key);
+      if (this.wires.has(key)) continue;
+      const w = ctx.createGain();
+      w.gain.value = 0;
+      a.connect(w).connect(b);
+      w.gain.setTargetAtTime(1, t, 0.006);
+      this.wires.set(key, w);
+    }
+    for (const [key, w] of this.wires) {
+      if (want.has(key)) continue;
+      this.wires.delete(key);
+      w.gain.setTargetAtTime(0, t, 0.006);
+      setTimeout(() => w.disconnect(), 80);
+    }
+  }
+
+  // ---------- the conductor ----------
+  private tick(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // fell behind (the tab was frozen): carry on from now, keeping the count of steps
+    if (this.nextT < now - 0.05) {
+      const sd = this.stepDur;
+      const skip = Math.ceil((now + 0.05 - this.nextT) / sd);
+      for (let i = 0; i < skip; i++) this.advance();
+      this.nextT += skip * sd;
+    }
+    const ahead = document.hidden ? 1.6 : 0.1;
+    while (this.nextT < now + ahead) {
+      this.schedule(this.nextT);
+      this.nextT += this.stepDur;
+      this.advance();
+    }
+  }
+  /** On to the next 16th (and at a bar line, maybe the next pattern). */
+  private advance(): void {
+    this.step++;
+    if (!this.playing) return;
+    this.patStep = (this.patStep + 1) % STEPS;
+    if (this.patStep === 0) this.barLine();
+  }
+  private barLine(): void {
+    const p = this.p;
+    if (this.queued !== null) { p.cur = this.queued; this.queued = null; }
+    else if (p.chainOn && p.chain.length) { this.chainPos = (this.chainPos + 1) % p.chain.length; p.cur = p.chain[this.chainPos]; }
+  }
+
+  private swung(s: number, t: number): number { return s % 2 ? t + (this.p.swing * this.stepDur) / 3 : t; }
+
+  private schedule(t0: number): void {
+    const p = this.p, sd = this.stepDur;
+    this.stepZero = t0 - this.step * sd;
+    const ps = this.patStep;
+    const t = this.swung(ps, t0);
+    if (this.metronome && this.step % 4 === 0) this.click(t, this.step % 16 === 0);
+    if (this.step % 4 === 0) this.events.push({ t, k: 'tick', beat: (this.step / 4) % 4 });
+    this.arpTick(t0, sd);
+    // pads held with FILL on: a hit on every 16th
+    for (const [tr, v] of this.fills) this.hit(tr, t, v);
+    if (!this.playing) return;
+    if (ps === 0) this.events.push({ t, k: 'bar', pat: p.cur, pos: this.chainPos });
+    this.events.push({ t, k: 'step', s: ps });
+    const pat = p.pats[p.cur];
+    const solo = p.tracks.some(x => x.solo);
+    for (let tr = 0; tr < TRACKS.length; tr++) {
+      const v = pat.vel[tr][ps];
+      if (!v) continue;
+      const set = p.tracks[tr];
+      if (solo ? !set.solo : set.mute) continue;
+      if (this.skip.delete(`${tr}:${this.step}`)) continue;
+      if (Math.random() >= PROB[pat.prob[tr][ps]]) continue;
+      const r = pat.rat[tr][ps];
+      for (let j = 0; j < r; j++) {
+        const at = t + (j * sd) / r, vel = VEL[v] * Math.pow(0.82, j);
+        if (tr === DRUMS) {
+          const n = pat.note[ps];
+          if (n) this.synthNote(n + Math.round((set.pitch - 0.5) * 24), at, vel * (0.4 + 0.6 * set.vol), (sd / r) * (0.35 + set.decay * 1.6));
+        } else this.hit(tr, at, vel);
+      }
+    }
+  }
+
+  /** A drum hit on track `tr`, at `t`. */
+  private hit(tr: number, t: number, vel: number): void {
+    const ctx = this.ctx!;
+    const set = this.p.tracks[tr];
+    if (tr === 3 && this.openHat) {   // a closed hat chokes the open one
+      this.openHat.gain.cancelScheduledValues(t);
+      this.openHat.gain.setTargetAtTime(0, t, 0.006);
+    }
+    const g = DRUM_VOICES[tr](ctx, this.trackOut[tr], t, vel, set, this.bank);
+    if (tr === 4 && g) this.openHat = g;
+    this.events.push({ t, k: 'hit', tr, vel });
+  }
+  private synthNote(n: number, t: number, vel: number, dur: number): void {
+    this.synth.noteOn(n, t, vel);
+    this.synth.noteOff(n, t + dur);
+    this.events.push({ t, k: 'note', n, vel, dur });
+  }
+
+  // ---------- playing live ----------
+  /** Hit a pad now (drum tracks 0–7). Recording: it's written to the nearest step. Returns that step, if written. */
+  pad(tr: number, vel = 0.85): number | null {
+    if (!this.ctx) return null;
+    const t = this.ctx.currentTime + 0.005;
+    this.hit(tr, t, vel);
+    return this.recordAt(tr, vel);
+  }
+  /** Where something played now lands on the grid (recording only): the step, written in. */
+  private recordAt(tr: number, vel: number, note = 0): number | null {
+    if (!this.recording || !this.playing || !this.ctx) return null;
+    const sd = this.stepDur;
+    // the step you meant: the nearest one to what you heard
+    const heard = this.heard();
+    const k = Math.round((heard - this.stepZero) / sd);
+    const at = ((this.patStepAt(k) % STEPS) + STEPS) % STEPS;
+    const pat = this.p.pats[this.p.cur];
+    pat.vel[tr][at] = vel > 0.9 ? 3 : vel > 0.6 ? 2 : 1;
+    pat.prob[tr][at] = 0; pat.rat[tr][at] = 1;
+    if (tr === DRUMS) pat.note[at] = note;
+    // (if that step is still to be scheduled this time round, it mustn't play twice)
+    if (k >= this.step) this.skip.add(`${tr}:${k}`);
+    return at;
+  }
+  /** The pattern step that absolute step `k` falls on. */
+  private patStepAt(k: number): number { return this.patStep + (k - this.step); }
+
+  /** A key on the synth goes down (or the arpeggiator takes it). */
+  keyOn(n: number, vel = 0.85): number | null {
+    if (!this.ctx) return null;
+    if (this.p.synth.arp !== 'off') {
+      if (!this.arpHeld.includes(n)) this.arpHeld.push(n);
+      return null;
+    }
+    this.synth.noteOn(n, this.ctx.currentTime + 0.005, vel);
+    this.events.push({ t: this.ctx.currentTime, k: 'note', n, vel, dur: 0.3 });
+    return this.recordAt(DRUMS, vel, n);
+  }
+  keyOff(n: number): void {
+    if (!this.ctx) return;
+    this.arpHeld = this.arpHeld.filter(x => x !== n);
+    this.synth.noteOff(n, this.ctx.currentTime + 0.005);
+  }
+  allOff(): void { this.arpHeld = []; this.synth?.allOff(); }
+
+  /** The arpeggiator: the held notes, in turn, on the grid. */
+  private arpTick(t0: number, sd: number): void {
+    const s = this.p.synth;
+    if (s.arp === 'off' || !this.arpHeld.length) { this.arpI = 0; return; }
+    const odd = this.step % 2 === 1;
+    const offs = s.arpRate === 0 ? (odd ? [] : [0]) : s.arpRate === 1 ? [0] : s.arpRate === 2 ? (odd ? [1 / 3] : [0, 2 / 3]) : [0, 0.5];
+    const gap = s.arpRate === 0 ? 2 * sd : s.arpRate === 1 ? sd : s.arpRate === 2 ? (2 * sd) / 3 : sd / 2;
+    const notes: number[] = [];
+    const held = [...this.arpHeld].sort((a, b) => a - b);
+    for (let o = 0; o < s.arpOct; o++) for (const n of held) notes.push(n + 12 * o);
+    for (const off of offs) {
+      let n: number;
+      if (s.arp === 'up') n = notes[this.arpI % notes.length];
+      else if (s.arp === 'down') n = notes[notes.length - 1 - (this.arpI % notes.length)];
+      else { do n = notes[Math.floor(Math.random() * notes.length)]; while (notes.length > 1 && n === this.arpLast); }
+      this.arpI++;
+      this.arpLast = n;
+      this.synthNote(n, this.swung(this.step, t0) + off * sd, 0.8, gap * 0.7);
+    }
+  }
+
+  // ---------- transport ----------
+  play(): void {
+    if (!this.ctx || this.playing) return;
+    // from the next 16th, at the top of the pattern
+    this.playing = true;
+    this.patStep = 0;
+    this.chainPos = 0;
+    if (this.p.chainOn && this.p.chain.length) this.p.cur = this.p.chain[0];
+  }
+  stop(): void {
+    this.playing = false;
+    this.recording = false;
+    this.queued = null;
+    this.skip.clear();
+    this.synth?.allOff();
+  }
+  /** Switch pattern: at once when stopped, at the next bar line while playing. */
+  choose(i: number): void {
+    if (i < 0 || i >= PATTERNS) return;
+    if (this.playing) this.queued = i;
+    else this.p.cur = i;
+  }
+  /** The current place in the pattern (0–15) as heard (for the step lights). */
+  heardStep(): number { return this.patStep; }
+  /** Seconds to the next bar line, and that moment's audio frame (the looper starts there). */
+  nextBar(): { t: number; frame: number; barFrames: number } {
+    const ctx = this.ctx!;
+    const sd = this.stepDur;
+    const toBar = (STEPS - (this.step % STEPS)) % STEPS;
+    const t = this.nextT + toBar * sd;
+    return { t, frame: Math.round(t * ctx.sampleRate), barFrames: Math.round(STEPS * sd * ctx.sampleRate) };
+  }
+  stompLooper(): void {
+    const lp = this.pedals.get('loop');
+    if (!lp?.stomp || !this.ctx) return;
+    const b = this.nextBar();
+    lp.stomp(b.frame, b.barFrames);
+  }
+
+  /** The metronome's click (straight to the speakers, whatever's patched). */
+  private click(t: number, down: boolean): void {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = down ? 1800 : 1200;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.001);
+    g.gain.setTargetAtTime(0, t + 0.001, 0.012);
+    o.connect(g).connect(this.side);
+    o.start(t); o.stop(t + 0.08);
+  }
+
+  private purrNode: { g: GainNode; src: AudioBufferSourceNode; lfo: OscillatorNode } | null = null;
+  /** The cat purrs while it's petted. */
+  purr(on: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (on && !this.purrNode) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.bank.noise; src.loop = true;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160; lp.Q.value = 3;
+      const am = ctx.createGain(); am.gain.value = 0.5;
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 24;
+      const depth = ctx.createGain(); depth.gain.value = 0.5;
+      lfo.connect(depth).connect(am.gain);
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(lp).connect(am).connect(g).connect(this.side);
+      src.start(); lfo.start();
+      g.gain.setTargetAtTime(0.9, ctx.currentTime, 0.15);
+      this.purrNode = { g, src, lfo };
+    } else if (!on && this.purrNode) {
+      const n = this.purrNode;
+      this.purrNode = null;
+      n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+      n.src.stop(ctx.currentTime + 1.2); n.lfo.stop(ctx.currentTime + 1.2);
+    }
+  }
+
+  // ---------- what the picture needs ----------
+  takeEvents(now: number): HomeEvent[] {
+    if (!this.events.length) return [];
+    const due: HomeEvent[] = [], later: HomeEvent[] = [];
+    for (const e of this.events) (e.t <= now ? due : later).push(e);
+    this.events = later;
+    return due;
+  }
+  /** How loud a jack is now (0–1, smoothed): for the light along its cables, the meters. */
+  level(jack: string): number {
+    const ctx = this.ctx;
+    const node = this.jacks.get(jack);
+    if (!ctx || !node) return 0;
+    let m = this.meters.get(jack);
+    if (!m) {
+      const a = ctx.createAnalyser();
+      a.fftSize = 256;
+      node.connect(a);
+      m = { a, v: 0 };
+      this.meters.set(jack, m);
+    }
+    m.a.getFloatTimeDomainData(this.buf);
+    let s = 0;
+    for (let i = 0; i < this.buf.length; i++) s += this.buf[i] * this.buf[i];
+    const rms = Math.min(1, Math.sqrt(s / this.buf.length) * 3.2);
+    m.v = rms > m.v ? rms : m.v * 0.9 + rms * 0.1;
+    return m.v;
+  }
+  /** What reaches the speakers: its level (0–1) and the waveform. */
+  out(): { rms: number; wave: Float32Array } {
+    if (!this.ctx || !this.analyser) return { rms: 0, wave: this.wave };
+    this.analyser.getFloatTimeDomainData(this.wave);
+    let s = 0;
+    for (let i = 0; i < this.wave.length; i++) s += this.wave[i] * this.wave[i];
+    return { rms: Math.min(1, Math.sqrt(s / this.wave.length) * 2.5), wave: this.wave };
+  }
+
+  // ---------- the cassette: recording the speakers to a WAV ----------
+  /** Record `bars` bars from the next bar line; progress goes 0–1. */
+  async record(bars: number, progress: (k: number) => void): Promise<Blob | null> {
+    const ctx = this.ctx, tape = this.tape;
+    if (!ctx || !tape) return null;
+    const from = this.playing ? this.nextBar().t : ctx.currentTime + 0.05;
+    const len = bars * STEPS * this.stepDur + 1.5;   // (and a little of the tail)
+    const L: Float32Array[] = [], R: Float32Array[] = [];
+    let got = 0;
+    const need = Math.round(len * ctx.sampleRate);
+    return new Promise(resolve => {
+      tape.port.onmessage = (e: MessageEvent<{ L: Float32Array; R: Float32Array }>) => {
+        L.push(e.data.L); R.push(e.data.R);
+        got += e.data.L.length;
+        progress(Math.min(1, got / need));
+        if (got >= need) {
+          tape.port.postMessage({ on: false });
+          tape.port.onmessage = null;
+          const join = (a: Float32Array[]) => { const o = new Float32Array(need); let k = 0; for (const x of a) { o.set(x.subarray(0, Math.min(x.length, need - k)), k); k += x.length; if (k >= need) break; } return o; };
+          resolve(wav(join(L), join(R), ctx.sampleRate));
+        }
+      };
+      setTimeout(() => tape.port.postMessage({ on: true }), Math.max(0, (from - ctx.currentTime) * 1000));
+    });
+  }
+}

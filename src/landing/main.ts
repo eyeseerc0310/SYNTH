@@ -6,8 +6,8 @@
 // over the sky; then the places to go fade in below it, one card after the
 // other (places.ts). Coming back in the same visit, they come straight away.
 //
-// THE CARDS. SHALLOWS and UNDERGROWTH show their places live (preview.ts), as
-// you left them; pointed at or focused, the card lifts and its picture
+// THE CARDS. SHALLOWS, UNDERGROWTH and HOMEBASE show their places live
+// (preview.ts), as you left them; pointed at or focused, the card lifts and its picture
 // quickens. The place still to come shows drifting fog (fog.ts) and only
 // wobbles when pressed.
 //
@@ -21,7 +21,9 @@
 // wide sea that grows until the reef fills the screen. UNDERGROWTH: out of the cloud we're over
 // the treetops and drop through them (canopy.ts), leaves and branches rushing
 // past with the sun flickering through, the forest floor filling the gaps,
-// slowing onto it. The wind gives way to the place's own sound. The address
+// slowing onto it. HOMEBASE: out of the cloud there's a city rooftop at dusk
+// or at night (rooftop.ts), a skylight glowing in the middle of it; we fall
+// through the skylight into the room and settle over the desk. The wind gives way to the place's own sound. The address
 // becomes the place's page, so the browser's Back rises back up: its sound
 // fades, it falls away (up through the trees for UNDERGROWTH) into fog, we
 // come up through the clouds and the cards come back. The place's own Back
@@ -48,9 +50,10 @@ import { Clouds } from './clouds';
 import { Birds } from './birds';
 import { SkySound } from './sound';
 import { buildCards } from './places';
-import { forestPreview, reefPreview, type Preview } from './preview';
+import { deskPreview, forestPreview, reefPreview, type Preview } from './preview';
 import { Canopy } from './canopy';
 import { Seaward } from './seaward';
+import { Rooftop } from './rooftop';
 import { PALETTES, type Palette } from '../forest/palettes';
 import { PALETTES as SEA_PALETTES, type Palette as SeaPalette } from '../ocean/palettes';
 import { lastSea } from '../shared/shallows';
@@ -250,20 +253,22 @@ type Mount = (host: HTMLElement, opts: { embedded: boolean; onBack: () => void }
 interface Dest {
   id: string; href: string; card: HTMLButtonElement; host: HTMLElement;
   load: () => Promise<Mount>;
-  /** UNDERGROWTH: after the clouds, down through the trees. */
-  canopy: boolean;
+  /** After the clouds: onto a wide sea (SHALLOWS), down through the trees (UNDERGROWTH), or through a rooftop's skylight (HOMEBASE). */
+  way: Way;
   mod: Promise<Mount> | null;
   handle: PlaceHandle | null;
 }
-const HOW: Record<string, { load: () => Promise<Mount>; canopy: boolean }> = {
-  shallows: { load: () => import('../ocean/main').then(m => m.mountOcean), canopy: false },
-  undergrowth: { load: () => import('../forest/main').then(m => m.mountForest), canopy: true },
+type Way = 'sea' | 'trees' | 'roof';
+const HOW: Record<string, { load: () => Promise<Mount>; way: Way }> = {
+  shallows: { load: () => import('../ocean/main').then(m => m.mountOcean), way: 'sea' },
+  undergrowth: { load: () => import('../forest/main').then(m => m.mountForest), way: 'trees' },
+  homebase: { load: () => import('../home/main').then(m => m.mountHome), way: 'roof' },
 };
 const dests = new Map<string, Dest>();
 for (const { place, card, canvas } of buildCards(places)) {
   if (place.picture === 'fog') pictures.push(new Fog(canvas, place.tint));
   else {
-    const p = place.picture === 'reef' ? reefPreview(canvas) : forestPreview(canvas);
+    const p = place.picture === 'reef' ? reefPreview(canvas) : place.picture === 'desk' ? deskPreview(canvas) : forestPreview(canvas);
     previews.push(p);
     const quick = (on: boolean) => () => { p.fast = on; };
     card.addEventListener('pointerenter', quick(true));
@@ -318,6 +323,7 @@ const main = document.querySelector<HTMLElement>('.l-main')!;
 const canopy = new Canopy();
 let canopyPal: Palette = PALETTES[0];
 const seaward = new Seaward();
+const rooftop = new Rooftop();
 let seaPal: SeaPalette = SEA_PALETTES[0];
 
 // Each place lives in its own part of the site; it's fetched once the cards are
@@ -327,7 +333,7 @@ const load = (d: Dest): Promise<Mount> => {
   return d.mod;
 };
 /** A place's bar and panel stay out of sight until we've landed, then fade in. */
-const PLACE_UI = '.o-bar, .o-panel, .o-edge';
+const PLACE_UI = '.o-bar, .o-panel, .o-edge, .hb-nav';
 
 async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void> {
   if (mode !== 'sky') return;
@@ -367,10 +373,11 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
   // (SHALLOWS: through the last puffs of cloud, gulls below, onto one spot of a wide sea)
   const trees = !still;
   if (trees) {
-    if (d.canopy) { canopyPal = PALETTES[lastForest().palette]; canopy.resize(W, H); }
+    if (d.way === 'trees') { canopyPal = PALETTES[lastForest().palette]; canopy.resize(W, H); }
+    else if (d.way === 'roof') rooftop.resize(W, H);
     else { seaPal = SEA_PALETTES[lastSea().palette]; seaward.resize(W, H); }
     cam.c = 0;
-    tween('c', 1, 2.1, outCubic);
+    tween('c', 1, d.way === 'roof' ? 2.5 : 2.1, outCubic);
   }
   const zoom = still
     ? host.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 700, easing: 'ease-out', fill: 'both' })
@@ -379,9 +386,9 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
       { transform: 'scale(.5)', offset: 0.35 },
       { transform: 'scale(1.016)', offset: 0.86 },
       { transform: 'scale(1)' },
-    ], { duration: 2100, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
+    ], { duration: d.way === 'roof' ? 2500 : 2100, easing: 'cubic-bezier(.33, .7, .3, 1)', fill: 'both' });
   // (SHALLOWS: the fog clears at once, so the last clouds and the gulls are there to pass)
-  tween('fog', 0, still ? 0.6 : d.canopy ? 0.55 : 0.35, outCubic, 0.1);
+  tween('fog', 0, still ? 0.6 : d.way === 'trees' ? 0.55 : 0.35, outCubic, 0.1);
   await zoom.finished.catch(() => {});
   // landed: the sky rests underneath
   host.classList.remove('arriving');
@@ -465,7 +472,7 @@ setTimeout(() => {
   const all = [...dests.values()];
   const next = (i: number) => { if (i < all.length) idle(() => { void load(all[i]).catch(() => {}).finally(() => next(i + 1)); }); };
   next(0);
-  idle(() => { canopy.resize(W, H); seaward.resize(W, H); });   // (the trees' far leaves and the sea, worked out ahead)
+  idle(() => { canopy.resize(W, H); seaward.resize(W, H); rooftop.resize(W, H); });   // (the trees' far leaves and the sea, worked out ahead)
 }, 7000);
 
 // ---------- the frame ----------
@@ -527,7 +534,8 @@ function draw(dt: number): void {
   let open = 1;
   if (placeOn) open = at!.host.getBoundingClientRect().width / innerWidth;
   if (placeOn && !reduced.matches && (cam.c < 1 || open < 0.995)) {
-    if (at!.canopy) canopy.draw(pxF, cam.c, open, t, canopyPal);
+    if (at!.way === 'trees') canopy.draw(pxF, cam.c, open, t, canopyPal);
+    else if (at!.way === 'roof') rooftop.draw(pxF, cam.c, open, t, lk.cloud);
     else seaward.draw(pxF, cam.c, open, t, seaPal, lk.cloud);
     if (cam.fog > 0.001) drawFog(cam.fog);
   } else if (cam.fog > 0.001 || open < 0.995) drawFog(cam.fog, open);
@@ -612,4 +620,4 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // for testing from the browser console
-Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, cam, canopy, seaward, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });
+Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, cam, canopy, seaward, rooftop, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get home() { return dests.get('homebase')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });

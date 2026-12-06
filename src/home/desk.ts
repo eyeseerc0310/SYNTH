@@ -1,0 +1,945 @@
+// desk.ts (HOMEBASE) — the picture: a wooden desk seen from high above, the
+// gear on it (groovebox, synth, pedals, mixer, speakers), the clutter round
+// the edges, and the patch cables. Low resolution, a limited palette and
+// ordered dithering, like the other places.
+//
+// TWO LAYERS. What never moves (the desk, the gear's bodies, their printed
+// names, the clutter's bodies) is painted once into a still picture and lit
+// (baked): the room's light, the sun through the window, the lamp's warm
+// pool and the gear's shadows, stepped into a few levels with a dither
+// between them. Each frame starts from that and draws what moves on top:
+// knob pointers, LEDs, pads, screens, speaker cones, cables, the cat... lit
+// by the same light (LEDs and screens give their own, and at night they
+// light the room round them). Everything works on plain pixel arrays, so the
+// front page's card can draw it in a worker.
+
+import { BAYER, fbm, hash } from '../shared/noise';
+import type { RGB } from '../shared/colour';
+import { text, textW } from './font';
+import type { Light } from './palettes';
+import { PEDALS, TRACKS, type PedalKind, type Project } from './model';
+import {
+  WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
+  MUG, NOTEBOOK, STICKY, PHONES, PENCILS, LAMP, LAMP_HEAD, LAVA, CASSETTE, PHONE, CAT, WINDOW, VINYL, SNACKS,
+  type Box, type Ctl, type Device,
+} from './layout';
+import type { Rope } from './cables';
+import type { LoopState } from './pedals';
+
+const hexRGB = (s: string): RGB => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+const pk = (r: number, g: number, b: number) => (0xff000000 | (Math.min(255, Math.max(0, b | 0)) << 16) | (Math.min(255, Math.max(0, g | 0)) << 8) | Math.min(255, Math.max(0, r | 0))) | 0;
+const P = (c: RGB) => pk(c[0], c[1], c[2]);
+const dk = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+const lt = (c: RGB, k: number): RGB => [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k];
+
+export const TRACK_COL: RGB[] = [[240, 120, 80], [240, 200, 90], [250, 150, 190], [140, 220, 200], [110, 190, 240], [180, 140, 240], [170, 220, 110], [240, 236, 200], [255, 170, 100]];
+export const CABLE_COL: RGB[] = [[214, 64, 58], [236, 190, 60], [70, 130, 220], [80, 180, 90], [236, 130, 50], [160, 90, 200], [226, 222, 214]];
+
+const WOOD: RGB = [148, 98, 60];
+const GB_BODY: RGB = [54, 56, 63];
+const SYN_BODY: RGB = [224, 214, 192];
+const SYN_CHEEK: RGB = [118, 70, 40];
+const MX_BODY: RGB = [82, 86, 95];
+const SPK_BODY: RGB = [40, 38, 41];
+const KNOB_BLACK: RGB = [30, 30, 34];
+const METAL: RGB = [176, 178, 184];
+const PAD: RGB = [178, 174, 168];
+const LCD: RGB = [30, 44, 40];
+const AMBER: RGB = [255, 186, 92];
+const LED_RED: RGB = [255, 72, 56];
+const LED_GREEN: RGB = [110, 240, 120];
+const INK: RGB = [235, 230, 220];
+const INK_DARK: RGB = [40, 36, 34];
+
+/** What the picture shows this frame (filled in by the page). */
+export interface View {
+  t: number; dt: number;
+  p: Project;
+  knob: Record<string, number>;
+  lit: Record<string, number>;           // buttons' lights (0–1)
+  padFlash: number[];                    // 0–1 each
+  playhead: number;                      // the step playing (−1 stopped)
+  track: number;                         // the track chosen
+  mode: number;                          // step, vel, prob, ratchet
+  gbScreen: string[];
+  synScreen: string[];
+  meters: number[];                      // the mixer's three channels and the master (0–1)
+  out: number;                           // what's reaching the speakers (0–1)
+  pump: number;                          // the speaker cones (0–1, on the kick)
+  keysDown: Set<number>;                 // keys held (semitones from the keyboard's lowest C)
+  pedalOn: Partial<Record<PedalKind, boolean>>;
+  loop: LoopState;
+  ropes: { rope: Rope; col: number; level: number; from: string; to: string }[];
+  dragging: { rope: Rope; col: number } | null;
+  lampOn: boolean;
+  drawer: number;                        // how far the drawer is open (0–1)
+  drawerPedals: PedalKind[];
+  phoneText: string[]; phoneFlash: number; metronome: boolean;
+  muted: boolean; volume: number;
+  tip: string[];
+  tape: number;                          // the cassette's recording progress (−1 not recording)
+  playing: boolean; recording: boolean;
+  purring: boolean;
+  rain: boolean;
+  sparks: { x: number; y: number; age: number }[];
+  calm: boolean;
+  selected: string | null;               // a jack picked up from the keyboard
+}
+
+export class Desk {
+  readonly W = WW;
+  readonly H = WH;
+  img: ImageData;
+  px: Int32Array;
+  private base = new Int32Array(WW * WH);         // the still picture, unlit
+  private lit = new Int32Array(WW * WH);          // … and lit
+  private shadow = new Float32Array(WW * WH);     // 0–1: how much the gear shades the desk here
+  private L = new Float32Array(WW * WH * 3);      // the light (stepped), per pixel
+  private ctls: Ctl[] = [];
+  private light!: Light;
+  // what the clutter's doing
+  private ripple: number[] = [];      // the mug: rings from the kicks (their ages)
+  private steam: { x: number; y: number; age: number }[] = [];
+  private plant = 0; private plantV = 0;
+  private lava = 0;
+  private reels = 0;
+  private ears = 0;                   // the cat's ears twitch on the snare
+  private awake = 0;                  // … and its head comes up when it's loud
+  private loud = 0;
+  private breathe = 0;
+  private sip = 0;                    // a sip just now (the coffee rocks)
+
+  constructor() {
+    this.img = new ImageData(WW, WH);
+    this.px = new Int32Array(this.img.data.buffer);
+  }
+
+  /** Paint and light the still picture (when the board, the light or the lamp changes). */
+  bake(p: Project, light: Light, lampOn: boolean): void {
+    this.light = light;
+    this.ctls = controls(p.board);
+    this.base.fill(0);
+    this.shadow.fill(0);
+    this.paintRoom();
+    this.paintClutter();
+    this.paintSpeaker(SPK_L, true);
+    this.paintSpeaker(SPK_R, false);
+    this.paintBoard(p.board);
+    this.paintMixer();
+    this.paintGroovebox();
+    this.paintSynth();
+    for (const c of this.ctls) {
+      if (c.kind === 'knob') this.paintKnob(c);
+      else if (c.kind === 'jack') this.paintJack(c);
+    }
+    this.lightUp(lampOn);
+  }
+
+  // ---------- painting the still picture ----------
+  private put(x: number, y: number, c: RGB): void {
+    x |= 0; y |= 0;
+    if (x < 0 || y < 0 || x >= WW || y >= WH) return;
+    this.base[y * WW + x] = P(c);
+  }
+  private rect(x: number, y: number, w: number, h: number, c: RGB): void {
+    const v = P(c);
+    for (let j = Math.max(0, y | 0); j < Math.min(WH, (y + h) | 0); j++) this.base.fill(v, j * WW + Math.max(0, x | 0), j * WW + Math.min(WW, (x + w) | 0));
+  }
+  private disc(cx: number, cy: number, r: number, c: RGB | ((dx: number, dy: number, d: number) => RGB | null)): void {
+    for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+      if (d > r) continue;
+      const col = typeof c === 'function' ? c(dx, dy, d / r) : c;
+      if (col) this.put(x, y, col);
+    }
+  }
+  private label(x: number, y: number, s: string, c: RGB, centre = false): void {
+    if (centre) x = Math.round(x - textW(s) / 2);
+    text((a, b) => this.put(a, b, c), x, y, s);
+  }
+  /** A shadow cast down and to the right of a box (soft at its edge). */
+  private castShadow(b: Box, dx = 3, dy = 4, k = 0.6): void {
+    for (let y = b.y + dy; y < b.y + b.h + dy + 2; y++) for (let x = b.x + dx; x < b.x + b.w + dx + 2; x++) {
+      if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
+      const edge = Math.min(x - b.x - dx, y - b.y - dy, b.x + b.w + dx + 1 - x, b.y + b.h + dy + 1 - y);
+      const v = edge >= 1 ? k : k * 0.55;
+      const i = y * WW + x;
+      if (this.shadow[i] < v) this.shadow[i] = v;
+    }
+  }
+  private castDisc(cx: number, cy: number, r: number, k = 0.5): void {
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / r;
+      if (d > 1) continue;
+      const i = y * WW + x, v = d > 0.8 ? k * 0.55 : k;
+      if (this.shadow[i] < v) this.shadow[i] = v;
+    }
+  }
+  /** A device's body: a top face (lit edge at the top and left), a darker front face below it, a shadow. */
+  private body(d: Box & { front: number }, top: RGB, front = dk(top, 0.62), chamfer = 2): void {
+    this.castShadow(d);
+    const fy = d.y + d.h - d.front;
+    for (let y = d.y; y < d.y + d.h; y++) for (let x = d.x; x < d.x + d.w; x++) {
+      const ex = Math.min(x - d.x, d.x + d.w - 1 - x), ey = Math.min(y - d.y, d.y + d.h - 1 - y);
+      if (ex + ey < chamfer) continue;   // the rounded corners
+      let c: RGB;
+      if (y >= fy) c = y === fy ? dk(top, 0.8) : y === d.y + d.h - 1 ? dk(front, 0.75) : front;
+      else if (y === d.y || x === d.x) c = lt(top, 0.18);
+      else if (x === d.x + d.w - 1) c = dk(top, 0.85);
+      else c = top;
+      this.put(x, y, c);
+    }
+  }
+
+  private paintRoom(): void {
+    // the desk: one slab of wood, its grain running across, a seam or two
+    for (let y = 16; y < WH; y++) for (let x = 0; x < WW; x++) {
+      const g = fbm(x * 0.012, y * 0.22, 7, 3) + 0.25 * fbm(x * 0.05, y * 0.6, 9, 2);
+      const knot = fbm(x * 0.04, y * 0.04, 13, 2);
+      let k = g < 0.42 ? 0.86 : g < 0.56 ? 1 : 1.09;
+      if (knot > 0.72) k *= 0.88;
+      const seam = y === 132 || y === 250;
+      this.put(x, y, seam ? dk(WOOD, 0.62) : dk(WOOD, k));
+    }
+    // the desk's front edge
+    this.rect(0, WH - 6, WW, 6, dk(WOOD, 0.62));
+    this.rect(0, WH - 6, WW, 1, lt(WOOD, 0.1));
+    // the wall behind, and the window in it (the sky is drawn each frame)
+    this.rect(0, 0, WW, 16, [58, 52, 60]);
+    this.rect(0, 14, WW, 2, [40, 36, 42]);
+    const w = WINDOW;
+    this.rect(w.x - 3, 0, w.w + 6, w.h + 2, [214, 206, 192]);
+    this.rect(w.x - 3, w.h, w.w + 6, 3, [238, 232, 220]);   // the sill
+    // the drawer's front and handle
+    const d = DRAWER;
+    this.rect(d.x, WH - 6, d.w, 6, dk(WOOD, 0.55));
+    this.rect(d.x + d.w / 2 - 14, WH - 4, 28, 2, METAL);
+    this.label(d.x + 6, WH - 5, '', INK);
+  }
+
+  private paintClutter(): void {
+    // the plant's pot (its leaves move: drawn each frame)
+    this.castDisc(36 + 3, 160 + 4, 12);
+    this.disc(36, 160, 12, (dx, dy, d) => d > 0.85 ? [150, 78, 52] : dx + dy < -6 ? [214, 122, 82] : [188, 102, 66]);
+    this.disc(36, 160, 9, [70, 50, 36]);
+    // a record and its sleeve
+    const v = VINYL;
+    this.castShadow({ x: v.x, y: v.y + 22, w: 44, h: 22 }, 2, 3, 0.4);
+    this.rect(v.x, v.y + 22, 44, 22, [70, 120, 150]);
+    this.rect(v.x + 4, v.y + 26, 20, 2, [236, 200, 90]);
+    this.rect(v.x + 4, v.y + 30, 14, 2, [236, 200, 90]);
+    this.castDisc(v.x + 26, v.y + 20, 20, 0.45);
+    this.disc(v.x + 24, v.y + 18, 20, (_x, _y, d) => d < 0.32 ? (d < 0.06 ? [20, 20, 22] : [200, 70, 60]) : (Math.round(d * 14) % 2 ? [26, 26, 30] : [36, 36, 40]));
+    // the notebook: a dark red cover, its spiral, a band
+    const n = NOTEBOOK;
+    this.castShadow(n, 2, 3, 0.45);
+    this.rect(n.x, n.y, n.w, n.h, [122, 44, 44]);
+    this.rect(n.x + 1, n.y + 1, n.w - 2, 1, [150, 64, 60]);
+    for (let y = n.y + 3; y < n.y + n.h - 2; y += 4) this.rect(n.x - 2, y, 5, 2, METAL);
+    this.rect(n.x + n.w - 12, n.y, 3, n.h, [30, 26, 26]);
+    this.rect(n.x + 14, n.y + 10, 40, 12, [232, 222, 200]);
+    this.label(n.x + 16, n.y + 14, 'SONGS', INK_DARK);
+    // the sticky note's paper (its words are drawn each frame)
+    this.castShadow(STICKY, 1, 2, 0.35);
+    this.rect(STICKY.x, STICKY.y, STICKY.w, STICKY.h, [246, 222, 104]);
+    this.rect(STICKY.x, STICKY.y, STICKY.w, 3, [232, 204, 84]);
+    // the headphones: two cups and the band
+    const h = PHONES;
+    for (const cx of [h.x + 14, h.x + h.w - 14]) {
+      this.castDisc(cx + 3, h.y + 36, 14, 0.5);
+      this.disc(cx, h.y + 32, 14, (dx, dy, d) => d > 0.86 ? [24, 24, 26] : d > 0.55 ? [46, 46, 50] : dx + dy < -4 ? [80, 80, 86] : [60, 60, 66]);
+    }
+    for (let i = 0; i <= 40; i++) {
+      const u = i / 40, x = h.x + 14 + (h.w - 28) * u, y = h.y + 22 - Math.sin(Math.PI * u) * 18;
+      for (let k = 0; k < 4; k++) this.put(x, y + k, k === 0 ? [90, 90, 96] : [34, 34, 38]);
+    }
+    // the pencil cup
+    this.castDisc(PENCILS.x + 13, PENCILS.y + 15, 11, 0.5);
+    this.disc(PENCILS.x + 11, PENCILS.y + 13, 11, (_x, _y, d) => d > 0.8 ? [60, 90, 110] : [40, 64, 80]);
+    const pens: RGB[] = [[230, 196, 70], [214, 64, 58], [70, 130, 220], [240, 240, 240], [80, 180, 90]];
+    pens.forEach((c, i) => { const a = i * 1.3; this.disc(PENCILS.x + 11 + Math.cos(a) * 5, PENCILS.y + 13 + Math.sin(a) * 5, 2, c); });
+    // the mug's body (the coffee moves)
+    this.castDisc(MUG.x + 13, MUG.y + 15, 11, 0.55);
+    this.rect(MUG.x + 18, MUG.y + 9, 6, 8, [214, 206, 192]);
+    this.rect(MUG.x + 19, MUG.y + 11, 3, 4, dk(WOOD, 0.9));
+    this.disc(MUG.x + 10, MUG.y + 13, 10.5, (dx, dy, d) => d > 0.86 ? (dx + dy < 0 ? [250, 246, 236] : [196, 188, 176]) : [64, 40, 26]);
+    // the lava lamp: its base, the glass (the wax is drawn each frame), its cap
+    const l = LAVA;
+    this.castShadow({ x: l.x + 2, y: l.y + 10, w: l.w - 4, h: l.h - 10 }, 3, 3, 0.45);
+    this.rect(l.x + 2, l.y + l.h - 12, l.w - 4, 12, [150, 150, 160]);
+    this.rect(l.x + 4, l.y, l.w - 8, 6, [150, 150, 160]);
+    // the cassette deck
+    const c = CASSETTE;
+    this.body({ ...c, front: 6 }, [70, 66, 62]);
+    this.rect(c.x + 8, c.y + 6, 50, 30, [30, 28, 28]);
+    this.rect(c.x + 10, c.y + 8, 46, 26, [196, 190, 176]);   // the tape's label
+    this.rect(c.x + 14, c.y + 15, 38, 11, [40, 36, 34]);      // its window
+    for (let i = 0; i < 4; i++) this.rect(c.x + 62 + (i % 2) * 13, c.y + 8 + Math.floor(i / 2) * 12, 11, 9, [150, 146, 140]);
+    this.label(c.x + 62, c.y + 34, 'REC', [214, 64, 58]);
+    // the phone (its screen is drawn each frame)
+    this.body({ ...PHONE, front: 2 }, [36, 36, 40], [20, 20, 24], 3);
+    // the lamp: a heavy round foot, an arm reaching over the synth, the shade
+    const fx = LAMP.x + 24, fy = LAMP.y + 22;
+    this.castDisc(fx + 3, fy + 4, 15, 0.55);
+    this.disc(fx, fy, 15, (dx, dy, d) => d > 0.88 ? [28, 52, 44] : dx + dy < -8 ? [80, 128, 108] : [50, 92, 76]);
+    // the snacks: a crinkled bag
+    this.castShadow(SNACKS, 2, 3, 0.4);
+    for (let y = SNACKS.y; y < SNACKS.y + SNACKS.h; y++) for (let x = SNACKS.x; x < SNACKS.x + SNACKS.w; x++) {
+      const k = hash(x >> 1, y >> 1, 5) > 0.7 ? 1.18 : 1;
+      this.put(x, y, dk([210, 70, 60], 0.85 * k));
+    }
+    this.rect(SNACKS.x + 6, SNACKS.y + 10, 22, 8, [246, 210, 90]);
+    this.label(SNACKS.x + 7, SNACKS.y + 11, 'CHIP', [150, 40, 30]);
+  }
+
+  private paintSpeaker(d: Device, withJack: boolean): void {
+    this.body(d, [52, 50, 54], SPK_BODY, 2);
+    // the front: a woofer and a tweeter (their cones are drawn each frame)
+    const cx = d.x + d.w / 2, fy = d.y + d.h - d.front;
+    this.disc(cx, fy + 9, 6, [18, 18, 20]);
+    this.disc(cx, d.y + d.h - 27, 22, [18, 18, 20]);
+    for (const sx of [d.x + 5, d.x + d.w - 6]) for (const sy of [fy + 3, d.y + d.h - 5]) this.disc(sx, sy, 1.5, METAL);
+    this.label(cx, fy + 18, withJack ? 'L' : 'R', [90, 88, 92], true);
+    // the top: a little brand plate
+    this.rect(d.x + 8, d.y + 10, 26, 7, [30, 30, 32]);
+    this.label(d.x + 10, d.y + 11, 'HOME', [150, 148, 150]);
+  }
+
+  private paintBoard(board: readonly PedalKind[]): void {
+    this.body(BOARD, [40, 40, 44], [26, 26, 30], 2);
+    // the board's rails
+    for (let x = BOARD.x + 4; x < BOARD.x + BOARD.w - 4; x++) for (const y of [BOARD.y + 6, BOARD.y + BOARD.h - 12]) this.put(x, y, [60, 60, 66]);
+    board.forEach((kind, i) => this.paintPedal(kind, pedalBox(i)));
+  }
+  paintPedal(kind: PedalKind, b: Box): void {
+    const info = PEDALS[kind], col = hexRGB(info.colour);
+    this.body({ ...b, front: 5 }, col, dk(col, 0.6), 2);
+    this.label(b.x + b.w / 2, b.y + 12, info.label, dk(col, 0.35), true);
+    // the footswitch's ring
+    const fx = b.x + 23, fy = b.y + 56;
+    this.disc(fx, fy, 8, (_x, _y, d) => d > 0.82 ? dk(METAL, 0.55) : null);
+    // a spring or a room for the reverb, a tape window for the looper
+    if (kind === 'verb') for (let x = b.x + 30; x < b.x + 42; x++) this.put(x, b.y + 41 + (x % 3 === 0 ? 0 : 1), dk(col, 0.4));
+  }
+
+  private paintMixer(): void {
+    this.body(MX, MX_BODY, dk(MX_BODY, 0.6), 2);
+    const names = ['GRV', 'SYN', 'AUX', 'OUT'];
+    for (let i = 0; i < 4; i++) {
+      const x = MX.x + 6 + i * 29;
+      if (i) for (let y = MX.y + 3; y < MX.y + MX.h - 8; y++) this.put(x - 3, y, dk(MX_BODY, 0.8));
+      this.label(x + 11, MX.y + 27, names[i], INK, true);
+      // the fader's slot
+      this.rect(x + 10, MX.y + 36, 2, 50, [16, 16, 18]);
+      for (let k = 0; k <= 4; k++) this.rect(x + 6, MX.y + 36 + k * 12, 3, 1, dk(INK, 0.7));
+    }
+    // the master's needle meter
+    this.rect(MX.x + 93, MX.y + 13, 24, 11, [236, 222, 186]);
+  }
+
+  private paintGroovebox(): void {
+    this.body(GB, GB_BODY);
+    const s = GBL.screen;
+    this.rect(s.x - 2, s.y - 2, s.w + 4, s.h + 4, [22, 22, 26]);
+    this.rect(s.x, s.y, s.w, s.h, LCD);
+    // the pads' wells
+    for (const c of this.ctls) {
+      if (c.kind === 'pad') { this.rect(c.x - 1, c.y - 1, c.w + 2, c.h + 2, [28, 28, 32]); this.rect(c.x, c.y, c.w, c.h, PAD); this.rect(c.x, c.y, c.w, 1, lt(PAD, 0.3)); this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(PAD, 0.75)); }
+      if (c.kind === 'step') { this.rect(c.x, c.y, c.w, c.h, [210, 204, 194]); this.rect(c.x, c.y + c.h - 1, c.w, 1, [150, 144, 136]); }
+      if (c.kind === 'button' && c.dev === 'gb') {
+        const col: RGB = c.id === 'gb.rec' ? [180, 60, 54] : c.id === 'gb.play' ? [70, 150, 90] : [96, 98, 106];
+        this.rect(c.x, c.y, c.w, c.h, col);
+        this.rect(c.x, c.y, c.w, 1, lt(col, 0.25));
+        this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(col, 0.6));
+      }
+    }
+    // the printed names under the buttons
+    const bx = GB.x + 96;
+    ['PLAY', 'STOP', 'REC'].forEach((n, i) => this.label(bx + i * 24 + 10, GB.y + 72, n, INK, true));
+    'ABCD'.split('').forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 90, n, INK, true));
+    ['STEP', 'VEL', 'PROB', 'RAT'].forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 107, n, INK, true));
+    ['FILL', 'MUTE', 'SOLO', 'COPY', 'PASTE', 'CLEAR', 'GEN', 'CHAIN'].forEach((n, i) => this.label(bx + (i % 4) * 22 + 9, GB.y + 123 + Math.floor(i / 4) * 14, n, INK, true));
+    this.label(GB.x + GB.w - 26, GB.y + 3, 'HB-16', [240, 150, 80]);
+    // a sticker on its corner
+    this.disc(GB.x + 178, GB.y + 160, 5, (_x, _y, d) => d > 0.8 ? [250, 250, 250] : [250, 210, 70]);
+    this.put(GB.x + 176, GB.y + 159, INK_DARK); this.put(GB.x + 180, GB.y + 159, INK_DARK);
+    for (let i = -2; i <= 2; i++) this.put(GB.x + 178 + i, GB.y + 162 + (Math.abs(i) === 2 ? -1 : 0), INK_DARK);
+  }
+
+  private paintSynth(): void {
+    // wooden cheeks either side of a cream panel
+    const s = SYN;
+    this.body(s, SYN_BODY, dk(SYN_BODY, 0.62));
+    for (const x of [s.x, s.x + s.w - 6]) {
+      for (let y = s.y + 1; y < s.y + s.h; y++) for (let k = 0; k < 6; k++) {
+        const g = fbm((x + k) * 0.3, y * 0.05, 3, 2);
+        this.put(x + k, y, y >= s.y + s.h - s.front ? dk(SYN_CHEEK, 0.6) : dk(SYN_CHEEK, g > 0.5 ? 1.1 : 0.92));
+      }
+    }
+    const sc = SYNL.screen;
+    this.rect(sc.x - 2, sc.y - 2, sc.w + 4, sc.h + 4, [60, 56, 50]);
+    this.rect(sc.x, sc.y, sc.w, sc.h, LCD);
+    // the panel's printed sections
+    this.rect(s.x + 8, s.y + 30, s.w - 16, 1, dk(SYN_BODY, 0.8));
+    // buttons
+    for (const c of this.ctls) {
+      if (c.dev !== 'syn' || c.kind !== 'button') continue;
+      this.rect(c.x, c.y, c.w, c.h, [80, 76, 70]);
+      this.rect(c.x, c.y, c.w, 1, [120, 116, 108]);
+    }
+    this.label(s.x + 103, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 126, s.y + 3, 'SCALE', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 157, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 148, s.y + 14, '-', INK);
+    this.label(s.x + 162, s.y + 14, '+', INK);
+    this.label(s.x + 180, s.y + 13, 'HB', [200, 90, 60]);
+    this.label(s.x + 176, s.y + 20, 'SYN', dk(SYN_BODY, 0.5));
+    // the keys' bed
+    const k = SYNL.keys;
+    this.rect(k.x - 3, k.y - 3, 15 * k.white + 6, k.h + 5, [36, 30, 26]);
+    let wi = 0;
+    for (let n = 0; n < k.count; n++) {
+      if (isBlack(n)) continue;
+      const x = k.x + wi * k.white;
+      this.rect(x, k.y, k.white - 1, k.h, [244, 240, 230]);
+      this.rect(x, k.y + k.h - 3, k.white - 1, 3, [206, 200, 188]);
+      wi++;
+    }
+    for (const c of this.ctls) if (c.kind === 'key' && c.w < 10) { this.rect(c.x, c.y, c.w, c.h, [26, 24, 24]); this.rect(c.x + 1, c.y + c.h - 4, c.w - 2, 3, [60, 56, 54]); }
+  }
+
+  private paintKnob(c: Ctl): void {
+    const cx = c.cx!, cy = c.cy!;
+    const onPedal = c.dev.startsWith('pd.');
+    const body: RGB = onPedal ? [26, 26, 28] : c.dev === 'syn' ? [40, 38, 38] : KNOB_BLACK;
+    this.castDisc(cx + 1.5, cy + 2, 4.6, 0.5);
+    this.disc(cx, cy, 4.6, (dx, dy, d) => d > 0.84 ? dk(body, 0.6) : dx + dy < -3 ? lt(body, 0.22) : body);
+    const labCol: RGB = c.dev === 'syn' ? [80, 72, 62] : INK;
+    if (!onPedal) this.label(cx, cy + 6, c.label, labCol, true);
+    if (c.steps) for (let i = 0; i < c.steps; i++) {
+      const a = (-135 + (270 * i) / (c.steps - 1)) * (Math.PI / 180);
+      this.put(cx + Math.sin(a) * 6.4, cy - Math.cos(a) * 6.4, c.dev === 'syn' ? [80, 72, 62] : dk(INK, 0.75));
+    }
+  }
+  private paintJack(c: Ctl): void {
+    this.disc(c.cx!, c.cy!, 3.6, (dx, dy, d) => d > 0.6 ? (dx + dy < 0 ? [210, 210, 216] : [130, 130, 138]) : [8, 8, 10]);
+  }
+
+  /** The light: the room's, the window's slanting beam, the lamp's pool, the shadows; stepped, then the still picture lit by it. */
+  private lightUp(lampOn: boolean): void {
+    const li = this.light, L = this.L;
+    const lx = LAMP_HEAD.x - 30, ly = LAMP_HEAD.y + 50;   // where the lamp's pool is brightest
+    const lampK = lampOn ? li.lamp : 0;
+    const warm: RGB = [1.0, 0.78, 0.52];
+    for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) {
+      const i = y * WW + x;
+      const sh = this.shadow[i];
+      let r = li.amb[0], g = li.amb[1], b = li.amb[2];
+      // the window's beam: down from the window, leaning with the sun, fading
+      if (y > 16) {
+        const wx = x - (y - 16) * li.slant;
+        const inBeam = wx > WINDOW.x + 10 && wx < WINDOW.x + WINDOW.w - 10;
+        if (inBeam) {
+          const edge = Math.min(wx - WINDOW.x - 10, WINDOW.x + WINDOW.w - 10 - wx) / 24;
+          const f = Math.min(1, edge) * Math.max(0, 1 - (y - 16) / 300);
+          r += li.sun[0] * f; g += li.sun[1] * f; b += li.sun[2] * f;
+        }
+      }
+      // the lamp's pool
+      if (lampK > 0) {
+        const d = Math.hypot((x - lx) / 1.25, y - ly);
+        const f = lampK * Math.max(0, 1 - d / 230) ** 1.6 * 1.25;
+        r += warm[0] * f; g += warm[1] * f; b += warm[2] * f;
+      }
+      const s = 1 - 0.55 * sh;
+      r *= s; g *= s; b *= s;
+      // stepped (eight levels of brightness), with a dither between the steps
+      const lum = (r + g + b) / 3;
+      const q = Math.floor(lum * 9 + BAYER[((y & 3) << 2) | (x & 3)]) / 9;
+      const k = lum > 0 ? Math.max(0.12, q) / lum : 1;
+      L[i * 3] = r * k; L[i * 3 + 1] = g * k; L[i * 3 + 2] = b * k;
+      const c = this.base[i];
+      this.lit[i] = pk((c & 255) * L[i * 3], ((c >> 8) & 255) * L[i * 3 + 1], ((c >> 16) & 255) * L[i * 3 + 2]);
+    }
+  }
+
+  // ---------- each frame ----------
+  /** Something happened in the music (the clutter answers). */
+  react(kind: 'kick' | 'snare' | 'bass' | 'sip', v = 1): void {
+    if (kind === 'kick') { this.ripple.push(0); if (this.ripple.length > 4) this.ripple.shift(); }
+    else if (kind === 'snare') this.ears = Math.max(this.ears, 0.6 + 0.4 * v);
+    else if (kind === 'bass') this.plantV -= 1.4 * v;
+    else if (kind === 'sip') { this.sip = 1; for (let i = 0; i < 6; i++) this.steam.push({ x: MUG.x + 6 + Math.random() * 8, y: MUG.y + 6 + Math.random() * 6, age: -i * 0.15 }); }
+  }
+
+  /** Light a pixel by the room's light at that spot. */
+  private lp(x: number, y: number, c: RGB): void {
+    x |= 0; y |= 0;
+    if (x < 0 || y < 0 || x >= WW || y >= WH) return;
+    const i = y * WW + x, L = this.L;
+    this.px[i] = pk(c[0] * L[i * 3], c[1] * L[i * 3 + 1], c[2] * L[i * 3 + 2]);
+  }
+  /** A pixel that makes its own light (LEDs, screens). */
+  private ep(x: number, y: number, c: RGB): void {
+    x |= 0; y |= 0;
+    if (x < 0 || y < 0 || x >= WW || y >= WH) return;
+    this.px[y * WW + x] = P(c);
+  }
+  /** Light spilling from something bright onto what's round it (mostly at night). */
+  private glow(cx: number, cy: number, r: number, c: RGB, k: number): void {
+    k *= this.light.glow;
+    if (k < 0.02) return;
+    for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) / r;
+      if (d >= 1) continue;
+      const f = k * (1 - d) * (1 - d);
+      if (f < BAYER[((y & 3) << 2) | (x & 3)] * 0.5) continue;
+      const i = y * WW + x, v = this.px[i];
+      const a = Math.min(0.6, f);
+      this.px[i] = pk((v & 255) + c[0] * a, ((v >> 8) & 255) + c[1] * a, ((v >> 16) & 255) + c[2] * a);
+    }
+  }
+  private lrect(x: number, y: number, w: number, h: number, c: RGB): void { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) this.lp(i, j, c); }
+  private erect(x: number, y: number, w: number, h: number, c: RGB): void { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) this.ep(i, j, c); }
+  private ldisc(cx: number, cy: number, r: number, c: RGB | ((dx: number, dy: number, d: number) => RGB | null)): void {
+    for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+      if (d > r) continue;
+      const col = typeof c === 'function' ? c(dx, dy, d / r) : c;
+      if (col) this.lp(x, y, col);
+    }
+  }
+  private etext(x: number, y: number, s: string, c: RGB, centre = false): void {
+    if (centre) x = Math.round(x - textW(s) / 2);
+    text((a, b) => this.ep(a, b, c), x, y, s);
+  }
+  private ltext(x: number, y: number, s: string, c: RGB, centre = false): void {
+    if (centre) x = Math.round(x - textW(s) / 2);
+    text((a, b) => this.lp(a, b, c), x, y, s);
+  }
+
+  draw(v: View): void {
+    const dt = v.dt;
+    this.px.set(this.lit);
+    this.windowView(v);
+    // ---- the speakers' cones push out on the beat ----
+    for (const d of [SPK_L, SPK_R]) {
+      const cx = d.x + d.w / 2, cy = d.y + d.h - 27, pump = v.calm ? v.pump * 0.3 : v.pump;
+      const r = 19 + pump * 2;
+      this.ldisc(cx, cy, r, (dx, dy, q) => q > 0.9 ? [30, 30, 32] : q < 0.28 ? (dx + dy < 0 ? [120, 120, 128] : [80, 80, 88]) : (Math.round(q * 6 + pump * 2) % 2 ? [58, 58, 64] : [66, 66, 72]));
+      this.ldisc(cx, d.y + d.h - d.front + 9, 4.5, (dx, dy) => dx + dy < -1 ? [200, 200, 206] : [130, 130, 136]);
+    }
+    // ---- the groovebox ----
+    this.groovebox(v);
+    this.synth(v);
+    this.pedals(v);
+    this.mixer(v);
+    // ---- knobs: their pointers ----
+    for (const c of this.ctls) if (c.kind === 'knob') {
+      const val = v.knob[c.id] ?? 0;
+      const a = (-135 + 270 * val) * (Math.PI / 180), s = Math.sin(a), co = -Math.cos(a);
+      for (let r = 1; r <= 3.6; r += 0.5) this.lp(c.cx! + s * r + 0.5, c.cy! + co * r + 0.5, c.dev.startsWith('pd.') ? [250, 250, 250] : [236, 232, 220]);
+    }
+    this.clutter(v);
+    this.drawer(v);
+    // ---- the cables, over everything on the desk ----
+    for (const r of v.ropes) this.cable(r.rope, CABLE_COL[r.col % CABLE_COL.length], r.level, v.t);
+    if (v.dragging) this.cable(v.dragging.rope, CABLE_COL[v.dragging.col % CABLE_COL.length], 0, v.t);
+    // a jack picked up from the keyboard: a ring round it
+    if (v.selected) {
+      const c = this.ctls.find(x => x.id === v.selected);
+      if (c) for (let a = 0; a < 24; a++) { const t = (a / 24) * Math.PI * 2 + v.t * 3; this.ep(c.cx! + Math.cos(t) * 6, c.cy! + Math.sin(t) * 6, a % 3 ? [255, 230, 120] : [255, 255, 255]); }
+    }
+    this.lamp(v);
+    // sparks (a cable that would loop back on itself)
+    for (const s of v.sparks) for (let i = 0; i < 10; i++) {
+      const a = i * 2.4 + s.x, r = s.age * 40 * (0.5 + hash(i, 1, s.y | 0));
+      if (s.age < 0.5) this.ep(s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, i % 2 ? [255, 240, 140] : [255, 160, 60]);
+    }
+    // ---- the clutter's moving parts, after the light ----
+    this.plantV += (-this.plant * 90 - this.plantV * 7) * dt;
+    this.plant += this.plantV * dt;
+    void dt;
+  }
+
+  private windowView(v: View): void {
+    const w = WINDOW, li = this.light;
+    for (let y = 0; y < w.h; y++) {
+      const u = y / (w.h - 1), k = u < 0.5 ? u * 2 : (u - 0.5) * 2;
+      const a = u < 0.5 ? li.sky[0] : li.sky[1], b = u < 0.5 ? li.sky[1] : li.sky[2];
+      for (let x = w.x; x < w.x + w.w; x++) {
+        const th = BAYER[((y & 3) << 2) | (x & 3)];
+        let c = th < k ? b : a;
+        if (li.stars > 0.3 && hash(x, y, 31) > 0.985 && Math.sin(v.t * 2 + x) > -0.3) c = [236, 236, 255];
+        if (v.rain) {
+          const drop = hash(x, Math.floor(y + v.t * 30 + hash(x, 0, 2) * 40), 4);
+          if (drop > 0.93 && (x % 3) === 0) c = lt(c, 0.35);
+        }
+        this.ep(x, y, c);
+      }
+    }
+    // the frame's bars
+    for (let x = w.x; x < w.x + w.w; x += 62) this.erect(x, 0, 2, w.h, [214, 206, 192]);
+    this.erect(w.x, 7, w.w, 1, [214, 206, 192]);
+    // a moon at night, the sun low at golden hour
+    if (li.stars > 0.3) this.ldisc(w.x + 200, 6, 3, [250, 246, 220]);
+  }
+
+  private groovebox(v: View): void {
+    const p = v.p;
+    // the pads: lit in their track's colour when hit; the chosen track's pad glows faintly
+    for (let i = 0; i < 16; i++) {
+      const c = this.ctls.find(x => x.id === `gb.pad${i}`)!;
+      const tr = i < 8 ? i : 8;
+      const f = v.padFlash[i];
+      const chosen = (i < 8 && v.track === i) || (i >= 8 && v.track === 8);
+      if (f > 0.02 || chosen) {
+        const col = TRACK_COL[tr];
+        const k = Math.max(f, chosen ? 0.22 : 0);
+        for (let y = c.y + 1; y < c.y + c.h - 1; y++) for (let x = c.x; x < c.x + c.w; x++) {
+          const th = BAYER[((y & 3) << 2) | (x & 3)];
+          if (th < k * 1.4) this.ep(x, y, k > 0.6 ? lt(col, (k - 0.6) * 0.8) : dk(col, 0.6 + k * 0.5));
+        }
+        if (f > 0.3) this.glow(c.x + c.w / 2, c.y + c.h / 2, 16, col, f * 0.6);
+      }
+      // a tiny number in the corner
+      this.ltext(c.x + 2, c.y + 2, String(i + 1), [120, 116, 110]);
+    }
+    // the steps: their LEDs (the chosen track's hits; the playhead brightest)
+    const pat = p.pats[p.cur];
+    for (let s = 0; s < 16; s++) {
+      const c = this.ctls.find(x => x.id === `gb.step${s}`)!;
+      const vel = pat.vel[v.track][s];
+      const head = v.playhead === s;
+      let col: RGB = [70, 34, 30];
+      if (vel) {
+        const show = v.mode === 0 ? 1 : v.mode === 1 ? vel / 3 : v.mode === 2 ? 1 - pat.prob[v.track][s] * 0.25 : pat.rat[v.track][s] / 4;
+        col = dk(LED_RED, 0.45 + 0.55 * show);
+      }
+      if (head) col = vel ? [255, 236, 200] : [200, 120, 90];
+      this.erect(c.x + 2, c.y - 4, c.w - 4, 2, col);
+      if (vel || head) this.glow(c.x + c.w / 2, c.y - 3, 6, col, 0.5);
+      // beats of four marked under the steps
+      if (s % 4 === 0) this.lp(c.x, c.y + c.h + 1, [150, 150, 160]);
+      // (ratchets and chance written on the step itself in those modes)
+      if (vel && v.mode === 3 && pat.rat[v.track][s] > 1) this.ltext(c.x + 3, c.y + 3, String(pat.rat[v.track][s]), INK_DARK);
+    }
+    // the buttons' lights
+    for (const c of this.ctls) if (c.dev === 'gb' && c.kind === 'button') {
+      const k = v.lit[c.id] ?? 0;
+      if (k > 0.05) {
+        const col: RGB = c.id === 'gb.rec' ? LED_RED : c.id === 'gb.play' ? LED_GREEN : AMBER;
+        this.erect(c.x + 2, c.y + 2, c.w - 4, c.h - 4, dk(col, 0.4 + 0.6 * k));
+        this.glow(c.x + c.w / 2, c.y + c.h / 2, 10, col, k * 0.5);
+      }
+    }
+    // the screen
+    const s = GBL.screen;
+    v.gbScreen.forEach((line, i) => this.etext(s.x + 3, s.y + 3 + i * 7, line, AMBER));
+    // its meter: the master level
+    const m = Math.round(v.out * 30);
+    for (let i = 0; i < 30; i++) this.ep(s.x + 46 + i, s.y + s.h - 5, i < m ? (i > 24 ? LED_RED : AMBER) : [50, 60, 52]);
+    this.glow(s.x + s.w / 2, s.y + s.h / 2, 30, AMBER, 0.25);
+  }
+
+  private synth(v: View): void {
+    const sc = SYNL.screen;
+    v.synScreen.forEach((line, i) => this.etext(sc.x + 3, sc.y + 2 + i * 7, line, [140, 240, 180]));
+    this.glow(sc.x + sc.w / 2, sc.y + sc.h / 2, 24, [140, 240, 180], 0.25);
+    for (const c of this.ctls) if (c.dev === 'syn' && c.kind === 'button') {
+      const k = v.lit[c.id] ?? 0;
+      if (k > 0.05) this.erect(c.x + 2, c.y + 2, c.w - 4, 2, dk(AMBER, 0.4 + 0.6 * k));
+    }
+    // keys held down: darker, pressed in
+    const k = SYNL.keys;
+    for (const n of v.keysDown) {
+      const c = this.ctls.find(x => x.id === `syn.key${n}`);
+      if (!c) continue;
+      const black = isBlack(n);
+      for (let y = c.y + 1; y < c.y + c.h - (black ? 2 : 1); y++) for (let x = c.x + (black ? 1 : 0); x < c.x + c.w - (black ? 1 : 1); x++) {
+        if (!black) {
+          // (only the part of a white key not under a black one)
+          const local = x - k.x;
+          const wi = Math.floor(local / k.white), n0 = WHITE[wi % 7] + 12 * Math.floor(wi / 7);
+          void n0;
+        }
+        this.lp(x, y, black ? [60, 56, 54] : [206, 196, 176]);
+      }
+    }
+    // the black keys go back over the white ones held
+    for (const c of this.ctls) if (c.kind === 'key' && c.w < 10 && !v.keysDown.has(Number(c.id.slice(7)))) {
+      this.lrect(c.x, c.y, c.w, c.h, [26, 24, 24]);
+      this.lrect(c.x + 1, c.y + c.h - 4, c.w - 2, 3, [60, 56, 54]);
+    }
+  }
+
+  private pedals(v: View): void {
+    v.p.board.forEach((kind, i) => {
+      const b = pedalBox(i);
+      const on = kind === 'loop' ? v.loop.state !== 'empty' && v.loop.state !== 'stopped' : !!v.pedalOn[kind];
+      let col: RGB = on ? LED_RED : [70, 30, 28];
+      if (kind === 'loop') col = v.loop.state === 'rec' ? LED_RED : v.loop.state === 'dub' ? [255, 160, 60] : v.loop.state === 'play' ? LED_GREEN : [60, 40, 36];
+      const blink = kind === 'loop' && (v.loop.state === 'rec' || v.loop.state === 'dub') && Math.sin(v.t * 12) < 0;
+      this.ldisc(b.x + 23, b.y + 41, 2.4, [30, 26, 26]);
+      this.ldisc(b.x + 23, b.y + 41, 1.6, blink ? dk(col, 0.5) : col);
+      if (on) { for (const [x, y] of [[0, 0], [-1, 0], [0, -1]]) this.ep(b.x + 23 + x, b.y + 41 + y, col); this.glow(b.x + 23, b.y + 41, 9, col, 0.7); }
+      // the footswitch, pressed in a moment after a stomp
+      const press = v.lit[`pd.${kind}.sw`] ?? 0;
+      this.ldisc(b.x + 23, b.y + 56, 6.4 - press, (dx, dy, d) => d > 0.85 ? [110, 112, 118] : dx + dy < -2 ? [230, 232, 238] : [180, 182, 190]);
+      // the looper: how far round its loop it is
+      if (kind === 'loop' && v.loop.len > 0) {
+        const n = Math.round(v.loop.pos * 30);
+        for (let k = 0; k < 30; k++) this.ep(b.x + 8 + k, b.y + 36, k <= n ? LED_GREEN : [40, 60, 40]);
+      }
+    });
+  }
+
+  private mixer(v: View): void {
+    for (let i = 0; i < 4; i++) {
+      const x = MX.x + 6 + i * 29;
+      const val = v.knob[`mx.f${i}`] ?? 0;
+      const fy = MX.y + 82 - val * 44;
+      this.lrect(x + 5, Math.round(fy), 12, 5, [210, 210, 214]);
+      this.lrect(x + 5, Math.round(fy) + 2, 12, 1, [40, 40, 44]);
+      // its meter
+      const lv = v.meters[i] ?? 0;
+      for (let k = 0; k < 10; k++) {
+        const on = lv * 10 > k;
+        const col: RGB = k > 7 ? LED_RED : k > 5 ? [250, 210, 70] : LED_GREEN;
+        this.ep(x + 19, MX.y + 84 - k * 5, on ? col : dk(col, 0.22));
+        this.ep(x + 19, MX.y + 83 - k * 5, on ? col : dk(col, 0.22));
+      }
+      if (i < 3) {
+        const c = this.ctls.find(q => q.id === `mx.m${i}`)!;
+        const muted = v.p.mixer.mute[i];
+        this.lrect(c.x, c.y, c.w, c.h, muted ? [200, 70, 60] : [110, 112, 120]);
+        this.ltext(c.x + 2, c.y + 2, 'MUTE', muted ? [255, 230, 220] : [40, 40, 44]);
+      }
+    }
+    // the master's needle
+    const nx = MX.x + 105, ny = MX.y + 23, a = (-50 + 100 * Math.min(1, v.meters[3] ?? 0)) * (Math.PI / 180);
+    for (let r = 0; r < 9; r++) this.lp(nx + Math.sin(a) * r, ny - Math.cos(a) * r, [30, 30, 30]);
+  }
+
+  private clutter(v: View): void {
+    const dt = v.dt, t = v.t;
+    // the mug: rings on the kick, the coffee rocking after a sip
+    const mx = MUG.x + 10, my = MUG.y + 13;
+    this.ripple = this.ripple.map(a => a + dt).filter(a => a < 0.9);
+    this.sip = Math.max(0, this.sip - dt * 0.8);
+    for (const a of this.ripple) {
+      const r = 1 + a * 9;
+      for (let k = 0; k < 28; k++) {
+        const ang = (k / 28) * Math.PI * 2;
+        const x = mx + Math.cos(ang) * r, y = my + Math.sin(ang) * r;
+        if (Math.hypot(x - mx, y - my) < 8.5 && (1 - a) > BAYER[(k * 5) & 15]) this.lp(x, y, [120, 84, 60]);
+      }
+    }
+    if (this.sip > 0) this.ldisc(mx + Math.sin(t * 9) * this.sip * 2, my, 3, [96, 64, 44]);
+    // steam
+    if (!v.calm && Math.random() < dt * 1.2) this.steam.push({ x: mx - 3 + Math.random() * 6, y: my - 2, age: 0 });
+    this.steam = this.steam.filter(s => s.age < 1.6);
+    for (const s of this.steam) {
+      s.age += dt;
+      if (s.age < 0) continue;
+      const x = s.x + Math.sin(s.age * 4 + s.y) * 2, y = s.y - s.age * 14;
+      if (s.age / 1.6 < BAYER[((Math.floor(y) & 3) << 2) | (Math.floor(x) & 3)] + 0.2) { this.lp(x, y, [236, 236, 240]); this.lp(x + 1, y, [220, 220, 226]); }
+    }
+    // the plant: leaves out from its pot, bouncing with the bass
+    const sway = this.plant + (v.calm ? 0 : Math.sin(t * 1.3) * 0.04);
+    for (let i = 0; i < 7; i++) {
+      const a0 = (i / 7) * Math.PI * 2 + 0.3, len = 14 + (i % 3) * 3;
+      for (let k = 2; k < len; k++) {
+        const u = k / len;
+        const a = a0 + sway * u * (i % 2 ? 1 : -1) * 1.5;
+        const x = 36 + Math.cos(a) * k, y = 158 + Math.sin(a) * k * 0.8 - Math.sin(Math.PI * u) * 3;
+        const w = Math.sin(Math.PI * u) * 3;
+        for (let q = -w; q <= w; q++) this.lp(x - Math.sin(a) * q, y + Math.cos(a) * q * 0.8, q > w - 1 ? [60, 120, 60] : u > 0.8 ? [110, 180, 90] : [80, 150, 72]);
+      }
+    }
+    // the lava lamp: the wax rises faster the louder it is
+    this.loud += (v.out - this.loud) * Math.min(1, dt * 2);
+    this.lava += dt * (0.15 + this.loud * 1.4) * (v.calm ? 0.3 : 1);
+    const l = LAVA;
+    const gx = l.x + 3, gy = l.y + 6, gw = l.w - 6, gh = l.h - 18;
+    for (let y = gy; y < gy + gh; y++) for (let x = gx; x < gx + gw; x++) {
+      let f = 0;
+      for (let b = 0; b < 3; b++) {
+        const by = gy + gh * (1 - ((this.lava * (0.2 + b * 0.07) + b * 0.37) % 1)), bx = gx + gw / 2 + Math.sin(this.lava + b * 2) * 2;
+        f += 9 / ((x - bx) ** 2 + ((y - by) * 0.7) ** 2 + 1);
+      }
+      this.ep(x, y, f > 1 ? [255, 120, 60] : f > 0.6 ? [230, 80, 70] : [110, 40, 70]);
+    }
+    this.glow(l.x + l.w / 2, l.y + l.h / 2, 22, [255, 110, 70], 0.55);
+    // the cassette deck: its reels turn while it plays; the tape's progress while recording
+    if (v.playing || v.tape >= 0) this.reels += dt * (v.tape >= 0 ? 6 : 3);
+    const c = CASSETTE;
+    for (const [i, rx] of [[0, c.x + 22], [1, c.x + 44]] as [number, number][]) {
+      const ry = c.y + 20;
+      this.ldisc(rx, ry, 4.5, [236, 230, 216]);
+      for (let k = 0; k < 3; k++) {
+        const a = this.reels * (i ? 1.1 : 1) + (k * Math.PI * 2) / 3;
+        for (let r = 1; r < 4; r++) this.lp(rx + Math.cos(a) * r, ry + Math.sin(a) * r, [60, 56, 50]);
+      }
+    }
+    if (v.tape >= 0) {
+      this.erect(c.x + 10, c.y + 30, 46, 3, [60, 40, 36]);
+      this.erect(c.x + 10, c.y + 30, Math.round(46 * v.tape), 3, LED_RED);
+      if (Math.sin(t * 8) > 0) this.ep(c.x + 74, c.y + 36, LED_RED);
+    }
+    // the sticky note's words
+    v.tip.forEach((line, i) => this.ltext(STICKY.x + 3, STICKY.y + 6 + i * 7, line, [70, 60, 40]));
+    // the headphones: the volume round the band, a cross when muted
+    const h = PHONES;
+    const n = Math.round(v.volume * 10);
+    for (let i = 0; i < 10; i++) this.ep(h.x + 26 + i * 3, h.y + 50, v.muted ? [80, 40, 40] : i < n ? [120, 220, 255] : [40, 50, 60]);
+    if (v.muted) for (let k = -3; k <= 3; k++) { this.ep(h.x + 42 + k, h.y + 40 + k, LED_RED); this.ep(h.x + 42 + k, h.y + 40 - k, LED_RED); }
+    // the phone: its screen
+    const ph = PHONE;
+    const scr: RGB = v.phoneFlash > 0 ? lt([40, 60, 110], v.phoneFlash * 0.3) : [24, 34, 60];
+    this.erect(ph.x + 3, ph.y + 5, ph.w - 6, ph.h - 12, scr);
+    v.phoneText.forEach((line, i) => this.etext(ph.x + ph.w / 2, ph.y + 9 + i * 8, line, [220, 230, 255], true));
+    if (v.metronome) {
+      const swing = Math.sin(t * Math.PI * (v.p.bpm / 60)) * 4;
+      for (let k = 0; k < 9; k++) this.ep(ph.x + ph.w / 2 + swing * (k / 9), ph.y + ph.h - 16 + k * 0.5 - 4, [255, 210, 120]);
+    }
+    this.glow(ph.x + ph.w / 2, ph.y + ph.h / 2, 22, [140, 170, 255], 0.35);
+    // the cat
+    this.cat(v);
+  }
+
+  private cat(v: View): void {
+    const dt = v.dt, t = v.t;
+    this.ears = Math.max(0, this.ears - dt * 3);
+    const loud = this.loud > 0.55;
+    this.awake += ((loud || v.purring ? 1 : 0) - this.awake) * Math.min(1, dt * (loud ? 1.5 : 0.5));
+    this.breathe += dt * (v.purring ? 9 : 2.2);
+    const cx = CAT.x + 30, cy = CAT.y + 34;
+    const fur: RGB = [214, 140, 70], dark: RGB = [168, 96, 48], light: RGB = [240, 200, 150];
+    const b = 1 + Math.sin(this.breathe) * 0.03;
+    // its shadow and its curled body
+    for (let y = -22; y <= 22; y++) for (let x = -28; x <= 28; x++) {
+      const d = Math.hypot(x / (27 * b), y / (20 * b));
+      if (d > 1) continue;
+      const stripe = Math.sin(Math.atan2(y, x) * 6) > 0.55 && d > 0.45;
+      this.lp(cx + x, cy + y, d > 0.92 ? dark : stripe ? dark : x + y < -12 ? light : fur);
+    }
+    // the tail round the front
+    for (let k = 0; k < 30; k++) {
+      const a = 0.4 + (k / 30) * 2.2;
+      const x = cx + Math.cos(a) * 26, y = cy + Math.sin(a) * 19;
+      for (let q = -2; q <= 2; q++) this.lp(x, y + q * 0.6, Math.abs(q) === 2 ? dark : k > 24 ? light : fur);
+    }
+    // the head: tucked in asleep, up when it wakes
+    const hx = cx - 16, hy = cy - 6 - this.awake * 6;
+    this.ldisc(hx, hy, 9, (dx, dy, d) => d > 0.9 ? dark : dx + dy < -4 ? light : fur);
+    const twitch = this.ears > 0.1 ? Math.sin(t * 40) * this.ears * 1.5 : 0;
+    for (const [ex, dir] of [[-6, -1], [5, 1]] as [number, number][]) {
+      for (let k = 0; k < 5; k++) for (let w = -2 + k * 0.4; w <= 2 - k * 0.4; w++) this.lp(hx + ex + w + dir * twitch * (k / 5), hy - 7 - k, k > 2 ? [240, 160, 150] : dark);
+    }
+    if (this.awake > 0.5) {
+      for (const ex of [-4, 3]) { this.ep(hx + ex, hy, [120, 200, 90]); this.ep(hx + ex + 1, hy, [120, 200, 90]); this.ep(hx + ex, hy + 1, [20, 30, 20]); }
+    } else for (const ex of [-5, 2]) for (let k = 0; k < 3; k++) this.lp(hx + ex + k, hy + 1, [90, 50, 30]);
+    this.lp(hx - 1, hy + 4, [240, 140, 150]);
+    // Zs while it sleeps, hearts while it's petted
+    if (!v.calm) {
+      if (v.purring) {
+        const k = (t * 0.8) % 1;
+        this.heart(hx + 4 + Math.sin(t * 3) * 3, hy - 14 - k * 16, k);
+      } else if (this.awake < 0.3) {
+        const k = (t * 0.35) % 1;
+        if (k < 0.85) this.ltext(cx + 6 + k * 8, cy - 26 - k * 12, 'Z', [240, 240, 250]);
+      }
+    }
+  }
+  private heart(x: number, y: number, k: number): void {
+    const H = ['.X.X.', 'XXXXX', 'XXXXX', '.XXX.', '..X..'];
+    H.forEach((row, j) => [...row].forEach((c, i) => { if (c === 'X' && k < BAYER[(i * 5 + j * 3) & 15] + 0.5) this.ep(x + i - 2, y + j, [255, 110, 140]); }));
+  }
+
+  private lamp(v: View): void {
+    // the arm: from the foot over to the shade, two struts and a spring
+    const fx = LAMP.x + 24, fy = LAMP.y + 22, ex = 574, ey = 112, hx = LAMP_HEAD.x, hy = LAMP_HEAD.y;
+    const seg = (ax: number, ay: number, bx: number, by: number) => {
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay));
+      for (let i = 0; i <= n; i++) {
+        const x = ax + ((bx - ax) * i) / n, y = ay + ((by - ay) * i) / n;
+        this.lp(x, y, [60, 98, 82]); this.lp(x + 1, y, [40, 70, 58]); this.lp(x, y - 1, [110, 160, 136]);
+      }
+    };
+    seg(fx, fy, ex, ey);
+    seg(ex, ey, hx, hy);
+    this.ldisc(ex, ey, 2.5, [150, 150, 156]);
+    // the shade
+    this.ldisc(hx, hy, 9, (dx, dy, d) => d > 0.85 ? [28, 52, 44] : dx + dy < -5 ? [100, 150, 128] : [60, 104, 86]);
+    if (v.lampOn) {
+      this.ldisc(hx + 2, hy + 3, 4, [255, 240, 200]);
+      for (let k = 0; k < 3; k++) this.ep(hx + 1 + k, hy + 3, [255, 255, 236]);
+      this.glow(hx + 2, hy + 4, 16, [255, 210, 150], 1);
+    } else this.ldisc(hx + 2, hy + 3, 3.5, [70, 70, 64]);
+  }
+
+  private drawer(v: View): void {
+    if (v.drawer < 0.01) return;
+    // the drawer slides out of the desk's front: a tray with the pedals not on the board
+    const h = Math.round(86 * v.drawer), y0 = WH - 6 - h;
+    const x0 = 150, w = 340;
+    for (let y = y0; y < WH - 6; y++) for (let x = x0; x < x0 + w; x++) {
+      const edge = x < x0 + 4 || x >= x0 + w - 4 || y < y0 + 4;
+      this.lp(x, y, edge ? [110, 70, 44] : [64, 42, 28]);
+    }
+    v.drawerPedals.forEach((kind, i) => {
+      const bx = x0 + 10 + i * 54, by = y0 + 10;
+      if (by > WH - 20) return;
+      this.miniPedal(kind, bx, by);
+    });
+  }
+  /** A pedal in the drawer: the same body, drawn smaller (no knobs to turn). */
+  miniPedal(kind: PedalKind, x: number, y: number): void {
+    const col = hexRGB(PEDALS[kind].colour);
+    for (let j = 0; j < 66; j++) for (let i = 0; i < 44; i++) {
+      if ((i < 2 || i > 41) && (j < 2 || j > 63)) continue;
+      this.lp(x + i, y + j, j > 60 ? dk(col, 0.6) : i === 0 || j === 0 ? lt(col, 0.2) : col);
+    }
+    this.ltext(x + 22, y + 8, PEDALS[kind].label, dk(col, 0.35), true);
+    for (let k = 0; k < 3; k++) this.ldisc(x + 9 + k * 13, y + 22, 3.5, [26, 26, 28]);
+    this.ldisc(x + 22, y + 46, 6, [180, 182, 190]);
+  }
+
+  private cable(r: Rope, col: RGB, level: number, t: number): void {
+    const pts = r.pts;
+    const samples: [number, number][] = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i], q = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) * 2));
+      for (let k = 0; k < n; k++) samples.push([p.x + ((q.x - p.x) * k) / n, p.y + ((q.y - p.y) * k) / n]);
+    }
+    const dark = dk(col, 0.4), hi = lt(col, 0.35);
+    // its shadow on the desk, the outline, the colour, a highlight along the top
+    for (const [x, y] of samples) { const i = (Math.round(y) + 4) * WW + Math.round(x) + 2; if (i >= 0 && i < this.px.length && Math.round(x) + 2 < WW) this.px[i] = this.darker(this.px[i]); }
+    for (const [x, y] of samples) for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1], [-1, 1]]) this.lp(x + ox, y + oy, dark);
+    for (const [x, y] of samples) { this.lp(x, y, col); this.lp(x, y + 0.6, col); }
+    for (const [x, y] of samples) this.lp(x, y - 0.6, hi);
+    // the plugs at the ends
+    for (const e of [pts[0], pts[pts.length - 1]]) {
+      this.ldisc(e.x, e.y, 3.2, (dx, dy) => dx + dy < -1 ? lt(col, 0.4) : dk(col, 0.8));
+      this.lp(e.x, e.y, [220, 220, 226]);
+    }
+    // the signal: bright pulses running along it, as strong as the sound in it
+    if (level > 0.02) {
+      for (let k = 0; k < 3; k++) {
+        const u = (t * 0.7 + k / 3) % 1;
+        const p = r.at(u);
+        const c = lt(col, 0.6 + level * 0.4);
+        for (const [ox, oy] of [[0, 0], [1, 0], [0, -1]]) if (level > BAYER[(k * 7 + ox * 3) & 15] * 0.6) this.ep(p.x + ox, p.y + oy, c);
+        this.glow(p.x, p.y, 6, col, level * 0.8);
+      }
+    }
+  }
+  private darker(v: number): number { return pk((v & 255) * 0.72, ((v >> 8) & 255) * 0.72, ((v >> 16) & 255) * 0.72); }
+
+  /** The controls as laid out for this board (the page puts its own on top). */
+  get layout(): Ctl[] { return this.ctls; }
+  static tracks = TRACKS;
+}
