@@ -8,7 +8,7 @@
 // Turn a layer down and they shrink back, or swim away.
 //
 // Positions are kept as fractions of the screen (plus offsets in pixels at
-// the Medium pixel size), so a resize or a pixel-size change keeps everything
+// the Medium pixel size), so a resize keeps everything
 // in the same place. Sizes are in pixels, the same at every pixel size, so
 // the reef stays in scale with the fish; things on deeper sand are a little
 // smaller (they're further away).

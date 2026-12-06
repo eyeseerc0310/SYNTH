@@ -20,7 +20,7 @@ body.ocean {
 }
 
 /* ---------- the sea ---------- */
-#sea, .o-ghost {
+#sea {
   position: fixed; left: 0; top: 0;
   touch-action: none; /* a drag on the sea stirs it */
   -webkit-touch-callout: none; /* and a long press feeds the fish */
@@ -28,8 +28,6 @@ body.ocean {
   image-rendering: crisp-edges;
   transition: filter 1.2s var(--o-ease);
 }
-.o-ghost { pointer-events: none; transition: opacity .8s var(--o-ease); }
-.o-ghost.gone { opacity: 0; }
 body.paused #sea { filter: brightness(.72) saturate(.8); }
 /* leaving for the front page (from SHALLOWS' own page): white fog closes in, in pixel steps */
 .o-fog { position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: 0; background: #f6f9ff; transition: opacity .6s steps(6); }
@@ -339,7 +337,7 @@ body.sheet .o-mini { padding-top: 0; }
 .o-pane[hidden] { display: none; }
 .o-hint-row { margin: 10px 0 2px; font: 12px/1.45 var(--o-mono); color: var(--o-dim); }
 
-/* segmented choices (palette, pixel size) */
+/* segmented choices (palette, key, sleep) */
 .o-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-top: 6px; border: 2px solid var(--o-line); }
 .o-seg button {
   min-height: 44px; padding: 0 2px;

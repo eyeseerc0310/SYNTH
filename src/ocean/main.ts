@@ -56,7 +56,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   /** The site's audio context, when SHALLOWS is shown inside the front page. */
   let sharedCtx: AudioContext | undefined;
   // ---------- settings ----------
-  type PixelSize = 'chunky' | 'medium' | 'fine';
   type Tab = 'mix' | 'sound' | 'look';
   type Sheet = 'peek' | 'half' | 'full';
   const SHEETS: Sheet[] = ['peek', 'half', 'full'];
@@ -67,7 +66,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     key: number;                         // index into KEYS
     pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
     palette: number;                     // index into PALETTES; 3 = cycle through them
-    pixel: PixelSize;
     waveSpeed: number; current: number;  // 0–100
     sleep: number;                       // minutes, 0 = off
     sheet: Sheet;                        // phone: how far the sheet is pulled up
@@ -82,7 +80,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const DEFAULTS: Settings = {
     intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
     key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
-    palette: 0, pixel: 'medium', waveSpeed: 40, current: 50,
+    palette: 0, waveSpeed: 40, current: 50,
     sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true, tab: 'mix',
     scene: '', sceneSig: '', version: 3,
   };
@@ -94,7 +92,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     try {
       // the first version's settings carry over where they still mean the same thing
       const old = JSON.parse(localStorage.getItem('ocean.settings') ?? '{}');
-      const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { intensity: old.intensity, noiseTone: old.noiseTone, reverb: old.reverb, waveSpeed: old.waveSpeed, palette: old.palette, pixel: old.pixel, panelOpen: old.panelOpen };
+      const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { intensity: old.intensity, noiseTone: old.noiseTone, reverb: old.reverb, waveSpeed: old.waveSpeed, palette: old.palette, panelOpen: old.panelOpen };
       const num = (v: unknown, d: number, max = 100) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : d);
       for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed', 'current'] as const) s[k] = num(saved[k], DEFAULTS[k]);
       for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
@@ -102,7 +100,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
       s.muted = layers(saved.muted);
       s.key = num(saved.key, 0, KEYS.length - 1);
       s.palette = num(saved.palette, 0, CYCLE);
-      if (['chunky', 'medium', 'fine'].includes(saved.pixel)) s.pixel = saved.pixel;
       // (the sleep timer is for one sitting: it never comes back on by itself next time)
       // the panel used to be one box, open or folded (saves before version 3):
       // open becomes a half-pulled sheet on a phone and an open side panel
@@ -372,8 +369,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // LOOK
   const look = tabBar.panes.look;
   add(look, choice('Palette', [...PALETTES.map((p, i) => ({ value: i, text: p.name })), { value: CYCLE, text: 'Cycle' }], () => s.palette, v => { s.palette = v; save(); }));
-  add(look, choice<PixelSize>('Pixel size', [{ value: 'chunky', text: 'Chunky' }, { value: 'medium', text: 'Medium' }, { value: 'fine', text: 'Fine' }],
-    () => s.pixel, v => { if (v !== s.pixel) { s.pixel = v; fit(true); save(); } }));
   add(look, slider({ label: 'Wave speed', ends: ['slow', 'fast'], get: () => s.waveSpeed, set: v => { s.waveSpeed = v; changed(); } }));
   add(look, slider({ label: 'Current', ends: ['still', 'strong'], get: () => s.current, set: v => { s.current = v; save(); } }));
 
@@ -583,16 +578,15 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
 
   // ---------- size: a low-resolution canvas, scaled up by a whole number ----------
   // We count in device pixels so every art pixel is exactly sd × sd real pixels
-  // (crisp on any screen). The pixel-size setting picks about how many art
-  // pixels fill the window; medium is about 240 × 135.
-  const TARGET: Record<PixelSize, number> = { chunky: 14000, medium: 32400, fine: 72000 };
-  function fit(fade = false): void {
+  // (crisp on any screen), with about 72,000 art pixels filling the window
+  // (about 360 × 200 on a wide screen).
+  const TARGET = 72000;
+  function fit(): void {
     const dpr = window.devicePixelRatio || 1;
     const dw = Math.round(window.innerWidth * dpr), dh = Math.round(window.innerHeight * dpr);
-    const sd = Math.max(1, Math.round(Math.sqrt((dw * dh) / TARGET[s.pixel])));
+    const sd = Math.max(1, Math.round(Math.sqrt((dw * dh) / TARGET)));
     const W = Math.ceil(dw / sd), H = Math.ceil(dh / sd);
     if (W !== scene.W || H !== scene.H) {
-      if (fade && scene.W) ghost();
       scene.resize(W, H);
       canvas.width = W;
       canvas.height = H;
@@ -600,16 +594,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     }
     canvas.style.width = `${(W * sd) / dpr}px`;
     canvas.style.height = `${(H * sd) / dpr}px`;
-  }
-  /** A copy of the old picture laid on top, fading out (pixel size changes glide). */
-  function ghost(): void {
-    const c = canvas.cloneNode() as HTMLCanvasElement;
-    c.removeAttribute('id');
-    c.className = 'o-ghost';
-    c.getContext('2d')!.drawImage(canvas, 0, 0);
-    canvas.after(c);
-    requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add('gone')));
-    setTimeout(() => c.remove(), 900);
   }
   let resizeT = 0;
   on(window, 'resize', () => { clearTimeout(resizeT); resizeT = window.setTimeout(() => { fit(); layout(); }, 120); });
