@@ -468,32 +468,6 @@ export class Studio {
     o.start(t); o.stop(t + 0.08);
   }
 
-  private purrNode: { g: GainNode; src: AudioBufferSourceNode; lfo: OscillatorNode } | null = null;
-  /** The cat purrs while it's petted. */
-  purr(on: boolean): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    if (on && !this.purrNode) {
-      const src = ctx.createBufferSource();
-      src.buffer = this.bank.noise; src.loop = true;
-      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160; lp.Q.value = 3;
-      const am = ctx.createGain(); am.gain.value = 0.5;
-      const lfo = ctx.createOscillator(); lfo.frequency.value = 24;
-      const depth = ctx.createGain(); depth.gain.value = 0.5;
-      lfo.connect(depth).connect(am.gain);
-      const g = ctx.createGain(); g.gain.value = 0;
-      src.connect(lp).connect(am).connect(g).connect(this.side);
-      src.start(); lfo.start();
-      g.gain.setTargetAtTime(0.9, ctx.currentTime, 0.15);
-      this.purrNode = { g, src, lfo };
-    } else if (!on && this.purrNode) {
-      const n = this.purrNode;
-      this.purrNode = null;
-      n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
-      n.src.stop(ctx.currentTime + 1.2); n.lfo.stop(ctx.currentTime + 1.2);
-    }
-  }
-
   // ---------- what the picture needs ----------
   takeEvents(now: number): HomeEvent[] {
     if (!this.events.length) return [];

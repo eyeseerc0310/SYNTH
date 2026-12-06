@@ -5,10 +5,10 @@
 //
 // TWO LAYERS. What never moves (the desk, the gear's bodies, their printed
 // names, the clutter's bodies) is painted once into a still picture and lit
-// (baked): the room's light, the sun through the window, the lamp's warm
-// pool and the gear's shadows, stepped into a few levels with a dither
+// (baked): the room's light, the studio light's broad warm pool from the
+// bar on the wall, the lava lamp's glow and the gear's shadows, stepped into a few levels with a dither
 // between them. Each frame starts from that and draws what moves on top:
-// knob pointers, LEDs, pads, screens, speaker cones, cables, the cat... lit
+// knob pointers, LEDs, pads, screens, speaker cones, cables, the lava... lit
 // by the same light (LEDs and screens give their own, and at night they
 // light the room round them). Everything works on plain pixel arrays, so the
 // front page's card can draw it in a worker.
@@ -20,7 +20,7 @@ import type { Light } from './palettes';
 import { PEDALS, TRACKS, type PedalKind, type Project } from './model';
 import {
   WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
-  MUG, NOTEBOOK, STICKY, PHONES, PENCILS, LAMP, LAMP_HEAD, LAVA, CASSETTE, PHONE, CAT, WINDOW, VINYL, SNACKS,
+  MUG, NOTEBOOK, STICKY, PHONES, PENCILS, LIGHT, LAVA, CASSETTE, PHONE, VINYL, SNACKS, ZOOMS,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -79,11 +79,10 @@ export interface View {
   tip: string[];
   tape: number;                          // the cassette's recording progress (−1 not recording)
   playing: boolean; recording: boolean;
-  purring: boolean;
-  rain: boolean;
   sparks: { x: number; y: number; age: number }[];
   calm: boolean;
   selected: string | null;               // a jack picked up from the keyboard
+  view: string;                          // what the camera's on ('desk', or a device: its zoom button turns to zoom out)
 }
 
 export class Desk {
@@ -103,10 +102,7 @@ export class Desk {
   private plant = 0; private plantV = 0;
   private lava = 0;
   private reels = 0;
-  private ears = 0;                   // the cat's ears twitch on the snare
-  private awake = 0;                  // … and its head comes up when it's loud
   private loud = 0;
-  private breathe = 0;
   private sip = 0;                    // a sip just now (the coffee rocks)
 
   constructor() {
@@ -205,12 +201,15 @@ export class Desk {
     // the desk's front edge
     this.rect(0, WH - 6, WW, 6, dk(WOOD, 0.62));
     this.rect(0, WH - 6, WW, 1, lt(WOOD, 0.1));
-    // the wall behind, and the window in it (the sky is drawn each frame)
+    // the wall behind, and the studio light's bar on it (its glowing strip is drawn each frame)
     this.rect(0, 0, WW, 16, [58, 52, 60]);
     this.rect(0, 14, WW, 2, [40, 36, 42]);
-    const w = WINDOW;
-    this.rect(w.x - 3, 0, w.w + 6, w.h + 2, [214, 206, 192]);
-    this.rect(w.x - 3, w.h, w.w + 6, 3, [238, 232, 220]);   // the sill
+    const lb = LIGHT;
+    this.castShadow({ x: lb.x, y: lb.y, w: lb.w, h: lb.h }, 1, 3, 0.5);
+    this.rect(lb.x, lb.y, lb.w, lb.h, [70, 72, 80]);
+    this.rect(lb.x, lb.y, lb.w, 1, [120, 122, 130]);
+    this.rect(lb.x, lb.y + lb.h - 1, lb.w, 1, [36, 36, 42]);
+    for (const bx of [lb.x + 3, lb.x + lb.w - 6]) this.rect(bx, lb.y + 3, 3, 5, [110, 112, 120]);   // its end caps
     // the drawer's front and handle
     const d = DRAWER;
     this.rect(d.x, WH - 6, d.w, 6, dk(WOOD, 0.55));
@@ -279,10 +278,6 @@ export class Desk {
     this.label(c.x + 62, c.y + 34, 'REC', [214, 64, 58]);
     // the phone (its screen is drawn each frame)
     this.body({ ...PHONE, front: 2 }, [36, 36, 40], [20, 20, 24], 3);
-    // the lamp: a heavy round foot, an arm reaching over the synth, the shade
-    const fx = LAMP.x + 24, fy = LAMP.y + 22;
-    this.castDisc(fx + 3, fy + 4, 15, 0.55);
-    this.disc(fx, fy, 15, (dx, dy, d) => d > 0.88 ? [28, 52, 44] : dx + dy < -8 ? [80, 128, 108] : [50, 92, 76]);
     // the snacks: a crinkled bag
     this.castShadow(SNACKS, 2, 3, 0.4);
     for (let y = SNACKS.y; y < SNACKS.y + SNACKS.h; y++) for (let x = SNACKS.x; x < SNACKS.x + SNACKS.w; x++) {
@@ -426,32 +421,27 @@ export class Desk {
     this.disc(c.cx!, c.cy!, 3.6, (dx, dy, d) => d > 0.6 ? (dx + dy < 0 ? [210, 210, 216] : [130, 130, 138]) : [8, 8, 10]);
   }
 
-  /** The light: the room's, the window's slanting beam, the lamp's pool, the shadows; stepped, then the still picture lit by it. */
+  /** The light: the room's, the studio light's broad pool, the lava lamp's glow, the shadows; stepped, then the still picture lit by it. */
   private lightUp(lampOn: boolean): void {
     const li = this.light, L = this.L;
-    const lx = LAMP_HEAD.x - 30, ly = LAMP_HEAD.y + 50;   // where the lamp's pool is brightest
-    const lampK = lampOn ? li.lamp : 0;
-    const warm: RGB = [1.0, 0.78, 0.52];
+    // the studio light: a long bar above the top edge, its light reaching right across the desk
+    const barK = lampOn ? 0.35 + li.lamp * 0.75 : 0;
+    const warm: RGB = [1.0, 0.86, 0.66];
+    const lavaX = LAVA.x + LAVA.w / 2, lavaY = LAVA.y + LAVA.h / 2, lavaK = 0.15 + li.glow * 0.5;
+    const x0 = LIGHT.x + 20, x1 = LIGHT.x + LIGHT.w - 20, ly = LIGHT.y - 30;
     for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) {
       const i = y * WW + x;
       const sh = this.shadow[i];
-      let r = li.amb[0], g = li.amb[1], b = li.amb[2];
-      // the window's beam: down from the window, leaning with the sun, fading
-      if (y > 16) {
-        const wx = x - (y - 16) * li.slant;
-        const inBeam = wx > WINDOW.x + 10 && wx < WINDOW.x + WINDOW.w - 10;
-        if (inBeam) {
-          const edge = Math.min(wx - WINDOW.x - 10, WINDOW.x + WINDOW.w - 10 - wx) / 24;
-          const f = Math.min(1, edge) * Math.max(0, 1 - (y - 16) / 300);
-          r += li.sun[0] * f; g += li.sun[1] * f; b += li.sun[2] * f;
-        }
-      }
-      // the lamp's pool
-      if (lampK > 0) {
-        const d = Math.hypot((x - lx) / 1.25, y - ly);
-        const f = lampK * Math.max(0, 1 - d / 230) ** 1.6 * 1.25;
+      // the room's own light, and a little daylight from the room round it
+      let r = li.amb[0] + li.sun[0] * 0.35, g = li.amb[1] + li.sun[1] * 0.35, b = li.amb[2] + li.sun[2] * 0.35;
+      if (barK > 0) {
+        const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, d = Math.hypot(dx * 0.8, y - ly);
+        const f = barK * Math.max(0, 1 - d / 520) ** 1.3;
         r += warm[0] * f; g += warm[1] * f; b += warm[2] * f;
       }
+      // the lava lamp's warm red pool round it
+      const dl = Math.hypot(x - lavaX, (y - lavaY) * 1.1);
+      if (dl < 70) { const f = lavaK * (1 - dl / 70) ** 2; r += 1.0 * f; g += 0.42 * f; b += 0.3 * f; }
       const s = 1 - 0.55 * sh;
       r *= s; g *= s; b *= s;
       // stepped (eight levels of brightness), with a dither between the steps
@@ -466,9 +456,8 @@ export class Desk {
 
   // ---------- each frame ----------
   /** Something happened in the music (the clutter answers). */
-  react(kind: 'kick' | 'snare' | 'bass' | 'sip', v = 1): void {
+  react(kind: 'kick' | 'bass' | 'sip', v = 1): void {
     if (kind === 'kick') { this.ripple.push(0); if (this.ripple.length > 4) this.ripple.shift(); }
-    else if (kind === 'snare') this.ears = Math.max(this.ears, 0.6 + 0.4 * v);
     else if (kind === 'bass') this.plantV -= 1.4 * v;
     else if (kind === 'sip') { this.sip = 1; for (let i = 0; i < 6; i++) this.steam.push({ x: MUG.x + 6 + Math.random() * 8, y: MUG.y + 6 + Math.random() * 6, age: -i * 0.15 }); }
   }
@@ -523,7 +512,7 @@ export class Desk {
   draw(v: View): void {
     const dt = v.dt;
     this.px.set(this.lit);
-    this.windowView(v);
+    this.lightBar(v);
     // ---- the speakers' cones push out on the beat ----
     for (const d of [SPK_L, SPK_R]) {
       const cx = d.x + d.w / 2, cy = d.y + d.h - 27, pump = v.calm ? v.pump * 0.3 : v.pump;
@@ -552,7 +541,7 @@ export class Desk {
       const c = this.ctls.find(x => x.id === v.selected);
       if (c) for (let a = 0; a < 24; a++) { const t = (a / 24) * Math.PI * 2 + v.t * 3; this.ep(c.cx! + Math.cos(t) * 6, c.cy! + Math.sin(t) * 6, a % 3 ? [255, 230, 120] : [255, 255, 255]); }
     }
-    this.lamp(v);
+    this.zoomButtons(v);
     // sparks (a cable that would loop back on itself)
     for (const s of v.sparks) for (let i = 0; i < 10; i++) {
       const a = i * 2.4 + s.x, r = s.age * 40 * (0.5 + hash(i, 1, s.y | 0));
@@ -564,27 +553,31 @@ export class Desk {
     void dt;
   }
 
-  private windowView(v: View): void {
-    const w = WINDOW, li = this.light;
-    for (let y = 0; y < w.h; y++) {
-      const u = y / (w.h - 1), k = u < 0.5 ? u * 2 : (u - 0.5) * 2;
-      const a = u < 0.5 ? li.sky[0] : li.sky[1], b = u < 0.5 ? li.sky[1] : li.sky[2];
-      for (let x = w.x; x < w.x + w.w; x++) {
-        const th = BAYER[((y & 3) << 2) | (x & 3)];
-        let c = th < k ? b : a;
-        if (li.stars > 0.3 && hash(x, y, 31) > 0.985 && Math.sin(v.t * 2 + x) > -0.3) c = [236, 236, 255];
-        if (v.rain) {
-          const drop = hash(x, Math.floor(y + v.t * 30 + hash(x, 0, 2) * 40), 4);
-          if (drop > 0.93 && (x % 3) === 0) c = lt(c, 0.35);
-        }
-        this.ep(x, y, c);
-      }
+  /** The studio light's strip: bright and warm when it's on. */
+  private lightBar(v: View): void {
+    const lb = LIGHT;
+    const on = v.lampOn;
+    for (let x = lb.x + 8; x < lb.x + lb.w - 8; x++) for (let y = lb.y + 3; y < lb.y + 8; y++) {
+      if (on) this.ep(x, y, y === lb.y + 5 ? [255, 252, 236] : [255, 232, 186]);
+      else this.lp(x, y, y === lb.y + 3 ? [150, 150, 150] : [110, 110, 116]);
     }
-    // the frame's bars
-    for (let x = w.x; x < w.x + w.w; x += 62) this.erect(x, 0, 2, w.h, [214, 206, 192]);
-    this.erect(w.x, 7, w.w, 1, [214, 206, 192]);
-    // a moon at night, the sun low at golden hour
-    if (li.stars > 0.3) this.ldisc(w.x + 200, 6, 3, [250, 246, 220]);
+    // (its glow on the wall and the desk is in the baked light)
+  }
+
+  /** Each device's zoom button: a magnifier with + (in), or − on the one zoomed to (back out). */
+  private zoomButtons(v: View): void {
+    for (const z of ZOOMS) {
+      const out = v.view === z.view;
+      const ink: RGB = out ? [255, 190, 100] : [236, 232, 220];
+      // a round button with a rim, lit from the top left
+      this.ldisc(z.x, z.y, 6.5, (dx, dy, d) => d > 0.84 ? [18, 18, 22] : d > 0.7 ? (dx + dy < 0 ? [96, 98, 108] : [40, 42, 48]) : [52, 54, 62]);
+      // the lens (a ring), its handle, and + or − inside it
+      const lx = z.x - 1, ly = z.y - 1;
+      for (let a = 0; a < 24; a++) { const t = (a / 24) * Math.PI * 2; this.ep(lx - 0.5 + Math.cos(t) * 3, ly - 0.5 + Math.sin(t) * 3, ink); }
+      for (let k = 0; k < 3; k++) { this.ep(lx + 2 + k, ly + 2 + k, ink); this.ep(lx + 3 + k, ly + 2 + k, ink); }
+      for (let k = -1; k <= 1; k++) this.ep(lx - 0.5 + k, ly - 0.5, ink);
+      if (!out) for (let k = -1; k <= 1; k++) this.ep(lx - 0.5, ly - 0.5 + k, ink);
+    }
   }
 
   private groovebox(v: View): void {
@@ -772,7 +765,9 @@ export class Desk {
       }
       this.ep(x, y, f > 1 ? [255, 120, 60] : f > 0.6 ? [230, 80, 70] : [110, 40, 70]);
     }
-    this.glow(l.x + l.w / 2, l.y + l.h / 2, 22, [255, 110, 70], 0.55);
+    const pulse = 0.85 + 0.15 * Math.sin(this.lava * 3);
+    this.glow(l.x + l.w / 2, l.y + l.h / 2, 38, [255, 110, 70], 1.1 * pulse);
+    this.glow(l.x + l.w / 2, l.y + l.h / 2, 16, [255, 170, 110], 0.8 * pulse);
     // the cassette deck: its reels turn while it plays; the tape's progress while recording
     if (v.playing || v.tape >= 0) this.reels += dt * (v.tape >= 0 ? 6 : 3);
     const c = CASSETTE;
@@ -806,79 +801,6 @@ export class Desk {
       for (let k = 0; k < 9; k++) this.ep(ph.x + ph.w / 2 + swing * (k / 9), ph.y + ph.h - 16 + k * 0.5 - 4, [255, 210, 120]);
     }
     this.glow(ph.x + ph.w / 2, ph.y + ph.h / 2, 22, [140, 170, 255], 0.35);
-    // the cat
-    this.cat(v);
-  }
-
-  private cat(v: View): void {
-    const dt = v.dt, t = v.t;
-    this.ears = Math.max(0, this.ears - dt * 3);
-    const loud = this.loud > 0.55;
-    this.awake += ((loud || v.purring ? 1 : 0) - this.awake) * Math.min(1, dt * (loud ? 1.5 : 0.5));
-    this.breathe += dt * (v.purring ? 9 : 2.2);
-    const cx = CAT.x + 30, cy = CAT.y + 34;
-    const fur: RGB = [214, 140, 70], dark: RGB = [168, 96, 48], light: RGB = [240, 200, 150];
-    const b = 1 + Math.sin(this.breathe) * 0.03;
-    // its shadow and its curled body
-    for (let y = -22; y <= 22; y++) for (let x = -28; x <= 28; x++) {
-      const d = Math.hypot(x / (27 * b), y / (20 * b));
-      if (d > 1) continue;
-      const stripe = Math.sin(Math.atan2(y, x) * 6) > 0.55 && d > 0.45;
-      this.lp(cx + x, cy + y, d > 0.92 ? dark : stripe ? dark : x + y < -12 ? light : fur);
-    }
-    // the tail round the front
-    for (let k = 0; k < 30; k++) {
-      const a = 0.4 + (k / 30) * 2.2;
-      const x = cx + Math.cos(a) * 26, y = cy + Math.sin(a) * 19;
-      for (let q = -2; q <= 2; q++) this.lp(x, y + q * 0.6, Math.abs(q) === 2 ? dark : k > 24 ? light : fur);
-    }
-    // the head: tucked in asleep, up when it wakes
-    const hx = cx - 16, hy = cy - 6 - this.awake * 6;
-    this.ldisc(hx, hy, 9, (dx, dy, d) => d > 0.9 ? dark : dx + dy < -4 ? light : fur);
-    const twitch = this.ears > 0.1 ? Math.sin(t * 40) * this.ears * 1.5 : 0;
-    for (const [ex, dir] of [[-6, -1], [5, 1]] as [number, number][]) {
-      for (let k = 0; k < 5; k++) for (let w = -2 + k * 0.4; w <= 2 - k * 0.4; w++) this.lp(hx + ex + w + dir * twitch * (k / 5), hy - 7 - k, k > 2 ? [240, 160, 150] : dark);
-    }
-    if (this.awake > 0.5) {
-      for (const ex of [-4, 3]) { this.ep(hx + ex, hy, [120, 200, 90]); this.ep(hx + ex + 1, hy, [120, 200, 90]); this.ep(hx + ex, hy + 1, [20, 30, 20]); }
-    } else for (const ex of [-5, 2]) for (let k = 0; k < 3; k++) this.lp(hx + ex + k, hy + 1, [90, 50, 30]);
-    this.lp(hx - 1, hy + 4, [240, 140, 150]);
-    // Zs while it sleeps, hearts while it's petted
-    if (!v.calm) {
-      if (v.purring) {
-        const k = (t * 0.8) % 1;
-        this.heart(hx + 4 + Math.sin(t * 3) * 3, hy - 14 - k * 16, k);
-      } else if (this.awake < 0.3) {
-        const k = (t * 0.35) % 1;
-        if (k < 0.85) this.ltext(cx + 6 + k * 8, cy - 26 - k * 12, 'Z', [240, 240, 250]);
-      }
-    }
-  }
-  private heart(x: number, y: number, k: number): void {
-    const H = ['.X.X.', 'XXXXX', 'XXXXX', '.XXX.', '..X..'];
-    H.forEach((row, j) => [...row].forEach((c, i) => { if (c === 'X' && k < BAYER[(i * 5 + j * 3) & 15] + 0.5) this.ep(x + i - 2, y + j, [255, 110, 140]); }));
-  }
-
-  private lamp(v: View): void {
-    // the arm: from the foot over to the shade, two struts and a spring
-    const fx = LAMP.x + 24, fy = LAMP.y + 22, ex = 574, ey = 112, hx = LAMP_HEAD.x, hy = LAMP_HEAD.y;
-    const seg = (ax: number, ay: number, bx: number, by: number) => {
-      const n = Math.ceil(Math.hypot(bx - ax, by - ay));
-      for (let i = 0; i <= n; i++) {
-        const x = ax + ((bx - ax) * i) / n, y = ay + ((by - ay) * i) / n;
-        this.lp(x, y, [60, 98, 82]); this.lp(x + 1, y, [40, 70, 58]); this.lp(x, y - 1, [110, 160, 136]);
-      }
-    };
-    seg(fx, fy, ex, ey);
-    seg(ex, ey, hx, hy);
-    this.ldisc(ex, ey, 2.5, [150, 150, 156]);
-    // the shade
-    this.ldisc(hx, hy, 9, (dx, dy, d) => d > 0.85 ? [28, 52, 44] : dx + dy < -5 ? [100, 150, 128] : [60, 104, 86]);
-    if (v.lampOn) {
-      this.ldisc(hx + 2, hy + 3, 4, [255, 240, 200]);
-      for (let k = 0; k < 3; k++) this.ep(hx + 1 + k, hy + 3, [255, 255, 236]);
-      this.glow(hx + 2, hy + 4, 16, [255, 210, 150], 1);
-    } else this.ldisc(hx + 2, hy + 3, 3.5, [70, 70, 64]);
   }
 
   private drawer(v: View): void {

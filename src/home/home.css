@@ -41,13 +41,7 @@ body.home.paused .place-canvas { filter: none; }
 body.quiet .hb-tip { opacity: 0; }
 
 /* the camera's buttons: in the top bar */
-.hb-nav { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; }
-.hb-nav .px-btn { font-size: 16px; padding: 4px 8px; opacity: .7; }
-.hb-nav .px-btn:hover, .hb-nav .px-btn:focus-visible, .hb-nav .px-btn[aria-pressed="true"] { opacity: 1; }
-.hb-nav .px-btn[aria-pressed="true"] { --bc: var(--o-acc); color: var(--o-acc); }
 body.home .o-bar { flex-wrap: wrap; }
-body.sheet .hb-nav .px-btn { padding: 4px 6px; font-size: 16px; }
-@media (max-width: 420px) { .hb-nav { gap: 4px; } .hb-nav .px-btn { padding: 3px 4px; letter-spacing: 0; } }
 
 /* the panel's own pieces */
 .hb-song-slots { display: flex; gap: 6px; flex-wrap: wrap; grid-column: 1 / -1; }

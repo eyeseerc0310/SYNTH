@@ -1,7 +1,7 @@
 // home.worker.ts — the HOMEBASE card's picture, worked out away from the page
 // (so the sky never waits for it): the real desk (desk.ts), as it was last
-// left, cropped to the corner under the lamp: the synth's knobs, the lava
-// lamp and the cassette deck. A silent beat plays its pattern: the cables
+// left, cropped to the corner with the synth's knobs, the glowing lava lamp
+// and the cassette deck. A silent beat plays its pattern: the cables
 // sway on the kick and the lava rises and falls. It draws 15 frames a second (20, and livelier,
 // while the card is pointed at or focused), and stops while the page is hidden.
 
@@ -15,7 +15,7 @@ import type { HomeLook } from '../home/last';
 
 export type ToHome = { type: 'start'; look: HomeLook; hour: number; w: number; h: number } | { type: 'fast'; on: boolean } | { type: 'pause'; on: boolean };
 
-/** The corner shown (in the desk's pixels): under the lamp. */
+/** The corner shown (in the desk's pixels): by the lava lamp. */
 const CX = 478, CY = 136;
 
 const desk = new Desk();
@@ -47,7 +47,6 @@ function frame(): void {
       if (!vel || p.tracks[tr].mute) continue;
       v.padFlash[tr] = Math.max(v.padFlash[tr], 0.5 + vel / 6);
       if (tr === 0) { desk.react('kick', vel / 3); kick = 1; }
-      if (tr === 1 || tr === 2) desk.react('snare', vel / 3);
     }
   }
   for (let i = 0; i < 16; i++) v.padFlash[i] = Math.max(0, v.padFlash[i] - dt * 3.2);
@@ -90,7 +89,7 @@ self.onmessage = (e: MessageEvent<ToHome>) => {
       keysDown: new Set(), pedalOn: Object.fromEntries(p.pedals.map(x => [x.kind, x.on])), loop: { state: 'empty', pos: 0, len: 0 },
       ropes: [], dragging: null, lampOn: look.lampOn, drawer: 0, drawerPedals: [],
       phoneText: ['', '', pad(p.bpm), 'BPM', 'ABCD'[p.cur]], phoneFlash: 0, metronome: false, muted: false, volume: 0.75,
-      tip: [], tape: -1, playing: true, recording: false, purring: false, rain: false, sparks: [], calm: true, selected: null,
+      tip: [], tape: -1, playing: true, recording: false, sparks: [], calm: true, selected: null, view: 'desk',
     };
     // (the ropes settle before the first picture)
     for (let i = 0; i < 90; i++) for (const r of ropes) r.rope.step(1 / 30, r.a, r.b, 0, false);

@@ -44,6 +44,6 @@ export const reefPreview = (canvas: HTMLCanvasElement) =>
 /** UNDERGROWTH's forest floor, as it was left. */
 export const forestPreview = (canvas: HTMLCanvasElement) =>
   new Preview(canvas, () => new Worker(new URL('./forest.worker.ts', import.meta.url), { type: 'module' }), { look: lastForest() });
-/** HOMEBASE's desk, as it was left (a corner of it, under the lamp). */
+/** HOMEBASE's desk, as it was left (a corner of it, by the lava lamp). */
 export const deskPreview = (canvas: HTMLCanvasElement) =>
   new Preview(canvas, () => new Worker(new URL('./home.worker.ts', import.meta.url), { type: 'module' }), { look: lastHome(), hour: hourNow() });

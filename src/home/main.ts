@@ -17,7 +17,7 @@ import {
   WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, newProject, snap,
   type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
-import { VIEWS, WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, pedalBox, type Box, type Ctl } from './layout';
+import { VIEWS, WW, WH, ZOOMS, pedalBox, type Ctl } from './layout';
 import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
@@ -31,7 +31,7 @@ export interface MountOptions { embedded?: boolean; onBack?: () => void }
 export interface HomeHandle { begin(ctx: AudioContext): void; enter(): void; leave(): Promise<void> }
 
 const HOME_HTML = placeHTML({
-  canvasLabel: 'A pixel-art desk seen from above: a groovebox, a synth, effect pedals, a mixer and speakers, patch cables between them, a mug, a plant, a lamp and a sleeping cat',
+  canvasLabel: 'A pixel-art desk seen from above: a groovebox, a synth, effect pedals, a mixer and speakers, patch cables between them, a mug, a plant and a glowing lava lamp, lit by a light bar on the wall',
   title: 'HOMEBASE',
   tagline: 'A little studio on a cluttered desk. Program beats, play the synth, patch it all through pedals.',
   keys: 'A–K synth (zoomed in) &nbsp;·&nbsp; 1–4 patterns &nbsp;·&nbsp; Ctrl+Z undo',
@@ -40,15 +40,15 @@ const HOME_HTML = placeHTML({
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TIPS: string[][] = [
-  ['PRESS', 'PLAY'], ['DRAG A', 'CABLE'], ['CLICK', 'TO ZOOM'], ['GEN =', 'A NEW', 'BEAT'], ['REC +', 'PADS'],
-  ['PET', 'THE CAT'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', 'WAV'], ['SHIFT', 'FINE', 'TUNE'], ['LAMP =', 'DARK'],
+  ['PRESS', 'PLAY'], ['DRAG A', 'CABLE'], ['ESC =', 'ZOOM', 'OUT'], ['GEN =', 'A NEW', 'BEAT'], ['REC +', 'PADS'],
+  ['+ ZOOMS', 'IN'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', 'WAV'], ['SHIFT', 'FINE', 'TUNE'], ['LIGHT', 'ON/OFF'],
 ];
 const TIP_SAYS = [
   'Press Play (or Space) to hear the beat.', 'Drag from one jack to another to patch a cable. Click a cable to pull it out.',
-  'Click a device to zoom in; double-click or Escape to zoom back out.', 'GEN writes a new beat in the style chosen in the panel.',
-  'Press REC, then play the pads: what you play is written into the pattern.', 'Pet the cat (hold on it). It purrs.',
+  'Escape (or a double-click on the desk) zooms back out.', 'GEN writes a new beat in the style chosen in the panel.',
+  'Press REC, then play the pads: what you play is written into the pattern.', 'The little magnifier on each device zooms in on it; press it again to zoom out.',
   'Double-click a knob to set it back.', 'Click the cassette deck to record a WAV of what the speakers play.',
-  'Hold Shift while turning a knob for fine steps.', 'Click the desk lamp to turn it off or on.',
+  'Hold Shift while turning a knob for fine steps.', 'Click the light bar at the top to turn it off or on.',
 ];
 
 export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandle {
@@ -56,8 +56,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   let sharedCtx: AudioContext | undefined;
 
   // ---------- settings and the project ----------
-  interface Settings { volume: number; muted: boolean; light: number; lampOn: boolean; rain: boolean; metronome: boolean; style: GenStyle; wild: number; sleep: number; sheet: Sheet; sideOpen: boolean; pinned: boolean; seen: boolean }
-  const DEFAULTS: Settings = { volume: 75, muted: false, light: LIVE, lampOn: true, rain: false, metronome: false, style: 'lofi', wild: 35, sleep: 0, sheet: 'peek', sideOpen: false, pinned: false, seen: false };
+  interface Settings { volume: number; muted: boolean; light: number; lampOn: boolean; metronome: boolean; style: GenStyle; wild: number; sleep: number; sheet: Sheet; sideOpen: boolean; pinned: boolean; seen: boolean }
+  const DEFAULTS: Settings = { volume: 75, muted: false, light: LIVE, lampOn: true, metronome: false, style: 'lofi', wild: 35, sleep: 0, sheet: 'peek', sideOpen: false, pinned: false, seen: false };
   let s: Settings = { ...DEFAULTS };
   let p: Project = newProject();
   try {
@@ -68,7 +68,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       const n = (v: unknown, d: number, hi = 100) => (typeof v === 'number' && Number.isFinite(v) ? clamp(Math.round(v), 0, hi) : d);
       s.volume = n(o.volume, s.volume); s.wild = n(o.wild, s.wild);
       s.light = n(o.light, s.light, LIVE);
-      s.lampOn = o.lampOn !== false; s.rain = o.rain === true; s.metronome = o.metronome === true; s.muted = o.muted === true; s.seen = o.seen === true;
+      s.lampOn = o.lampOn !== false; s.metronome = o.metronome === true; s.muted = o.muted === true; s.seen = o.seen === true;
       s.style = GEN_STYLES.some(g => g.id === o.style) ? o.style! : s.style;
       if (SHEETS.includes(o.sheet as Sheet)) s.sheet = o.sheet as Sheet;
       if (typeof o.sideOpen === 'boolean') s.sideOpen = o.sideOpen;
@@ -186,8 +186,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   /** The part of the window the desk can use (not under the panel). */
   function visible(): { x: number; y: number; w: number; h: number } {
     const W = innerWidth, H = innerHeight;
-    // (below the top bar and its buttons)
-    const top = Math.round(nav.getBoundingClientRect().bottom + 6);
+    // (below the top bar)
+    const top = Math.round($('back').getBoundingClientRect().bottom + 6);
     if (shell.mode === 'sheet') {
       const ph = $('panel').getBoundingClientRect().height;
       return { x: 0, y: top, w: W, h: Math.max(120, H - top - Math.min(ph, H * 0.5)) };
@@ -210,7 +210,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     Object.assign(cam, { s: sc, tx, ty });
     stage.classList.toggle('still', !animate);
     stage.style.transform = `translate(${Math.round(tx * dpr) / dpr}px, ${Math.round(ty * dpr) / dpr}px) scale(${sc})`;
-    for (const b of navBtns) b.setAttribute('aria-pressed', String(b.dataset.view === view));
+    refreshZooms();
   }
   function zoom(to: ViewId): void {
     if (to === view) return;
@@ -223,21 +223,16 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   // world position of a pointer
   const toWorld = (e: { clientX: number; clientY: number }) => ({ x: (e.clientX - cam.tx) / cam.s, y: (e.clientY - cam.ty) / cam.s });
 
-  // the camera's buttons (on a phone they're how you get round the desk)
-  const nav = document.createElement('nav');
-  nav.className = 'hb-nav';
-  nav.setAttribute('aria-label', 'Look at');
-  const navBtns = (['desk', 'gb', 'syn', 'board', 'mx'] as ViewId[]).map(v => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'px-btn';
-    b.dataset.view = v;
-    b.textContent = { desk: 'DESK', gb: 'BEATS', syn: 'SYNTH', board: 'PEDALS', mx: 'MIXER' }[v]!;
-    b.addEventListener('click', () => zoom(v));
-    nav.appendChild(b);
-    return b;
-  });
-  $('back').after(nav);
+  // each device's zoom button: in to it, or (on the one zoomed to) back out
+  function refreshZooms(): void {
+    for (const z of ZOOMS) {
+      const el = elOf.get(`zm.${z.view}`);
+      if (!el) continue;
+      const on = view === z.view;
+      el.setAttribute('aria-label', on ? 'Zoom back out to the whole desk' : `Zoom in on the ${z.name}`);
+      el.setAttribute('aria-pressed', String(on));
+    }
+  }
 
   // ---------- the controls over the picture ----------
   interface KnobDef { get(): number; set(v: number): void; text(v: number): string; def: number; steps?: number }
@@ -334,6 +329,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   }
 
   function refreshAria(): void {
+    refreshZooms();
     for (const c of ctls) {
       const el = elOf.get(c.id);
       if (!el) continue;
@@ -456,14 +452,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       el.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); release(-1); } });
       return;
     }
-    if (c.id === 'cl.cat') {
-      // petting: hold on the cat (or press it) and it purrs
-      const pet = (onOff: boolean) => { if (!studio.ctx) return; studio.purr(onOff); purring = onOff; };
-      el.addEventListener('pointerdown', e => { e.preventDefault(); pet(true); announce('Purr'); });
-      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, () => pet(false));
-      el.addEventListener('click', e => { if (e.detail === 0) { pet(true); setTimeout(() => pet(false), 2000); } });
-      return;
-    }
     if (c.kind === 'foot' && c.id === 'pd.loop.sw') {
       // the looper: a press records, overdubs or plays; holding it clears
       let downAt = 0, holdT = 0;
@@ -475,7 +463,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     el.addEventListener('click', () => press(c, 1, -1));
   }
 
-  let purring = false;
   /** A pad, key or button pressed. */
   function press(c: Ctl, vel: number, pointer: number): void {
     const id = c.id;
@@ -542,9 +529,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'cl.sticky': tipI = (tipI + 1) % TIPS.length; announce(TIP_SAYS[tipI]); return;
       case 'cl.phones': s.muted = !s.muted; studio.setVolume(s.volume / 100, s.muted); save(); mini.refresh(); announce(s.muted ? 'Muted' : 'Sound on'); return;
       case 'cl.phone': s.metronome = !s.metronome; studio.metronome = s.metronome; save(); notify(['METRO', s.metronome ? 'ON' : 'OFF']); announce(`Metronome ${s.metronome ? 'on' : 'off'}`); return;
-      case 'cl.lamp': s.lampOn = !s.lampOn; save(); bake(); announce(s.lampOn ? 'Lamp on' : 'Lamp off'); return;
+      case 'cl.light': s.lampOn = !s.lampOn; save(); bake(); announce(s.lampOn ? 'Light on' : 'Light off'); return;
+      case 'zm.gb': case 'zm.syn': case 'zm.board': case 'zm.mx': { const to = id.slice(3) as ViewId; zoom(view === to ? 'desk' : to); return; }
       case 'cl.cassette': void exportWav(); return;
-      case 'cl.window': s.rain = !s.rain; save(); announce(s.rain ? 'Rain on the window' : 'The rain stops'); return;
       case 'cl.drawer': toggleDrawer(); return;
       case 'cl.plant': desk.react('bass', 1); return;
       case 'mx.m0': case 'mx.m1': case 'mx.m2': { const i = Number(id[4]); p.mixer.mute[i] = !p.mixer.mute[i]; commit(); announce(`${['Groove', 'Synth', 'Aux'][i]} ${p.mixer.mute[i] ? 'muted' : 'on'}`); return; }
@@ -830,12 +817,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if (!pan || pan.id !== e.pointerId) return;
     const was = pan;
     pan = null;
-    if (was.moved) return;
-    // a click on a device zooms to it
-    const w = toWorld(e);
-    const inBox = (b: Box) => w.x >= b.x && w.y >= b.y && w.x < b.x + b.w && w.y < b.y + b.h;
-    const hit = inBox(GB) ? 'gb' : inBox(SYN) ? 'syn' : inBox(BOARD) ? 'board' : inBox(MX) ? 'mx' : inBox(SPK_L) || inBox(SPK_R) ? 'spk' : null;
-    if (hit && hit !== view) zoom(hit as ViewId);
+    void was;
   });
   stage.addEventListener('dblclick', e => { if (e.target === canvas) zoom('desk'); });
 
@@ -1131,7 +1113,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   // DESK: the light, the lamp, your projects, the tape
   const dp = page.panes.desk;
   add(dp, choice('Light', [...LIGHTS.map((l, i) => ({ value: i, text: l.name === 'Golden' ? 'Gold' : l.name === 'Morning' ? 'Morn' : l.name })), { value: LIVE, text: 'Live' }], () => s.light, v => { s.light = v; liveT = -1e9; save(); bake(); }));
-  add(dp, choice('Lamp', [{ value: 1, text: 'On' }, { value: 0, text: 'Off' }], () => (s.lampOn ? 1 : 0), v => { s.lampOn = v === 1; save(); bake(); }));
+  add(dp, choice('Light', [{ value: 1, text: 'On' }, { value: 0, text: 'Off' }], () => (s.lampOn ? 1 : 0), v => { s.lampOn = v === 1; save(); bake(); }));
   add(dp, choice('Click', [{ value: 0, text: 'Off' }, { value: 1, text: 'On' }], () => (s.metronome ? 1 : 0), v => { s.metronome = v === 1; studio.metronome = s.metronome; save(); }));
   const nameRow = document.createElement('div');
   nameRow.className = 'o-row hb-name';
@@ -1252,7 +1234,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     t: 0, dt: 0, p, knob: {}, lit, padFlash, playhead: -1, track: 0, mode: 0, gbScreen: [], synScreen: [], meters: [0, 0, 0, 0], out: 0, pump: 0,
     keysDown, pedalOn: {}, loop: { state: 'empty', pos: 0, len: 0 }, ropes: [], dragging: null, lampOn: true, drawer: 0, drawerPedals: [],
     phoneText: [], phoneFlash: 0, metronome: false, muted: false, volume: 0.75, tip: [], tape: -1, playing: false, recording: false,
-    purring: false, rain: false, sparks, calm: false, selected: null,
+    sparks, calm: false, selected: null, view: 'desk',
   };
   let t = 0, last = performance.now(), cost = 0, gap = 1 / 60, kickPush = 0, pump = 0, bakeT = 0;
   let playhead = -1, pending: HomeEvent[] = [];
@@ -1272,7 +1254,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         else if (e.k === 'hit') {
           padFlash[e.tr] = Math.max(padFlash[e.tr], 0.5 + 0.5 * e.vel);
           if (e.tr === 0) { kickPush = 1.2; pump = 1; desk.react('kick', e.vel); }
-          if (e.tr === 1 || e.tr === 2) desk.react('snare', e.vel);
         } else if (e.k === 'note') {
           const sc = SCALES[p.scale];
           const rel = e.n - (48 + p.root), deg = sc.indexOf(((rel % 12) + 12) % 12) + sc.length * Math.floor(rel / 12);
@@ -1340,8 +1321,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     // the clutter
     drawerK += ((drawerOpen ? 1 : 0) - drawerK) * Math.min(1, dt * 8);
     v.drawer = drawerK; v.drawerPedals = drawerPedals();
-    v.lampOn = s.lampOn; v.rain = s.rain; v.metronome = s.metronome; v.muted = s.muted; v.volume = s.volume / 100;
-    v.tape = tape; v.playing = st.playing; v.recording = st.recording; v.purring = purring;
+    v.lampOn = s.lampOn; v.metronome = s.metronome; v.muted = s.muted; v.volume = s.volume / 100;
+    v.tape = tape; v.playing = st.playing; v.recording = st.recording; v.view = view;
     v.tip = TIPS[tipI];
     const d = new Date();
     if (phoneNote && performance.now() > phoneNote.until) phoneNote = null;
@@ -1417,11 +1398,10 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       studio.fade(0, 0.1);
       await new Promise(r => setTimeout(r, 350));
       stopPlay();
-      studio.purr(false);
       shell.leave();
     },
   };
   Object.assign(window, { home: { studio, desk, get p() { return p; }, press: (id: string) => { const c = ctls.find(x => x.id === id); if (c) press(c, 1, -1); }, zoom, connect, get view() { return view; }, get cost() { return cost; }, frame, doUndo, doRedo } });
-  void STEPS; void SPK_R; void TRACK_COL;
+  void STEPS; void TRACK_COL;
   return handle;
 }
