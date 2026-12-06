@@ -56,7 +56,7 @@ export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: numb
 export const MUG: Box = { x: 98, y: 196, w: 24, h: 26 };
 export const PLANT: Box = { x: 14, y: 122, w: 44, h: 52 };
 export const NOTEBOOK: Box = { x: 10, y: 182, w: 74, h: 58 };
-export const STICKY: Box = { x: 62, y: 250, w: 30, h: 28 };
+export const STICKY: Box = { x: 584, y: 256, w: 50, h: 52 };
 export const PHONES: Box = { x: 10, y: 284, w: 84, h: 62 };
 export const PENCILS: Box = { x: 98, y: 300, w: 22, h: 30 };
 export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };

@@ -239,10 +239,14 @@ export class Desk {
     this.rect(n.x + n.w - 12, n.y, 3, n.h, [30, 26, 26]);
     this.rect(n.x + 14, n.y + 10, 40, 12, [232, 222, 200]);
     this.label(n.x + 16, n.y + 14, 'SONGS', INK_DARK);
-    // the sticky note's paper (its words are drawn each frame)
-    this.castShadow(STICKY, 1, 2, 0.35);
-    this.rect(STICKY.x, STICKY.y, STICKY.w, STICKY.h, [246, 222, 104]);
-    this.rect(STICKY.x, STICKY.y, STICKY.w, 3, [232, 204, 84]);
+    // the pad of sticky notes: the sheets under the top one showing at its edge (its words are drawn each frame)
+    const st = STICKY;
+    this.castShadow(st, 2, 3, 0.4);
+    this.rect(st.x + 1, st.y + 2, st.w, st.h, [214, 188, 74]);
+    this.rect(st.x + 1, st.y + st.h, st.w, 2, [196, 170, 62]);
+    this.rect(st.x, st.y, st.w, st.h, [246, 222, 104]);
+    this.rect(st.x, st.y, st.w, 4, [232, 204, 84]);
+    this.rect(st.x, st.y + 4, st.w, 1, [252, 232, 130]);
     // the headphones: two cups and the band
     const h = PHONES;
     for (const cx of [h.x + 14, h.x + h.w - 14]) {
@@ -424,19 +428,24 @@ export class Desk {
   /** The light: the room's, the studio light's broad pool, the lava lamp's glow, the shadows; stepped, then the still picture lit by it. */
   private lightUp(lampOn: boolean): void {
     const li = this.light, L = this.L;
-    // the studio light: a long bar above the top edge, its light reaching right across the desk
-    const barK = lampOn ? 0.35 + li.lamp * 0.75 : 0;
+    // the studio light: a long bar on the wall at the top, throwing a cone of light down the desk
+    // (as wide as the bar where it starts, opening out towards the front), the top corners left in shade
+    const barK = lampOn ? 0.4 + li.lamp * 0.8 : 0;
     const warm: RGB = [1.0, 0.86, 0.66];
     const lavaX = LAVA.x + LAVA.w / 2, lavaY = LAVA.y + LAVA.h / 2, lavaK = 0.15 + li.glow * 0.5;
-    const x0 = LIGHT.x + 20, x1 = LIGHT.x + LIGHT.w - 20, ly = LIGHT.y - 30;
+    const cx = LIGHT.x + LIGHT.w / 2, half = LIGHT.w / 2 - 6, by = LIGHT.y + 6;
     for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) {
       const i = y * WW + x;
       const sh = this.shadow[i];
       // the room's own light, and a little daylight from the room round it
       let r = li.amb[0] + li.sun[0] * 0.35, g = li.amb[1] + li.sun[1] * 0.35, b = li.amb[2] + li.sun[2] * 0.35;
       if (barK > 0) {
-        const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0, d = Math.hypot(dx * 0.8, y - ly);
-        const f = barK * Math.max(0, 1 - d / 520) ** 1.3;
+        const dy = Math.max(0, y - by);
+        const hw = half + dy * 0.55, soft = 26 + dy * 0.3;           // the cone's half-width here, and how soft its edge
+        const out = Math.max(0, Math.abs(x - cx) - hw + soft * 0.5) / soft;
+        const e = out >= 1 ? 0 : 1 - out * out * (3 - 2 * out);       // (smooth from lit to shade across the edge)
+        const along = 1 - Math.min(1, dy / 900);                      // a little dimmer further from the bar
+        const f = barK * (0.12 + 0.88 * e) * along;
         r += warm[0] * f; g += warm[1] * f; b += warm[2] * f;
       }
       // the lava lamp's warm red pool round it
@@ -785,7 +794,8 @@ export class Desk {
       if (Math.sin(t * 8) > 0) this.ep(c.x + 74, c.y + 36, LED_RED);
     }
     // the sticky note's words
-    v.tip.forEach((line, i) => this.ltext(STICKY.x + 3, STICKY.y + 6 + i * 7, line, [70, 60, 40]));
+    const ty = STICKY.y + 5 + Math.round((STICKY.h - 5 - v.tip.length * 9) / 2);
+    v.tip.forEach((line, i) => this.ltext(STICKY.x + STICKY.w / 2, ty + i * 9, line, [70, 60, 40], true));
     // the headphones: the volume round the band, a cross when muted
     const h = PHONES;
     const n = Math.round(v.volume * 10);
