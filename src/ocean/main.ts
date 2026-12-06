@@ -74,7 +74,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
     sceneSig: string;                    // … and what it set, to tell when you've changed it since
     version: number;                     // of the saved layout, for moving old saves forward
   }
-  const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
+  const DEFAULT_MIX: Mix = { waves: 70, music: 70, melody: 50, chimes: 55, fish: 65, turtle: 50, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
   const DEFAULTS: Settings = {
     intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
     key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
@@ -167,10 +167,10 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // presets: a whole scene at once
   interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
   const PRESETS: Record<string, Preset | (() => Preset)> = {
-    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, melody: 45, chimes: 50, fish: 80, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0 } },
+    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, melody: 45, chimes: 50, fish: 80, turtle: 60, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0 } },
     Reef: { ...REEF, mix: { ...REEF.mix } },
-    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, melody: 35, chimes: 65, fish: 45, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0 } },
-    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, melody: 20, chimes: 45, fish: 35, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100 } },
+    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, melody: 35, chimes: 65, fish: 45, turtle: 25, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0 } },
+    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, melody: 20, chimes: 45, fish: 35, turtle: 0, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100 } },
     Shuffle: () => {
       const r = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
       const m = Object.fromEntries(LAYERS.map(L => [L, Math.random() < 0.15 ? 0 : r(25, 100)])) as Mix;
@@ -303,7 +303,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
 
   // LAYERS: one slider per layer, each with a light that blinks when the layer plays
   const LED: Record<Layer, string> = {
-    waves: '#9fe3ff', music: '#c9a7ff', melody: '#ffd27a', chimes: '#fff3b0', fish: '#ff9a5a',
+    waves: '#9fe3ff', music: '#c9a7ff', melody: '#ffd27a', chimes: '#fff3b0', fish: '#ff9a5a', turtle: '#b9c46a',
     coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff',
   };
   // Each row: its light (tap to mute: the light goes hollow), the name and the

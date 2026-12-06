@@ -630,6 +630,9 @@ export class Scene implements Surface {
         if (j) { j.flash = Math.min(1.6, j.flash + 0.6 + e.vel * 0.6); j.kick = Math.max(j.kick, 0.5); }
         break;
       }
+      case 'turtle': // a turtle calls, and paddles faster for a moment
+        this.life.call(e.idx, e.vel);
+        break;
       case 'whale':
         if (!this.giant || this.giant.kind === 'ray') this.startGiant('whale', f.t, e.pan);
         break;
