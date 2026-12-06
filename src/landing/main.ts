@@ -45,7 +45,7 @@ import { buildCards } from './places';
 import { ReefPreview } from './preview';
 import { Fog } from './fog';
 import { unlockAudio } from '../shared/audio';
-import { BAYER } from '../ocean/noise';
+import { BAYER } from '../shared/noise';
 import type { OceanHandle } from '../ocean/main';
 
 // The synth that used to live here kept its settings under "orbit.*": clear them out once.

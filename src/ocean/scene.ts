@@ -23,7 +23,7 @@ import { smooth } from './tide';
 import { pack, type Palette, type RGB } from './palettes';
 import { POKE, type Mix, type OceanEvent } from './life';
 import { Caustics } from './caustics';
-import { BAYER, fbm, hash, rng } from './noise';
+import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { Life, swayOf, type Food, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
 
 export interface Frame {

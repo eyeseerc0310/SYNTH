@@ -19,7 +19,7 @@
 // on whole pixels, and draw() hands back the part of a pixel left over, so
 // each depth's canvas can be slid by it and they glide rather than step.
 
-import { rng } from '../ocean/noise';
+import { rng } from '../shared/noise';
 import type { RGB, SkyLook } from './sky';
 
 export interface Layer {

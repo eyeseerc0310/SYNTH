@@ -3,7 +3,7 @@
 // Each card's fog has its own tint (night blue, or a warm dusk haze). Drawn
 // small (48 × 64, upright like the card) and a dozen times a second.
 
-import { BAYER, vnoise } from '../ocean/noise';
+import { BAYER, vnoise } from '../shared/noise';
 
 const N = 48, M = 64;
 const pack = (h: string) => (0xff000000 | (parseInt(h.slice(5, 7), 16) << 16) | (parseInt(h.slice(3, 5), 16) << 8) | parseInt(h.slice(1, 3), 16)) | 0;

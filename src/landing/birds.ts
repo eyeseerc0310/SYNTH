@@ -5,7 +5,7 @@
 // scatters from a click, then drifts back into place. Far birds are smaller
 // and hazier and fly behind the middle clouds; near ones in front.
 
-import { rng } from '../ocean/noise';
+import { rng } from '../shared/noise';
 import type { RGB } from './sky';
 
 interface Bird { x: number; y: number; vx: number; vy: number; ox: number; oy: number; ph: number; rate: number; flap: number; glide: number; spook: number }

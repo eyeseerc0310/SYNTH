@@ -5,7 +5,7 @@
 // a thin checker seam where one band meets the next; the sun's glow is a
 // few flat rings the same way.
 
-import { hash } from '../ocean/noise';
+import { hash } from '../shared/noise';
 
 export type RGB = [number, number, number];
 
