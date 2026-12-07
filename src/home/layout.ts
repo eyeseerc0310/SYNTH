@@ -32,7 +32,20 @@ export const BOARD: Device = { id: 'board', name: 'Pedalboard', x: 112, y: 26, w
 export const MX: Device = { id: 'mx', name: 'Mixer', x: 410, y: 26, w: 122, h: 94, front: 5 };
 export const SPK_L: Device = { id: 'spk', name: 'Speakers', x: 8, y: 18, w: 92, h: 96, front: 62 };
 export const SPK_R: Device = { id: 'spkR', name: 'Speakers', x: 540, y: 18, w: 92, h: 96, front: 62 };
-export const DRAWER: Box = { x: 250, y: 346, w: 140, h: 14 };
+/** The pedal drawer: a cabinet on the wall, left of the light; its tray slides down over the speaker. */
+export const CABINET: Box = { x: 4, y: 1, w: 104, h: 12 };
+/** (the part you press: its right end, clear of the page's Back button in the corner) */
+export const DRAWER: Box = { x: 44, y: 1, w: 64, h: 12 };
+export const TRAY = { x: 3, y: 13, w: 106, h: 102, cols: 3, pw: 30, ph: 44, gx: 34, gy: 48, ox: 6, oy: 5 };
+/** Where the drawer's n-th pedal sits (the tray fully out). */
+export const trayPedal = (i: number): Box => ({ x: TRAY.x + TRAY.ox + (i % TRAY.cols) * TRAY.gx, y: TRAY.y + TRAY.oy + Math.floor(i / TRAY.cols) * TRAY.gy, w: TRAY.pw, h: TRAY.ph });
+/** The studio strip on the wall, right of the light: undo, redo, reset, WAV, MIDI. */
+export const STRIP: Box = { x: 531, y: 1, w: 106, h: 12 };
+export const STRIP_BTNS: [string, string, string, number][] = [
+  ['wl.undo', 'UNDO', 'Undo (Ctrl+Z)', 19], ['wl.redo', 'REDO', 'Redo (Ctrl+Shift+Z)', 19],
+  ['wl.reset', 'RESET', 'Reset: a fresh project (press twice; Undo brings it back)', 21],
+  ['wl.wav', 'WAV', 'Save a WAV: the tape’s four tracks, or a few bars of the speakers', 18], ['wl.midi', 'MIDI', 'Play the synth from a MIDI keyboard', 19],
+];
 export const DEVICES = [GB, SYN, BOARD, MX, SPK_L, SPK_R];
 
 /** The boxes the camera zooms to. */
@@ -43,6 +56,7 @@ export const VIEWS: Record<string, Box> = {
   board: { x: BOARD.x - 6, y: BOARD.y - 10, w: BOARD.w + 14, h: BOARD.h + 16 },
   mx: { x: MX.x - 8, y: MX.y - 10, w: MX.w + 16, h: MX.h + 16 },
   spk: { x: 0, y: 10, w: 112, h: 120 },
+  drawer: { x: 0, y: 0, w: 412, h: 126 },
 };
 /** Each device's zoom button (its middle), on its top right corner: in to it, and back out. */
 export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: number; y: number }[] = [
@@ -86,10 +100,10 @@ export const GBL = {
 };
 
 export const SYN_KNOBS: [string, string, number?][][] = [
-  [['w1', 'WAVE 1', 4], ['w2', 'WAVE 2', 4], ['det', 'DETUNE'], ['mix', 'MIX'], ['sub', 'SUB'], ['noise', 'NOISE']],
-  [['ftype', 'FILTER', 3], ['cut', 'CUTOFF'], ['res', 'RESO'], ['env', 'ENV'], ['fa', 'F.ATK'], ['fd', 'F.DEC']],
-  [['a', 'ATTACK'], ['d', 'DECAY'], ['s', 'SUSTN'], ['r', 'RELEAS'], ['glide', 'GLIDE'], ['level', 'LEVEL']],
-  [['lfoRate', 'LFO'], ['lfoDepth', 'DEPTH'], ['lfoTarget', 'TO', 3], ['arp', 'ARP', 4], ['arpRate', 'A.RATE', 4], ['arpOct', 'A.OCT', 3]],
+  [['w1', 'WAVE 1', 4], ['w2', 'WAVE 2', 4], ['det', 'DETUNE'], ['mix', 'MIX'], ['sub', 'SUB'], ['noise', 'NOISE'], ['ftype', 'FILTER', 3]],
+  [['cut', 'CUTOFF'], ['res', 'RESO'], ['env', 'ENV'], ['fa', 'F.ATK'], ['fd', 'F.DEC'], ['fs', 'F.SUS'], ['fr', 'F.REL']],
+  [['a', 'ATTACK'], ['d', 'DECAY'], ['s', 'SUSTN'], ['r', 'RELEAS'], ['glide', 'GLIDE'], ['level', 'LEVEL'], ['key', 'KEY', 12]],
+  [['lfoRate', 'LFO'], ['lfoDepth', 'DEPTH'], ['lfoTarget', 'TO', 3], ['arp', 'ARP', 4], ['arpRate', 'A.RATE', 4], ['arpOct', 'A.OCT', 3], ['scale', 'SCALE', 4]],
 ];
 export const SYNL = {
   screen: { x: SYN.x + 8, y: SYN.y + 9, w: 66, h: 16 },
@@ -135,10 +149,10 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
-  out.push(button('syn.lock', 'syn', 'SCALE', s.x + 116, s.y + 12, 20, 9));
+  out.push(button('syn.lock', 'syn', 'LOCK: the keys keep to the key and scale', s.x + 116, s.y + 12, 20, 9));
   out.push(button('syn.octdn', 'syn', 'Octave down', s.x + s.w - 58, s.y + 12, 12, 9));
   out.push(button('syn.octup', 'syn', 'Octave up', s.x + s.w - 44, s.y + 12, 12, 9));
-  SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 22 + Math.round((c * (s.w - 44)) / 5), s.y + 36 + r * 20, n))));
+  SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 22 + Math.round((c * (s.w - 44)) / 6), s.y + 36 + r * 20, n))));
   const k = SYNL.keys;
   let wi = 0;
   for (let n = 0; n < k.count; n++) {
@@ -178,7 +192,9 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   out.push(button('tp.stop', 'tape', 'Tape: stop (hold to erase this track)', c.x + 75, c.y + 7, 11, 9));
   out.push(button('tp.prev', 'tape', 'Tape: previous track', c.x + 62, c.y + 18, 11, 9));
   out.push(button('tp.next', 'tape', 'Tape: next track', c.x + 75, c.y + 18, 11, 9));
-  thing('cl.drawer', 'Pedal drawer', DRAWER);
+  thing('cl.drawer', 'Pedal drawer: open it, then drag a pedal onto the board', DRAWER);
+  let sx = STRIP.x + 1;
+  for (const [id, , label, w] of STRIP_BTNS) { out.push(button(id, 'wall', label, sx, STRIP.y + 2, w, 8)); sx += w + 2; }
   thing('cl.plant', 'The plant', PLANT);
   for (const z of ZOOMS) out.push({ id: `zm.${z.view}`, kind: 'zoom', label: `Zoom in on the ${z.name}`, dev: 'desk', x: z.x - 7, y: z.y - 7, w: 14, h: 14, cx: z.x, cy: z.y });
   return out;
