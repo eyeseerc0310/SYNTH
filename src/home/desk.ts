@@ -21,7 +21,7 @@ import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './mod
 import {
   WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, CABINET, GBL, SYNL, isBlack, pedalBox, controls,
   MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, SNACKS, ZOOMS, GBB, STRIP, STRIP_BTNS, TRAY, trayPedal,
-  GB_REAR, SYN_REAR, GB_JACKS, GB_JACK_X, SYN_JACKS, SYN_JACK_X,
+  GB_FRAME, GB_JACKS, GB_JACK_X, GB_JACK_Y, SYN_JACKS, SYN_JACK_X, SYN_JACK_Y,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -169,9 +169,6 @@ export class Desk {
     this.paintSpeaker(SPK_R, false);
     this.paintBoard(p.board);
     this.paintMixer();
-    // (the jacks' panels along the backs, under the fronts of the groovebox and the synth)
-    this.paintRear(GB_REAR, GB_BODY, GB_JACKS, GB_JACK_X, INK, SEQ_COL);
-    this.paintRear(SYN_REAR, [66, 58, 52], SYN_JACKS, SYN_JACK_X, SYN_BODY, SEQ_COL);
     this.paintGroovebox();
     this.paintSynth();
     for (const c of this.ctls) {
@@ -378,7 +375,9 @@ export class Desk {
   }
 
   private paintGroovebox(): void {
-    this.body(GB, GB_BODY);
+    this.body(GB_FRAME, GB_BODY);
+    // the jacks' names, above them along the top
+    GB_JACKS.forEach(([id, name], i) => this.label(GB.x + GB_JACK_X[i], GB.y + GB_JACK_Y - 9, name, id === 'gb.seq' ? SEQ_COL : INK, true));
     const s = GBL.screen;
     this.rect(s.x - 2, s.y - 2, s.w + 4, s.h + 4, [22, 22, 26]);
     this.rect(s.x, s.y, s.w, s.h, LCD);
@@ -399,24 +398,19 @@ export class Desk {
     const bx = GB.x + GBB.x;
     this.label(bx, GB.y + GBB.pat - 7, 'PATTERN', dk(INK, 0.7));
     this.label(bx, GB.y + GBB.edit - 7, 'EDIT STEPS', dk(INK, 0.7));
-    // the kit's arrows (top right), and SEQ by its jack
-    this.label(GB.x + 108, GB.y + 3, 'KIT', INK);
+    // the kit: two buttons, one over the other (up: the kit before, down: the next), its name under them
+    const kn = this.ctls.find(x => x.id === 'gb.kitnext')!;
+    this.label(kn.x + Math.ceil(kn.w / 2), kn.y + kn.h + 2, 'KIT', INK, true);
     for (const [id, dir] of [['gb.kitprev', -1], ['gb.kitnext', 1]] as const) {
       const c = this.ctls.find(x => x.id === id)!;
-      const mx = c.x + Math.floor(c.w / 2);
-      for (let k = 0; k < 3; k++) for (let j = -k; j <= k; j++) this.put(mx + dir * (1 - k), c.y + 4 + j, [250, 246, 236]);
+      const mx = c.x + Math.floor(c.w / 2), my = c.y + 4;
+      for (let k = 0; k < 3; k++) for (let j = -k; j <= k; j++) this.put(mx + j, my + dir * (1 - k), [250, 246, 236]);
     }
     this.label(GB.x + 148, GB.y + 158, 'HB-16', [240, 150, 80]);
     // a sticker on its corner
     this.disc(GB.x + 178, GB.y + 160, 5, (_x, _y, d) => d > 0.8 ? [250, 250, 250] : [250, 210, 70]);
     this.put(GB.x + 176, GB.y + 159, INK_DARK); this.put(GB.x + 180, GB.y + 159, INK_DARK);
     for (let i = -2; i <= 2; i++) this.put(GB.x + 178 + i, GB.y + 162 + (Math.abs(i) === 2 ? -1 : 0), INK_DARK);
-  }
-
-  /** A panel along a device's back holding its jacks, each jack's name printed above it. */
-  private paintRear(r: Box, col: RGB, jacks: readonly (readonly [string, string, ...unknown[]])[], xs: number[], ink: RGB, seqInk: RGB): void {
-    this.body({ ...r, front: 0 }, dk(col, 0.92), col, 2);
-    jacks.forEach(([id, name], i) => this.label(r.x + xs[i], r.y + 2, name, id.endsWith('.seq') ? seqInk : ink, true));
   }
 
   private paintSynth(): void {
@@ -440,10 +434,12 @@ export class Desk {
       this.rect(c.x, c.y, c.w, c.h, [80, 76, 70]);
       this.rect(c.x, c.y, c.w, 1, [120, 116, 108]);
     }
-    this.label(s.x + 103, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 126, s.y + 3, 'LOCK', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 150, s.y + 3, 'ARP', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 174, s.y + 3, 'HOLD', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 147, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 170, s.y + 3, 'LOCK', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 194, s.y + 3, 'ARP', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 218, s.y + 3, 'HOLD', dk(SYN_BODY, 0.5), true);
+    // its jacks' names, under them (the jacks at the left of the top row)
+    SYN_JACKS.forEach(([id, name], i) => this.label(s.x + SYN_JACK_X[i], s.y + SYN_JACK_Y + 6, name, id === 'syn.seq' ? [196, 104, 40] : dk(SYN_BODY, 0.5), true));
     // (the octave buttons and the name sit at the right end)
     const r = s.x + s.w;
     this.label(r - 45, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
@@ -682,9 +678,11 @@ export class Desk {
         if (f > 0.3) this.glow(c.x + c.w / 2, c.y + c.h / 2, 16, col, f * 0.6);
       }
       if (chosen) {
-        const ring: RGB = [250, 246, 236];
+        // (the one in use: a ring in its own colour)
+        const ring = lt(col, 0.2);
         for (let x = c.x - 1; x <= c.x + c.w; x++) { this.ep(x, c.y - 1, ring); this.ep(x, c.y + c.h, ring); }
         for (let y = c.y; y < c.y + c.h; y++) { this.ep(c.x - 1, y, ring); this.ep(c.x + c.w, y, ring); }
+        this.glow(c.x + c.w / 2, c.y + c.h / 2, 14, col, 0.35);
       }
       // its name (the drum's, or the page's number)
       const name = v.synMode ? String(i + 1) : TRACK_SHORT[TRACKS[i]];
