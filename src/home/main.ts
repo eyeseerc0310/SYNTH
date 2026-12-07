@@ -14,7 +14,7 @@ import { Desk, TRACK_COL, type View } from './desk';
 import { Rope } from './cables';
 import {
   DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
-  WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, newProject, snap,
+  WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
 import { VIEWS, WW, WH, ZOOMS, pedalBox, type Ctl } from './layout';
@@ -41,16 +41,16 @@ const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TIPS: string[][] = [
   ['PRESS', 'PLAY'], ['DRAG A', 'CABLE'], ['ESC =', 'ZOOM', 'OUT'], ['GEN =', 'A NEW', 'BEAT'], ['REC +', 'PADS'],
-  ['+ ZOOMS', 'IN'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', 'WAV'], ['SHIFT', 'FINE', 'TUNE'], ['LIGHT', 'ON/OFF'],
-  ['< > =', 'DRUM', 'KITS'], ['SEQ =', 'SYNTH', 'TRACK'],
+  ['+ ZOOMS', 'IN'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', '4', 'TRACKS'], ['SHIFT', 'FINE', 'TUNE'], ['LIGHT', 'ON/OFF'],
+  ['< > =', 'DRUM', 'KITS'], ['SYNTH =', 'NOTE', 'PAGES'],
 ];
 const TIP_SAYS = [
   'Press Play (or Space) to hear the beat.', 'Drag from one jack to another to patch a cable. Click a cable to pull it out.',
   'Escape (or a double-click on the desk) zooms back out.', 'GEN writes a new beat in the style chosen in the panel.',
   'Press REC, then play the pads: what you play is written into the pattern.', 'The little magnifier on each device zooms in on it; press it again to zoom out.',
-  'Double-click a knob to set it back.', 'Click the cassette deck to record a WAV of what the speakers play.',
+  'Double-click a knob to set it back.', 'The cassette is a 4-track: START records the speakers onto an empty track (or plays them all), the arrows choose the track, hold STOP to erase it.',
   'Hold Shift while turning a knob for fine steps.', 'Click the light bar at the top to turn it off or on.',
-  'The arrows by KIT on the groovebox change the drum kit.', 'The amber SEQ cable lets the groovebox play the synth: press SYN, then the step buttons write notes.',
+  'The arrows by KIT on the groovebox change the drum kit.', 'Press SYNTH on the groovebox: the pads become 16 pages of synth notes. Play a key to choose the note, then press the steps. The amber SEQ cable must be patched.',
 ];
 
 export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandle {
@@ -169,7 +169,17 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const sigOf = (li: Light) => `${p.board.join()}|${s.lampOn}|${li.amb.map(v => v.toFixed(2)).join()}|${li.sun.map(v => v.toFixed(2)).join()}`;
 
   // ---------- state of the groovebox ----------
-  let track = 0;           // the track chosen
+  let track = 0;           // the track the steps edit: a drum, or (in SYNTH) the page chosen
+  let synMode = false;     // SYNTH: the pads are the synth's 16 pages (the drums play on)
+  let drumSel = 0;         // the drum chosen
+  let synPage = 0;            // the synth page chosen
+  /** Into DRUMS or SYNTH. */
+  function setMode(syn: boolean): void {
+    synMode = syn;
+    padFlash.fill(0);
+    track = syn ? DRUMS + synPage : drumSel;
+    refreshAria();
+  }
   let mode = 0;            // step, velocity, chance, ratchet
   let fill = false;
   let clip: Pattern | null = null;
@@ -454,6 +464,25 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       el.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); release(-1); } });
       return;
     }
+    if (c.id === 'tp.stop') {
+      // the tape's STOP: a press stops it; holding it (stopped) erases the track
+      let holdT = 0, held = false;
+      el.addEventListener('pointerdown', () => {
+        held = false;
+        holdT = window.setTimeout(() => {
+          const tp = studio.tape;
+          held = true;
+          if (tp.state !== 'stopped') tapeHalt();
+          studio.tapeErase(tp.track);
+          flash('tp.stop');
+          announce(`Tape track ${tp.track + 1} erased`);
+        }, 700);
+      });
+      el.addEventListener('pointerup', () => clearTimeout(holdT));
+      el.addEventListener('pointercancel', () => clearTimeout(holdT));
+      el.addEventListener('click', () => { if (held) { held = false; return; } tapeHalt(); });
+      return;
+    }
     if (c.kind === 'foot' && c.id === 'pd.loop.sw') {
       // the looper: a press records, overdubs or plays; holding it clears
       let downAt = 0, holdT = 0;
@@ -471,8 +500,18 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if (c.kind === 'pad') {
       const i = Number(id.slice(6));
       ensureStarted();
+      if (synMode) {
+        // in SYNTH a pad is a page: choosing it (no sound) is all it does
+        synPage = i; studio.page = i; track = DRUMS + i;
+        padFlash[i] = 1;
+        refreshAria();
+        notify(['PAGE', String(i + 1)]);
+        const used = p.pats[p.cur].vel[track].filter(Boolean).length;
+        announce(`Synth page ${i + 1}${used ? `, ${used} note${used > 1 ? 's' : ''}` : ', empty'}`);
+        return;
+      }
       // every pad is a drum: it plays, and its track is the one the steps edit
-      track = i;
+      track = i; drumSel = i;
       padFlash[i] = 1;
       const at = studio.pad(i, vel);
       if (fill) studio.fills.set(i, vel);
@@ -500,11 +539,16 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         if (studio.recording && !studio.playing) startPlay();
         announce(studio.recording ? 'Recording: play the pads or the keys' : 'Recording off');
         return;
-      case 'gb.syn':
-        track = DRUMS; refreshAria();
-        announce(seqOn(p) ? 'Synth track: the step buttons write the last note you played on the synth; REC records the keys'
-          : 'Synth track: patch the SEQ cable from the groovebox to the synth to hear it');
-        notify(seqOn(p) ? ['SYNTH', 'TRACK'] : ['PATCH', 'SEQ']);
+      case 'gb.drums':
+        setMode(false);
+        notify(['DRUMS']);
+        announce('Drums: the pads are the drums');
+        return;
+      case 'gb.synth':
+        setMode(true);
+        notify(seqOn(p) ? ['SYNTH', `PAGE ${synPage + 1}`] : ['PATCH', 'SEQ']);
+        announce(seqOn(p) ? `Synth, page ${synPage + 1}: the pads choose the page, a key on the synth chooses the note, and the steps place it. The drums play on.`
+          : 'Synth: the pads are its pages. Patch the SEQ cable from the groovebox to the synth to hear them.');
         return;
       case 'gb.kitprev': case 'gb.kitnext': {
         p.kit = (p.kit + (id === 'gb.kitnext' ? 1 : KITS.length - 1)) % KITS.length;
@@ -523,7 +567,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'gb.clear': {
         const pat = p.pats[p.cur];
         pat.vel[track].fill(0); pat.prob[track].fill(0); pat.rat[track].fill(1);
-        if (track === DRUMS) pat.note.fill(0);
+        if (track >= DRUMS) pat.note[track - DRUMS].fill(0);
         commit(); refreshAria(); flash('gb.clear');
         announce(`${TRACK_NAME[TRACKS[track]]} cleared in ${PAT_NAME[p.cur]}`);
         return;
@@ -539,7 +583,15 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'cl.phone': s.metronome = !s.metronome; studio.metronome = s.metronome; save(); notify(['METRO', s.metronome ? 'ON' : 'OFF']); announce(`Metronome ${s.metronome ? 'on' : 'off'}`); return;
       case 'cl.light': s.lampOn = !s.lampOn; save(); bake(); announce(s.lampOn ? 'Light on' : 'Light off'); return;
       case 'zm.gb': case 'zm.syn': case 'zm.board': case 'zm.mx': { const to = id.slice(3) as ViewId; zoom(view === to ? 'desk' : to); return; }
-      case 'cl.cassette': void exportWav(); return;
+      case 'tp.start': void tapeGo(); return;
+      case 'tp.prev': case 'tp.next': {
+        const tp = studio.tape;
+        if (tp.state !== 'stopped') { announce('Stop the tape to change track'); return; }
+        tp.track = (tp.track + (id === 'tp.next' ? 1 : 3)) % 4;
+        flash(id);
+        announce(`Tape track ${tp.track + 1}${tp.takes[tp.track] ? ', has a take' : ', empty'}`);
+        return;
+      }
       case 'cl.drawer': toggleDrawer(); return;
       case 'cl.plant': desk.react('bass', 1); return;
       case 'mx.m0': case 'mx.m1': case 'mx.m2': { const i = Number(id[4]); p.mixer.mute[i] = !p.mixer.mute[i]; commit(); announce(`${['Groove', 'Synth', 'Aux'][i]} ${p.mixer.mute[i] ? 'muted' : 'on'}`); return; }
@@ -567,9 +619,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const keyOf = new Map<number, number>();
   function playNote(n: number, vel: number, pointer: number, key?: number): void {
     const at = studio.keyOn(n, vel);
-    lastNote = n;
-    // (the synth track is the one the steps edit now)
-    if (track !== DRUMS) { track = DRUMS; refreshAria(); }
+    lastNote = n;     // (the note the steps place, in SYNTH)
     heldKeys.set(pointer, n);
     if (key !== undefined) { keysDown.add(key); keyOf.set(pointer, key); }
     if (n < 52) desk.react('bass', 0.7);
@@ -579,9 +629,23 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   function stepPress(i: number): void {
     const pat = p.pats[p.cur];
     const v = pat.vel[track][i];
+    if (mode === 0 && track >= DRUMS) {
+      // a synth page: the step takes the note you last played (the same note again takes it off)
+      const pg = track - DRUMS, was = pat.note[pg][i];
+      if (v && was === lastNote) pat.vel[track][i] = 0;
+      else {
+        if (!v) { pat.vel[track][i] = 2; pat.prob[track][i] = 0; pat.rat[track][i] = 1; }
+        pat.note[pg][i] = lastNote;
+      }
+      commit(); refreshAria();
+      const on = pat.vel[track][i] > 0;
+      announce(on ? `Step ${i + 1}: ${noteName(lastNote)} on page ${pg + 1}` : `Step ${i + 1} off`);
+      if (on && !seqOn(p)) notify(['PATCH', 'SEQ']);
+      return;
+    }
     if (mode === 0) {
       pat.vel[track][i] = v ? 0 : 2;
-      if (!v) { pat.prob[track][i] = 0; pat.rat[track][i] = 1; if (track === DRUMS) pat.note[i] = pat.note[i] || lastNote; }
+      if (!v) { pat.prob[track][i] = 0; pat.rat[track][i] = 1; if (track >= DRUMS) pat.note[track - DRUMS][i] ||= lastNote; }
     } else if (mode === 1) pat.vel[track][i] = v ? (v % 3) + 1 : 1;
     else if (mode === 2) { if (!v) pat.vel[track][i] = 2; pat.prob[track][i] = (pat.prob[track][i] + 1) % 4; }
     else { if (!v) pat.vel[track][i] = 2; pat.rat[track][i] = (pat.rat[track][i] % 4) + 1; }
@@ -609,12 +673,15 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
 
   function genNow(): void {
     const st = GEN_STYLES.find(x => x.id === s.style)!;
-    generate(p, p.cur, s.style, s.wild / 100);
+    // (in SYNTH it writes a line on the page chosen; otherwise a beat, the drums only)
+    if (synMode) generateLine(p, p.cur, synPage, s.style, s.wild / 100);
+    else generate(p, p.cur, s.style, s.wild / 100);
     commit();
     refreshAria();
     flash('gb.gen');
-    announce(`A new ${st.name} beat in pattern ${PAT_NAME[p.cur]}`);
+    announce(synMode ? `A new ${st.name} line on synth page ${synPage + 1}` : `A new ${st.name} beat in pattern ${PAT_NAME[p.cur]}`);
   }
+  const noteName = (n: number) => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
 
   // synth presets: the six, and yours
   const userSynths = (): Record<string, SynthSet> => {
@@ -901,7 +968,43 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     } catch { announce('MIDI was not allowed'); }
   }
 
-  // ---------- the cassette: a WAV of what the speakers play ----------
+  // ---------- the cassette: a 4-track (and a WAV of what the speakers play) ----------
+  async function tapeGo(): Promise<void> {
+    ensureStarted();
+    await started;
+    if (studio.tape.state !== 'stopped') return;
+    if (tape >= 0) { announce('The tape is busy saving a WAV'); return; }
+    const was = studio.playing;
+    const st = studio.tapeStart();
+    if (!st) { announce('This browser can’t record'); return; }
+    if (!was) { studio.playing = false; startPlay(); }
+    flash('tp.start');
+    const tr = studio.tape.track + 1;
+    announce(st === 'rec' ? `Recording tape track ${tr} from the next bar: press STOP to end the take` : 'Tape playing');
+  }
+  function tapeHalt(): void {
+    const tp = studio.tape, was = tp.state;
+    if (was === 'stopped') return;
+    studio.tapeStop();
+    flash('tp.stop');
+    announce(was === 'rec' ? `Take on track ${tp.track + 1}` : 'Tape stopped');
+  }
+  /** The tape's tracks mixed to a WAV, or (when it's empty) a few bars of the speakers. */
+  function saveTape(): void {
+    const blob = studio.ctx ? studio.tapeMix() : null;
+    if (!blob) { void exportWav(); return; }
+    download(blob);
+    announce('Saved the tape as a WAV');
+  }
+  function download(blob: Blob): void {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(p.name || 'homebase').replace(/[^\w-]+/g, '-').toLowerCase()}-${p.bpm}bpm.wav`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
   let tape = -1;
   async function exportWav(): Promise<void> {
     if (tape >= 0) return;
@@ -914,13 +1017,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     const blob = await studio.record(bars, k => { tape = k; });
     tape = -1;
     if (!blob) { announce('This browser can’t record'); return; }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${(p.name || 'homebase').replace(/[^\w-]+/g, '-').toLowerCase()}-${p.bpm}bpm.wav`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    download(blob);
     announce('Saved a WAV');
   }
 
@@ -1039,7 +1136,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   add(gp, choice('Key', NOTE_NAMES.map((n, i) => ({ value: i, text: n })).filter((_, i) => [0, 2, 4, 5, 7, 9, 11].includes(i)), () => p.root, v => { p.root = v; commit(); }));
   add(gp, choice('Scale', (['minor', 'major', 'dorian', 'penta'] as ScaleId[]).map(v => ({ value: v, text: v === 'penta' ? 'Penta' : v[0].toUpperCase() + v.slice(1) })), () => p.scale, v => { p.scale = v; commit(); }));
   add(gp, choice('Kit', KITS.map((k, i) => ({ value: i, text: k[0] + k.slice(1).toLowerCase() })), () => p.kit, v => { p.kit = v; commit(); }));
-  hint(gp, 'Each of the 16 pads is a drum; the arrows by KIT change the kit. SYN picks the synth track: patch the SEQ cable from the groovebox to the synth and its notes play the synth (the step buttons write the last note you played). REC writes what you play. The step buttons edit the track you last played: STEP, VEL, PROB and RAT choose what they set.');
+  hint(gp, 'DRUMS: each of the 16 pads is a drum, and the arrows by KIT change the kit. SYNTH: the pads become 16 pages of synth notes (the drums play on). Choose a page with a pad, play a key on the synth to choose the note, then press the steps to place it; pages with notes stay lit. The amber SEQ cable from the groovebox to the synth must be patched. REC writes what you play. STEP, VEL, PROB and RAT choose what the step buttons set.');
 
   // SYNTH: presets, and saving your own
   const sp = page.panes.synth;
@@ -1133,7 +1230,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   actions(dp, [
     ['Save', 'Save this project in the notebook', () => saveProject()],
     ['Share', 'Copy a link to this project', () => void share()],
-    ['Tape', 'Record a WAV of what the speakers play', () => void exportWav()],
+    ['Tape', 'Save the cassette’s four tracks as one WAV (or, when it’s empty, a few bars of what the speakers play)', () => saveTape()],
   ]);
   actions(dp, [
     ['New', 'A fresh project (the beat you start with)', () => { stopPlay(); p = newProject(); studio.setProject(p); undo = [JSON.stringify(p)]; redo = []; bake(); buildControls(); refreshAll(); save(); announce('A new project'); }],
@@ -1240,6 +1337,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');
   const view0: View = {
     t: 0, dt: 0, p, knob: {}, lit, padFlash, playhead: -1, track: 0, mode: 0, gbScreen: [], synScreen: [], meters: [0, 0, 0, 0], out: 0, pump: 0,
+    synMode: false, page: 0, pagesUsed: new Array<boolean>(16).fill(false), tapeTrack: 0, tapeState: 'stopped', tapeHas: [false, false, false, false], tapePos: -1,
     keysDown, pedalOn: {}, loop: { state: 'empty', pos: 0, len: 0 }, ropes: [], dragging: null, lampOn: true, drawer: 0, drawerPedals: [],
     phoneText: [], phoneFlash: 0, metronome: false, muted: false, volume: 0.75, tip: [], tape: -1, playing: false, recording: false,
     sparks, calm: false, selected: null, view: 'desk',
@@ -1260,10 +1358,11 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       for (const e of pending) {
         if (e.k === 'step') playhead = e.s;
         else if (e.k === 'hit') {
-          padFlash[e.tr] = Math.max(padFlash[e.tr], 0.5 + 0.5 * e.vel);
+          if (!synMode) padFlash[e.tr] = Math.max(padFlash[e.tr], 0.5 + 0.5 * e.vel);
           if (e.tr <= 1) { kickPush = 1.2; pump = 1; desk.react('kick', e.vel); }
         } else if (e.k === 'note') {
           synPulse = 1;
+          if (synMode && e.pg !== undefined) padFlash[e.pg] = Math.max(padFlash[e.pg], 0.4 + 0.4 * e.vel);
           if (e.n < 52) desk.react('bass', e.vel);
         } else if (e.k === 'bar') { refreshAria(); }
       }
@@ -1284,20 +1383,25 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     lit['gb.mute'] = trk().mute ? 1 : 0;
     lit['gb.solo'] = trk().solo ? 1 : 0;
     lit['gb.chain'] = p.chainOn ? 1 : 0;
-    lit['gb.syn'] = track === DRUMS ? 0.7 + 0.3 * synPulse : synPulse * 0.5;
+    lit['gb.drums'] = synMode ? 0 : 1;
+    lit['gb.synth'] = synMode ? 1 : synPulse * 0.4;
+    const tps = st.tape.state;
+    lit['tp.start'] = tps === 'rec' ? blink : tps === 'play' ? 1 : lit['tp.start'] ?? 0;
     lit['syn.mono'] = p.synth.mono ? 1 : 0;
     lit['syn.lock'] = p.lock ? 1 : 0;
     // knobs and faders where they are
     for (const c of ctls) if (c.kind === 'knob' || c.kind === 'fader') v.knob[c.id] = knobDef(c.id)?.get() ?? 0;
     v.playhead = playhead; v.track = track; v.mode = mode;
+    v.synMode = synMode; v.page = synPage; v.pagesUsed = pagesUsed(p.pats[p.cur]);
+    v.tapeTrack = st.tape.track; v.tapeState = st.tape.state; v.tapeHas = st.tape.takes.map(Boolean); v.tapePos = st.tapePos();
     const out = st.ctx ? st.out().rms : 0;
     v.out = out;
     v.pump = pump * Math.min(1, out * 6);
     v.meters = st.ctx ? [st.level('mx.in0'), st.level('mx.in1'), st.level('mx.in2'), st.level('mx.out')] : [0, 0, 0, 0];
     const tn = TRACKS[track];
     v.gbScreen = [
-      `${PAT_NAME[p.cur]}${p.chainOn ? `${st.chainPos + 1}/${p.chain.length}` : ''} ${track === DRUMS ? `SYN ${seqOn(p) ? NOTE_NAMES[lastNote % 12] + (Math.floor(lastNote / 12) - 1) : 'NO SEQ'}` : TRACK_SHORT[tn]}${trk().mute ? ' M' : ''}${trk().solo ? ' S' : ''}`,
-      `KIT ${KITS[p.kit]}`,
+      `${PAT_NAME[p.cur]}${p.chainOn ? `${st.chainPos + 1}/${p.chain.length}` : ''} ${synMode ? `SYNTH PG${synPage + 1}` : TRACK_SHORT[tn]}${trk().mute ? ' M' : ''}${trk().solo ? ' S' : ''}`,
+      synMode ? (seqOn(p) ? `NOTE ${noteName(lastNote)}` : 'PATCH SEQ') : `KIT ${KITS[p.kit]}`,
       `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`,
       `${['STEP', 'VEL', 'PROB', 'RAT'][mode]}${st.recording ? ' REC' : ''}${fill ? ' FIL' : ''} ${st.playing ? `${playhead >= 0 ? playhead + 1 : 1}/16` : 'STOP'}`,
     ];

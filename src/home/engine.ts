@@ -34,7 +34,7 @@ import { makeBank, type Bank } from '../forest/voices';
 
 export type HomeEvent =
   | { t: number; k: 'hit'; tr: number; vel: number }
-  | { t: number; k: 'note'; n: number; vel: number; dur: number }
+  | { t: number; k: 'note'; n: number; vel: number; dur: number; pg?: number }
   | { t: number; k: 'step'; s: number }
   | { t: number; k: 'bar'; pat: number; pos: number }
   | { t: number; k: 'tick'; beat: number };
@@ -92,7 +92,8 @@ export class Studio {
   private side!: GainNode;                                  // the metronome and the cat (heard whatever's patched)
   private analyser!: AnalyserNode;
   private wave = new Float32Array(1024);
-  private tape: AudioWorkletNode | null = null;
+  private tapeNode: AudioWorkletNode | null = null;   // the recorder (the cassette deck and the WAV)
+  private tapeBus!: GainNode;                               // the cassette's tracks playing back (heard, not recorded again)
   private worklets = false;
   timer = 0;
   private events: HomeEvent[] = [];
@@ -115,6 +116,8 @@ export class Studio {
   private skip = new Set<string>();
   /** Pads held down with FILL on (track → how hard). */
   fills = new Map<number, number>();   // "track:step" hits already played live (recorded just now)
+  /** The synth page the keys record onto (REC). */
+  page = 0;
   /** The arpeggiator's held notes, and where it is in them. */
   private arpHeld: number[] = [];
   private arpI = 0;
@@ -153,12 +156,14 @@ export class Studio {
     spk.connect(limiter).connect(g(0.45)).connect(clip).connect(g(2)).connect(this.post);
     this.side.connect(this.post);
     this.post.connect(this.volume).connect(ctx.destination);
+    this.tapeBus = g(1);
+    this.tapeBus.connect(this.volume);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.post.connect(this.analyser);
     if (this.worklets) {
-      this.tape = new AudioWorkletNode(ctx, 'hb-tape', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
-      this.post.connect(this.tape);
+      this.tapeNode = new AudioWorkletNode(ctx, 'hb-tape', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
+      this.post.connect(this.tapeNode);
     }
 
     // the groovebox: each drum track into MAIN, or (its group patched) the group's output; the kit's colour on each
@@ -331,7 +336,7 @@ export class Studio {
     const solo = p.tracks.some(x => x.solo);
     const seq = seqOn(p);
     for (let tr = 0; tr < TRACKS.length; tr++) {
-      if (tr === DRUMS && !seq) continue;   // (the SYNTH track plays only through the SEQ cable)
+      if (tr >= DRUMS && !seq) break;   // (the synth's pages play only through the SEQ cable)
       const v = pat.vel[tr][ps];
       if (!v) continue;
       const set = p.tracks[tr];
@@ -341,9 +346,9 @@ export class Studio {
       const r = pat.rat[tr][ps];
       for (let j = 0; j < r; j++) {
         const at = t + (j * sd) / r, vel = VEL[v] * Math.pow(0.82, j);
-        if (tr === DRUMS) {
-          const n = pat.note[ps];
-          if (n) { this.synthNote(n + Math.round((set.pitch - 0.5) * 24), at, vel * (0.4 + 0.6 * set.vol), (sd / r) * (0.35 + set.decay * 1.6)); if (this.seqAt.push(at) > 64) this.seqAt.shift(); }
+        if (tr >= DRUMS) {
+          const n = pat.note[tr - DRUMS][ps];
+          if (n) { this.synthNote(n + Math.round((set.pitch - 0.5) * 24), at, vel * (0.4 + 0.6 * set.vol), (sd / r) * (0.35 + set.decay * 1.6), tr - DRUMS); if (this.seqAt.push(at) > 64) this.seqAt.shift(); }
         } else this.hit(tr, at, vel);
       }
     }
@@ -361,10 +366,10 @@ export class Studio {
     if (tr === OHH && g) this.openHat = g;
     this.events.push({ t, k: 'hit', tr, vel });
   }
-  private synthNote(n: number, t: number, vel: number, dur: number): void {
+  private synthNote(n: number, t: number, vel: number, dur: number, pg?: number): void {
     this.synth.noteOn(n, t, vel);
     this.synth.noteOff(n, t + dur);
-    this.events.push({ t, k: 'note', n, vel, dur });
+    this.events.push({ t, k: 'note', n, vel, dur, pg });
   }
 
   // ---------- playing live ----------
@@ -390,7 +395,7 @@ export class Studio {
     const pat = this.p.pats[this.p.cur];
     pat.vel[tr][at] = vel > 0.9 ? 3 : vel > 0.6 ? 2 : 1;
     pat.prob[tr][at] = 0; pat.rat[tr][at] = 1;
-    if (tr === DRUMS) pat.note[at] = note;
+    if (tr >= DRUMS) pat.note[tr - DRUMS][at] = note;
     // (if that step is still to be scheduled this time round, it mustn't play twice)
     if (k >= this.step) this.skip.add(`${tr}:${k}`);
     return at;
@@ -407,7 +412,7 @@ export class Studio {
     }
     this.synth.noteOn(n, this.ctx.currentTime + 0.005, vel);
     this.events.push({ t: this.ctx.currentTime, k: 'note', n, vel, dur: 0.3 });
-    return this.recordAt(DRUMS, vel, n);
+    return this.recordAt(DRUMS + this.page, vel, n);
   }
   keyOff(n: number): void {
     if (!this.ctx) return;
@@ -447,6 +452,7 @@ export class Studio {
     if (this.p.chainOn && this.p.chain.length) this.p.cur = this.p.chain[0];
   }
   stop(): void {
+    this.tapeStop();
     this.playing = false;
     this.recording = false;
     this.queued = null;
@@ -532,29 +538,128 @@ export class Studio {
     return { rms: Math.min(1, Math.sqrt(s / this.wave.length) * 2.5), wave: this.wave };
   }
 
-  // ---------- the cassette: recording the speakers to a WAV ----------
+  // ---------- the cassette: four tracks of tape ----------
+  // START runs the tape from the next bar line (starting the beat if it's
+  // stopped). On an empty track it records what the speakers play while the
+  // other tracks play back (heard, but not recorded again); on a track with
+  // a take it just plays them all. A take is trimmed or padded to whole bars,
+  // and the tape loops round its longest take.
+  tape = { track: 0, state: 'stopped' as 'stopped' | 'play' | 'rec', takes: [null, null, null, null] as (Take | null)[], t0: 0, len: 0 };
+  private tapeSrc: AudioBufferSourceNode[] = [];
+  private tapeRec: { L: Float32Array[]; R: Float32Array[]; n: number; track: number; bar: number } | null = null;
+  /** When the next bar starts (the pattern's step 1). */
+  private barStart(): number {
+    const sd = this.stepDur;
+    return this.nextT + ((STEPS - this.patStep) % STEPS) * sd;
+  }
+  tapeStart(): 'rec' | 'play' | null {
+    const ctx = this.ctx, node = this.tapeNode, tp = this.tape;
+    if (!ctx || tp.state !== 'stopped' || this.recBusy) return null;
+    const rec = !tp.takes[tp.track];
+    if (rec && !node) return null;
+    if (!this.playing) this.play();
+    const from = this.barStart(), sr = ctx.sampleRate;
+    tp.t0 = from;
+    tp.len = Math.max(0, ...tp.takes.map(k => k?.len ?? 0));
+    tp.takes.forEach((k, i) => {
+      if (!k || (rec && i === tp.track)) return;
+      const frames = Math.max(1, Math.round(tp.len * sr));
+      const b = ctx.createBuffer(2, frames, sr);
+      b.copyToChannel(k.L.subarray(0, frames), 0); b.copyToChannel(k.R.subarray(0, frames), 1);
+      const src = ctx.createBufferSource();
+      src.buffer = b; src.loop = true;
+      src.connect(this.tapeBus);
+      src.start(from);
+      this.tapeSrc.push(src);
+    });
+    this.tapeBus.gain.cancelScheduledValues(ctx.currentTime);
+    this.tapeBus.gain.setValueAtTime(1, ctx.currentTime);
+    if (rec && node) {
+      const bar = STEPS * this.stepDur, max = Math.round(Math.min(120, bar * 32) * sr);
+      this.tapeRec = { L: [], R: [], n: 0, track: tp.track, bar };
+      node.port.onmessage = (e: MessageEvent<{ L: Float32Array; R: Float32Array; end: boolean }>) => {
+        const r = this.tapeRec;
+        if (!r) return;
+        r.L.push(e.data.L); r.R.push(e.data.R); r.n += e.data.L.length;
+        if (r.n >= max && !e.data.end) { this.tapeStop(); return; }
+        if (e.data.end) this.tapeKeep();
+      };
+      node.port.postMessage({ on: true, at: Math.round(from * sr) });
+    }
+    tp.state = rec ? 'rec' : 'play';
+    return tp.state;
+  }
+  tapeStop(): void {
+    const ctx = this.ctx, tp = this.tape;
+    if (!ctx || tp.state === 'stopped') return;
+    const now = ctx.currentTime;
+    this.tapeBus.gain.setTargetAtTime(0, now, 0.01);
+    for (const s of this.tapeSrc) { try { s.stop(now + 0.08); } catch { /* not started */ } }
+    this.tapeSrc = [];
+    if (tp.state === 'rec' && this.tapeNode) this.tapeNode.port.postMessage({ on: false, at: Math.round(now * ctx.sampleRate) });
+    tp.state = 'stopped';
+  }
+  /** The take just recorded: trimmed or padded to whole bars, onto its track. */
+  private tapeKeep(): void {
+    const r = this.tapeRec, ctx = this.ctx;
+    this.tapeRec = null;
+    if (this.tapeNode) this.tapeNode.port.onmessage = null;
+    if (!r || !ctx || r.n < 64) return;
+    const sr = ctx.sampleRate, barF = r.bar * sr;
+    const bars = Math.max(1, Math.round(r.n / barF));
+    const n = Math.round(bars * barF);
+    const join = (a: Float32Array[]) => { const o = new Float32Array(n); let k = 0; for (const x of a) { if (k >= n) break; o.set(x.subarray(0, n - k), k); k += x.length; } return o; };
+    this.tape.takes[r.track] = { L: join(r.L), R: join(r.R), len: n / sr };
+  }
+  tapeErase(i: number): void { if (this.tape.state === 'stopped') this.tape.takes[i] = null; }
+  /** Where the tape is (0–1 round its loop), or −1 stopped. */
+  tapePos(): number {
+    const tp = this.tape;
+    if (tp.state === 'stopped' || !this.ctx) return -1;
+    const at = this.heard() - tp.t0;
+    if (at < 0) return 0;
+    const len = tp.len || STEPS * this.stepDur * 4;
+    return (at % len) / len;
+  }
+  /** The four tracks mixed down (null when the tape's empty). */
+  tapeMix(): Blob | null {
+    const ctx = this.ctx, takes = this.tape.takes.filter((k): k is Take => !!k);
+    if (!ctx || !takes.length) return null;
+    const n = Math.max(...takes.map(k => k.L.length));
+    const L = new Float32Array(n), R = new Float32Array(n);
+    for (const k of takes) for (let i = 0; i < k.L.length; i++) { L[i] += k.L[i]; R[i] += k.R[i]; }
+    return wav(L, R, ctx.sampleRate);
+  }
+
+  // ---------- recording the speakers to a WAV (when the tape's empty) ----------
+  private recBusy = false;
   /** Record `bars` bars from the next bar line; progress goes 0–1. */
   async record(bars: number, progress: (k: number) => void): Promise<Blob | null> {
-    const ctx = this.ctx, tape = this.tape;
-    if (!ctx || !tape) return null;
-    const from = this.playing ? this.nextBar().t : ctx.currentTime + 0.05;
+    const ctx = this.ctx, node = this.tapeNode;
+    if (!ctx || !node || this.tape.state !== 'stopped' || this.recBusy) return null;
+    this.recBusy = true;
+    const from = this.playing ? this.barStart() : ctx.currentTime + 0.05;
     const len = bars * STEPS * this.stepDur + 1.5;   // (and a little of the tail)
     const L: Float32Array[] = [], R: Float32Array[] = [];
     let got = 0;
     const need = Math.round(len * ctx.sampleRate);
     return new Promise(resolve => {
-      tape.port.onmessage = (e: MessageEvent<{ L: Float32Array; R: Float32Array }>) => {
+      node.port.onmessage = (e: MessageEvent<{ L: Float32Array; R: Float32Array; end: boolean }>) => {
         L.push(e.data.L); R.push(e.data.R);
         got += e.data.L.length;
         progress(Math.min(1, got / need));
-        if (got >= need) {
-          tape.port.postMessage({ on: false });
-          tape.port.onmessage = null;
+        if (got >= need || e.data.end) {
+          node.port.postMessage({ on: false });
+          node.port.onmessage = null;
+          this.recBusy = false;
           const join = (a: Float32Array[]) => { const o = new Float32Array(need); let k = 0; for (const x of a) { o.set(x.subarray(0, Math.min(x.length, need - k)), k); k += x.length; if (k >= need) break; } return o; };
           resolve(wav(join(L), join(R), ctx.sampleRate));
         }
       };
-      setTimeout(() => tape.port.postMessage({ on: true }), Math.max(0, (from - ctx.currentTime) * 1000));
+      node.port.postMessage({ on: true, at: Math.round(from * ctx.sampleRate) });
     });
   }
 }
+
+/** A take on the cassette: two channels, a whole number of bars long. */
+export interface Take { L: Float32Array<ArrayBuffer>; R: Float32Array<ArrayBuffer>; len: number }

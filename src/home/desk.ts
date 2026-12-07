@@ -20,7 +20,7 @@ import type { Light } from './palettes';
 import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './model';
 import {
   WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
-  MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, VINYL, SNACKS, ZOOMS,
+  MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, SNACKS, ZOOMS, GBB,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -38,6 +38,13 @@ export const TRACK_COL: RGB[] = [
   [170, 220, 110], [190, 226, 110], [212, 232, 120], [180, 140, 240], [230, 160, 240], [200, 170, 250], [240, 236, 200], [220, 226, 236], [255, 170, 100],
 ];
 const SEQ_COL: RGB = [255, 170, 100];
+/** The names printed on the groovebox's buttons. */
+const GB_FACE: Record<string, string> = {
+  'gb.play': 'PLAY', 'gb.stop': 'STOP', 'gb.rec': 'REC', 'gb.drums': 'DRUMS', 'gb.synth': 'SYNTH',
+  'gb.pat0': 'A', 'gb.pat1': 'B', 'gb.pat2': 'C', 'gb.pat3': 'D', 'gb.m0': 'STEP', 'gb.m1': 'VEL', 'gb.m2': 'PROB', 'gb.m3': 'RAT',
+  'gb.fill': 'FILL', 'gb.mute': 'MUTE', 'gb.solo': 'SOLO', 'gb.clear': 'CLEAR', 'gb.copy': 'COPY', 'gb.paste': 'PASTE', 'gb.gen': 'GEN', 'gb.chain': 'SONG',
+};
+const gbFace = (id: string): RGB => id === 'gb.rec' ? [150, 52, 48] : id === 'gb.play' ? [60, 126, 78] : id === 'gb.synth' ? [150, 100, 52] : id.startsWith('gb.kit') ? [104, 106, 116] : [84, 86, 94];
 export const CABLE_COL: RGB[] = [[214, 64, 58], [236, 190, 60], [70, 130, 220], [80, 180, 90], [236, 130, 50], [160, 90, 200], [226, 222, 214]];
 
 const WOOD: RGB = [148, 98, 60];
@@ -65,6 +72,10 @@ export interface View {
   padFlash: number[];                    // 0–1 each
   playhead: number;                      // the step playing (−1 stopped)
   track: number;                         // the track chosen
+  synMode: boolean;                      // the groovebox in SYNTH (the pads are the synth's pages)
+  page: number;                          // the synth page chosen
+  pagesUsed: boolean[];                  // which pages have notes
+  tapeTrack: number; tapeState: 'stopped' | 'play' | 'rec'; tapeHas: boolean[]; tapePos: number;
   mode: number;                          // step, vel, prob, ratchet
   gbScreen: string[];
   synScreen: string[];
@@ -228,14 +239,6 @@ export class Desk {
     this.castDisc(px + 3, py + 4, 12);
     this.disc(px, py, 12, (dx, dy, d) => d > 0.85 ? [150, 78, 52] : dx + dy < -6 ? [214, 122, 82] : [188, 102, 66]);
     this.disc(px, py, 9, [70, 50, 36]);
-    // a record and its sleeve
-    const v = VINYL;
-    this.castShadow({ x: v.x, y: v.y + 22, w: 44, h: 22 }, 2, 3, 0.4);
-    this.rect(v.x, v.y + 22, 44, 22, [70, 120, 150]);
-    this.rect(v.x + 4, v.y + 26, 20, 2, [236, 200, 90]);
-    this.rect(v.x + 4, v.y + 30, 14, 2, [236, 200, 90]);
-    this.castDisc(v.x + 26, v.y + 20, 20, 0.45);
-    this.disc(v.x + 24, v.y + 18, 20, (_x, _y, d) => d < 0.32 ? (d < 0.06 ? [20, 20, 22] : [200, 70, 60]) : (Math.round(d * 14) % 2 ? [26, 26, 30] : [36, 36, 40]));
     // the pad of sticky notes: the sheets under the top one showing at its edge (its words are drawn each frame)
     const st = STICKY;
     this.castShadow(st, 2, 3, 0.4);
@@ -262,8 +265,13 @@ export class Desk {
     this.rect(c.x + 8, c.y + 6, 50, 30, [30, 28, 28]);
     this.rect(c.x + 10, c.y + 8, 46, 26, [196, 190, 176]);   // the tape's label
     this.rect(c.x + 14, c.y + 15, 38, 11, [40, 36, 34]);      // its window
-    for (let i = 0; i < 4; i++) this.rect(c.x + 62 + (i % 2) * 13, c.y + 8 + Math.floor(i / 2) * 12, 11, 9, [150, 146, 140]);
-    this.label(c.x + 62, c.y + 34, 'REC', [214, 64, 58]);
+    // its buttons: start, stop, back, forward (their icons are lit, drawn each frame)
+    for (const b of this.ctls) if (b.dev === 'tape') {
+      this.rect(b.x, b.y, b.w, b.h, [70, 68, 66]);
+      this.rect(b.x, b.y, b.w, 1, [110, 106, 102]);
+      this.rect(b.x, b.y + b.h - 1, b.w, 1, [36, 34, 32]);
+    }
+    this.rect(c.x + 62, c.y + 30, 24, 11, [30, 28, 28]);   // the track's window
     // the phone (its screen is drawn each frame)
     this.body({ ...PHONE, front: 2 }, [36, 36, 40], [20, 20, 24], 3);
     // the snacks: a crinkled bag
@@ -331,16 +339,18 @@ export class Desk {
       if (c.kind === 'pad') { this.rect(c.x - 1, c.y - 1, c.w + 2, c.h + 2, [28, 28, 32]); this.rect(c.x, c.y, c.w, c.h, PAD); this.rect(c.x, c.y, c.w, 1, lt(PAD, 0.3)); this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(PAD, 0.75)); }
       if (c.kind === 'step') { this.rect(c.x, c.y, c.w, c.h, [210, 204, 194]); this.rect(c.x, c.y + c.h - 1, c.w, 1, [150, 144, 136]); }
       if (c.kind === 'button' && c.dev === 'gb') {
-        const col: RGB = c.id === 'gb.rec' ? [180, 60, 54] : c.id === 'gb.play' ? [70, 150, 90] : c.id === 'gb.syn' ? [176, 112, 56] : c.id.startsWith('gb.kit') ? [104, 106, 116] : [96, 98, 106];
+        const col = gbFace(c.id);
         this.rect(c.x, c.y, c.w, c.h, col);
         this.rect(c.x, c.y, c.w, 1, lt(col, 0.25));
         this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(col, 0.6));
+        const name = GB_FACE[c.id];
+        if (name) this.label(c.x + Math.ceil(c.w / 2), c.y + Math.floor((c.h - 5) / 2), name, INK, true);
       }
     }
-    // the printed names under the buttons
-    const bx = GB.x + 96;
-    ['PLAY', 'STOP', 'REC'].forEach((n, i) => this.label(bx + i * 24 + 10, GB.y + 72, n, INK, true));
-    this.label(bx + 81, GB.y + 72, 'SYN', SEQ_COL, true);
+    // the headings over the rows of buttons
+    const bx = GB.x + GBB.x;
+    this.label(bx, GB.y + GBB.pat - 7, 'PATTERN', dk(INK, 0.7));
+    this.label(bx, GB.y + GBB.edit - 7, 'EDIT STEPS', dk(INK, 0.7));
     // the kit's arrows (top right), and SEQ by its jack
     this.label(GB.x + 108, GB.y + 3, 'KIT', INK);
     for (const [id, dir] of [['gb.kitprev', -1], ['gb.kitnext', 1]] as const) {
@@ -350,9 +360,6 @@ export class Desk {
     }
     this.label(GB.x + 183, GB.y + 41, 'SEQ', SEQ_COL, true);
     this.label(GB.x + 156, GB.y + 3, 'MAIN', INK);
-    'ABCD'.split('').forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 90, n, INK, true));
-    ['STEP', 'VEL', 'PROB', 'RAT'].forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 107, n, INK, true));
-    ['FILL', 'MUTE', 'SOLO', 'COPY', 'PASTE', 'CLEAR', 'GEN', 'CHAIN'].forEach((n, i) => this.label(bx + (i % 4) * 22 + 9, GB.y + 123 + Math.floor(i / 4) * 14, n, INK, true));
     this.label(GB.x + 148, GB.y + 158, 'HB-16', [240, 150, 80]);
     // a sticker on its corner
     this.disc(GB.x + 178, GB.y + 160, 5, (_x, _y, d) => d > 0.8 ? [250, 250, 250] : [250, 210, 70]);
@@ -441,7 +448,7 @@ export class Desk {
       let r = li.amb[0] + li.sun[0] * 0.35, g = li.amb[1] + li.sun[1] * 0.35, b = li.amb[2] + li.sun[2] * 0.35;
       if (barK > 0) {
         const dy = Math.max(0, y - by);
-        const hw = half + dy * 0.55, soft = 30 + dy * 0.35;           // the cone's half-width here, and how soft its edge
+        const hw = half + dy * 0.22, soft = 30 + dy * 0.3;           // the cone's half-width here, and how soft its edge
         const out = Math.max(0, Math.abs(x - cx) - hw + soft * 0.5) / soft;
         const e = out >= 1 ? 0 : 1 - out * out * (3 - 2 * out);       // (smooth from lit to shade across the edge)
         const along = 1 - Math.min(1, dy / 900);                      // a little dimmer further from the bar
@@ -600,9 +607,13 @@ export class Desk {
       const c = this.ctls.find(x => x.id === `gb.pad${i}`)!;
       const tr = i;
       const f = v.padFlash[i];
-      const chosen = v.track === i;
-      if (f > 0.02 || chosen) {
-        const col = TRACK_COL[tr];
+      // (in SYNTH, the pads are the synth's pages: the ones with notes lit, the one chosen brightest)
+      const chosen = v.synMode ? v.page === i : v.track === i;
+      const used = v.synMode && v.pagesUsed[i];
+      // (a page's light is a solid face: dim amber with notes on it, bright amber chosen)
+      if (v.synMode && (chosen || used)) this.erect(c.x, c.y + 1, c.w, c.h - 2, chosen ? SEQ_COL : dk(SEQ_COL, 0.42));
+      if (f > 0.02 || (!v.synMode && chosen)) {
+        const col = v.synMode ? lt(SEQ_COL, 0.4) : TRACK_COL[tr];
         const k = Math.max(f, chosen ? 0.22 : 0);
         for (let y = c.y + 1; y < c.y + c.h - 1; y++) for (let x = c.x; x < c.x + c.w; x++) {
           const th = BAYER[((y & 3) << 2) | (x & 3)];
@@ -611,8 +622,10 @@ export class Desk {
         if (f > 0.3) this.glow(c.x + c.w / 2, c.y + c.h / 2, 16, col, f * 0.6);
       }
       // the drum's name on it
-      const name = TRACK_SHORT[TRACKS[i]];
-      this.ltext(c.x + c.w / 2, c.y + 7, name, f > 0.5 ? [70, 60, 56] : [104, 100, 96], true);
+      const name = v.synMode ? String(i + 1) : TRACK_SHORT[TRACKS[i]];
+      const ink: RGB = v.synMode && chosen ? [60, 36, 20] : v.synMode && used ? [30, 20, 14] : f > 0.5 ? [70, 60, 56] : [104, 100, 96];
+      if (v.synMode && (chosen || used)) this.etext(c.x + c.w / 2, c.y + 7, name, ink, true);
+      else this.ltext(c.x + c.w / 2, c.y + 7, name, ink, true);
     }
     // the steps: their LEDs (the chosen track's hits; the playhead brightest)
     const pat = p.pats[p.cur];
@@ -639,8 +652,11 @@ export class Desk {
       if (k > 0.05) {
         const col: RGB = c.id === 'gb.rec' ? LED_RED : c.id === 'gb.play' ? LED_GREEN : AMBER;
         if (c.id.startsWith('gb.kit')) { this.glow(c.x + c.w / 2, c.y + c.h / 2, 8, AMBER, k * 0.5); continue; }
-        this.erect(c.x + 2, c.y + 2, c.w - 4, c.h - 4, dk(col, 0.4 + 0.6 * k));
-        this.glow(c.x + c.w / 2, c.y + c.h / 2, 10, col, k * 0.5);
+        // a lit button: its face glows, its name dark on it
+        this.erect(c.x + 1, c.y + 1, c.w - 2, c.h - 2, dk(col, 0.45 + 0.55 * k));
+        const name = GB_FACE[c.id];
+        if (name) this.etext(c.x + Math.ceil(c.w / 2), c.y + Math.floor((c.h - 5) / 2), name, k > 0.5 ? [40, 30, 24] : INK, true);
+        this.glow(c.x + c.w / 2, c.y + c.h / 2, 10, col, k * 0.4);
       }
     }
     // the screen
@@ -784,7 +800,7 @@ export class Desk {
     this.glow(l.x + l.w / 2, l.y + l.h / 2, 38, [255, 110, 70], 1.1 * pulse);
     this.glow(l.x + l.w / 2, l.y + l.h / 2, 16, [255, 170, 110], 0.8 * pulse);
     // the cassette deck: its reels turn while it plays; the tape's progress while recording
-    if (v.playing || v.tape >= 0) this.reels += dt * (v.tape >= 0 ? 6 : 3);
+    if (v.playing || v.tape >= 0 || v.tapeState !== 'stopped') this.reels += dt * (v.tape >= 0 || v.tapeState !== 'stopped' ? 6 : 3);
     const c = CASSETTE;
     for (const [i, rx] of [[0, c.x + 22], [1, c.x + 44]] as [number, number][]) {
       const ry = c.y + 20;
@@ -794,10 +810,32 @@ export class Desk {
         for (let r = 1; r < 4; r++) this.lp(rx + Math.cos(a) * r, ry + Math.sin(a) * r, [60, 56, 50]);
       }
     }
-    if (v.tape >= 0) {
+    const pos = v.tape >= 0 ? v.tape : v.tapePos;
+    if (pos >= 0) {
       this.erect(c.x + 10, c.y + 30, 46, 3, [60, 40, 36]);
-      this.erect(c.x + 10, c.y + 30, Math.round(46 * v.tape), 3, LED_RED);
-      if (Math.sin(t * 8) > 0) this.ep(c.x + 74, c.y + 36, LED_RED);
+      this.erect(c.x + 10, c.y + 30, Math.round(46 * pos), 3, v.tapeState === 'play' ? LED_GREEN : LED_RED);
+    }
+    // the buttons' icons, backlit (START green while it plays, red while it records)
+    for (const b of this.ctls) if (b.dev === 'tape') {
+      const k = v.lit[b.id] ?? 0;
+      const on = b.id === 'tp.start' && v.tapeState !== 'stopped';
+      const col: RGB = on ? (v.tapeState === 'rec' ? LED_RED : LED_GREEN) : k > 0.05 ? lt(AMBER, 0.3) : [178, 172, 160];
+      const mx = b.x + 5, my = b.y + 4;
+      if (b.id === 'tp.start') { for (let q = 0; q < 4; q++) for (let j = -(3 - q); j <= 3 - q; j++) this.ep(mx - 1 + q, my + j, col); }
+      else if (b.id === 'tp.stop') this.erect(mx - 2, my - 2, 5, 5, col);
+      else {
+        const dir = b.id === 'tp.next' ? 1 : -1;
+        for (const off of [-3, 1]) for (let q = 0; q < 3; q++) for (let j = -(2 - q); j <= 2 - q; j++) this.ep(mx + off + (dir > 0 ? q : 2 - q), my + j, col);
+      }
+      if (on) this.glow(mx, my, 8, col, 0.35);
+    }
+    // the track it's on (in the corner), red while it records; and a light for each track with a take on it
+    const rec = v.tapeState === 'rec', blink = Math.sin(t * 8) > 0;
+    this.etext(c.x + 74, c.y + 33, `T${v.tapeTrack + 1}`, rec ? (blink ? LED_RED : [120, 40, 36]) : AMBER, true);
+    this.glow(c.x + 74, c.y + 35, 10, rec ? LED_RED : AMBER, 0.25);
+    for (let i = 0; i < 4; i++) {
+      const on = v.tapeHas[i], cur = i === v.tapeTrack;
+      this.erect(c.x + 10 + i * 12, c.y + 38, 8, 2, rec && cur ? (blink ? LED_RED : [90, 30, 28]) : on ? (cur ? LED_GREEN : dk(LED_GREEN, 0.5)) : cur ? [90, 84, 70] : [50, 46, 42]);
     }
     // the sticky note's words
     const ty = STICKY.y + 5 + Math.round((STICKY.h - 5 - v.tip.length * 9) / 2);

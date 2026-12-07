@@ -68,22 +68,33 @@ class Looper extends AudioWorkletProcessor {
 }
 registerProcessor('hb-loop', Looper);
 
-// The tape: what reaches the speakers, handed back in chunks while it records.
+// The tape: what reaches the speakers, handed back in chunks while it records,
+// from the exact frame it's told to start at (a bar line) to the frame it's told to stop.
 class Tape extends AudioWorkletProcessor {
-  constructor() { super(); this.on = false; this.port.onmessage = e => { this.on = e.data.on; }; this.chunk = [[], []]; this.n = 0; }
+  constructor() {
+    super(); this.on = false; this.from = 0; this.to = Infinity; this.chunk = [[], []]; this.n = 0;
+    this.port.onmessage = e => {
+      const d = e.data;
+      if (d.on) { this.on = true; this.from = d.at || 0; this.to = Infinity; this.chunk = [[], []]; this.n = 0; }
+      else if (this.on) this.to = Math.max(this.from, d.at || currentFrame);
+    };
+  }
   process(ins) {
-    const i = ins[0];
-    if (this.on && i && i.length) {
-      for (let c = 0; c < 2; c++) this.chunk[c].push(new Float32Array(i[c] || i[0]));
-      this.n += i[0].length;
-      if (this.n >= 8192) this.flush();
-    } else if (!this.on && this.n) this.flush();
+    if (!this.on) return true;
+    const i = ins[0], len = i && i.length ? i[0].length : 128, f0 = currentFrame;
+    const a = Math.max(0, this.from - f0), b = Math.min(len, this.to - f0);
+    if (b > a) {
+      for (let c = 0; c < 2; c++) { const src = i && i.length ? (i[c] || i[0]) : null; this.chunk[c].push(src ? src.slice(a, b) : new Float32Array(b - a)); }
+      this.n += b - a;
+    }
+    if (f0 + len >= this.to) { this.on = false; this.flush(true); }
+    else if (this.n >= 8192) this.flush(false);
     return true;
   }
-  flush() {
+  flush(end) {
     const join = a => { const out = new Float32Array(a.reduce((s, x) => s + x.length, 0)); let k = 0; for (const x of a) { out.set(x, k); k += x.length; } return out; };
     const L = join(this.chunk[0]), R = join(this.chunk[1]);
-    this.port.postMessage({ L, R }, [L.buffer, R.buffer]);
+    this.port.postMessage({ L, R, end }, [L.buffer, R.buffer]);
     this.chunk = [[], []]; this.n = 0;
   }
 }
