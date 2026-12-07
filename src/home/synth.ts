@@ -2,8 +2,14 @@
 // two oscillators (their mix and detune), a sub an octave down and a little
 // noise, through a filter (low, high or band pass, with its own envelope),
 // through the amp's envelope. One LFO for them all (on the pitch, the filter
-// or the volume). Mono with glide, or up to eight notes at once; voices are
-// reused (the oldest) when more are wanted.
+// or the volume). Mono with glide, or up to eight notes at once.
+//
+// Each note is a NEW voice (never a sounding one reused): its envelope is set
+// once, at its start, and never touched again; letting go is its own release
+// gain (1 → −80 dB → exactly 0), and cutting it short (mono, or too many
+// notes) is its own choke gain (1 → 0 over 4 ms, ending where the new note
+// starts). Mono legato glides the held voice's pitch instead of starting
+// another. The sources stop only once the voice is at 0.
 //
 // Notes come from the keys (mouse, touch, the computer's keyboard, MIDI),
 // from the groovebox's synth track, or from the arpeggiator, which plays
@@ -20,12 +26,25 @@ const FT: Record<string, BiquadFilterType> = { lp: 'lowpass', hp: 'highpass', bp
 const secs = (k: number, lo = 0.002, hi = 4) => lo * Math.pow(hi / lo, k);
 
 interface Voice {
-  note: number; on: number; off: number;   // when it started and (once let go) when it ends
+  note: number;
+  on: number;    // when it started
+  off: number;   // when its key is let go (Infinity while held)
+  end: number;   // when it's silent (Infinity until it's let go or choked)
+  peak: number;  // its envelope's peak (for working out where the filter's envelope is)
   o1: OscillatorNode; o2: OscillatorNode; sub: OscillatorNode; nz: AudioBufferSourceNode;
   g1: GainNode; g2: GainNode; gs: GainNode; gn: GainNode;
-  f: BiquadFilterNode; amp: GainNode;
-  lfoP: GainNode; lfoF: GainNode;
+  f: BiquadFilterNode;
+  amp: GainNode;     // the envelope: attack, decay to sustain (set once, at the start, never touched again)
+  rel: GainNode;     // the release: 1 until the key is let go, then down to exactly 0
+  choke: GainNode;   // 1, until the voice is cut short (mono, or too many notes): then 0 over 4 ms
+  fRel: ConstantSourceNode | null;   // the filter's envelope going back (added to its detune) once let go
+  done: boolean;
 }
+
+/** The release's fall: to 1/10 000 (−80 dB), then 8 ms down to exactly 0. */
+const FLOOR = 1e-4, LAND = 0.008;
+/** Notes never start on the audio clock's "now" (its first moment may already be playing): a hair after. */
+const AHEAD = 0.005;
 
 export class Synth {
   readonly out: GainNode;
@@ -88,124 +107,176 @@ export class Synth {
   }
   private cutoff(): number { return 30 * Math.pow(2, this.s.cut * 9.4); }
 
-  /** A note starts (at time t on the audio clock). */
+  /** A note starts at `t` on the audio clock (a little ahead of it). */
   noteOn(note: number, t: number, vel = 0.85): void {
     const s = this.s, ctx = this.ctx;
-    t = Math.max(t, ctx.currentTime);
-    let v: Voice | undefined;
+    t = Math.max(t, ctx.currentTime + AHEAD);
     const glideFrom = this.lastNote;
     if (s.mono) {
-      v = this.voices.find(x => x.off === Infinity) ?? this.voices[this.voices.length - 1];
-      if (v && v.off !== Infinity && v.off < t) v = undefined;   // (that one has ended)
-    }
-    if (v) {
-      // mono, legato: the voice slides to the new note (or jumps, with no glide)
-      const g = s.glide;
-      for (const o of [v.o1, v.o2]) {
-        o.frequency.cancelScheduledValues(t);
-        if (g > 0.01) o.frequency.setTargetAtTime(hz(note), t, 0.005 + g * g * 0.35);
-        else o.frequency.setValueAtTime(hz(note), t);
+      // the voice sounding at t, if any
+      const v = this.voices.filter(x => !x.done && x.on <= t && x.end > t).pop();
+      if (v && v.off > t) {
+        // legato (its key is still down at t): the same voice glides to the new note, its envelope untouched
+        this.glide(v, note, t);
+        if (v.off !== Infinity) this.unrelease(v, t);
+        this.held.delete(v.note);
+        v.note = note;
+        this.held.add(note);
+        this.lastNote = note;
+        return;
       }
-      v.sub.frequency.cancelScheduledValues(t);
-      if (g > 0.01) v.sub.frequency.setTargetAtTime(hz(note - 12), t, 0.005 + g * g * 0.35);
-      else v.sub.frequency.setValueAtTime(hz(note - 12), t);
-      if (v.off !== Infinity) this.attack(v, t, vel);   // (let go, but still ringing: start it again)
-      this.held.delete(v.note);
-      v.note = note; v.off = Infinity; v.on = t;
-      this.held.add(note);
-      this.lastNote = note;
-      return;
+      // let go but still ringing: it's choked out as the new note starts (a fresh voice: nothing is reset)
+      if (v) this.chokeAt(v, t);
+    } else {
+      const live = this.voices.filter(x => !x.done && x.end > t && x.on <= t);
+      if (live.length >= MAX) this.chokeAt(live[0], t);
     }
-    // a new voice (the oldest makes way when there are too many)
-    const live = this.voices.filter(x => x.off > t);
-    if (live.length >= (s.mono ? 1 : MAX)) this.kill(live[0], t);
+    this.voice(note, t, vel, s.mono && s.glide > 0.01 && glideFrom > 0 ? glideFrom : note);
+    this.held.add(note);
+    this.lastNote = note;
+  }
+
+  /** A new voice for `note` at `t` (starting from `from`'s pitch and gliding, when mono with glide). */
+  private voice(note: number, t: number, vel: number, from: number): void {
+    const s = this.s, ctx = this.ctx;
     const g = (val = 0) => { const n = ctx.createGain(); n.gain.value = val; return n; };
     const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), sub = ctx.createOscillator();
     sub.type = 'square';
     const nz = ctx.createBufferSource();
     nz.buffer = this.noiseBuf; nz.loop = true;
     const f = ctx.createBiquadFilter();
-    const nv: Voice = { note, on: t, off: Infinity, o1, o2, sub, nz, g1: g(), g2: g(), gs: g(), gn: g(), f, amp: g(), lfoP: g(1), lfoF: g(1) };
-    const from = s.glide > 0.01 && glideFrom > 0 && s.mono ? glideFrom : note;
+    const peak = 0.25 + 0.75 * vel;
+    const v: Voice = {
+      note, on: t, off: Infinity, end: Infinity, peak, o1, o2, sub, nz, g1: g(), g2: g(), gs: g(), gn: g(), f,
+      amp: g(0), rel: g(1), choke: g(1), fRel: null, done: false,
+    };
     for (const [o, n] of [[o1, note], [o2, note], [sub, note - 12]] as [OscillatorNode, number][]) {
+      // (its own value too: a voice started part-way through one of the browser's 128-sample blocks can play that first
+      // stretch at the param's own value, not the automation's — for an oscillator, 440 Hz)
+      o.frequency.value = hz(from + n - note);
       o.frequency.setValueAtTime(hz(from + n - note), t);
       if (from !== note) o.frequency.setTargetAtTime(hz(n), t, 0.005 + s.glide * s.glide * 0.35);
     }
-    o1.connect(nv.g1).connect(f); o2.connect(nv.g2).connect(f); sub.connect(nv.gs).connect(f); nz.connect(nv.gn).connect(f);
-    f.connect(nv.amp).connect(this.lfoAmp);
+    o1.connect(v.g1).connect(f); o2.connect(v.g2).connect(f); sub.connect(v.gs).connect(f); nz.connect(v.gn).connect(f);
+    f.connect(v.amp).connect(v.rel).connect(v.choke).connect(this.lfoAmp);
     // the LFO: on the oscillators' pitch, or on the filter (in cents, so it sweeps evenly)
     if (s.lfoTarget === 'pitch') { this.lfoDepth.connect(o1.detune); this.lfoDepth.connect(o2.detune); }
     else if (s.lfoTarget === 'filter') this.lfoDepth.connect(f.detune);
-    this.shape(nv, t);
-    // (straight away: the shape is set on the voice's first moment)
-    nv.f.frequency.setValueAtTime(this.cutoff(), t);
-    this.attack(nv, t, vel);
-    for (const o of [o1, o2, sub]) o.start(t);
-    nz.start(t, Math.random());
-    this.voices.push(nv);
-    this.held.add(note);
-    this.lastNote = note;
-  }
-
-  private attack(v: Voice, t: number, vel: number): void {
-    const s = this.s;
-    const a = secs(s.a, 0.002, 3), d = secs(s.d, 0.01, 3), peak = 0.25 + 0.75 * vel;
-    v.amp.gain.cancelScheduledValues(t);
-    v.amp.gain.setValueAtTime(v.amp.gain.value > 0.0001 && t <= this.ctx.currentTime + 0.01 ? v.amp.gain.value : 0, t);
+    this.shape(v, t);
+    v.f.frequency.value = this.cutoff();
+    v.f.frequency.setValueAtTime(this.cutoff(), t);
+    // the amp's envelope, all of it now: 0 at the start, a linear rise, then down to the sustain (anchored at the peak)
+    const a = secs(s.a, 0.002, 3), d = secs(s.d, 0.01, 3);
+    v.amp.gain.setValueAtTime(0, t);
     v.amp.gain.linearRampToValueAtTime(peak, t + a);
+    v.amp.gain.setValueAtTime(peak, t + a);
     v.amp.gain.setTargetAtTime(peak * s.s, t + a, d / 4);
     // the filter's envelope, as a sweep of its detune (cents): env 0.5 = none
-    const amt = (s.env - 0.5) * 2 * 6000;
-    const fa = secs(s.fa, 0.002, 3), fd = secs(s.fd, 0.01, 3);
-    v.f.detune.cancelScheduledValues(t);
+    const amt = (s.env - 0.5) * 2 * 6000, fa = secs(s.fa, 0.002, 3), fd = secs(s.fd, 0.01, 3);
     v.f.detune.setValueAtTime(0, t);
     v.f.detune.linearRampToValueAtTime(amt, t + fa);
+    v.f.detune.setValueAtTime(amt, t + fa);
     v.f.detune.setTargetAtTime(amt * s.fs, t + fa, fd / 4);
+    for (const o of [o1, o2, sub]) o.start(t);
+    nz.start(t, Math.random());
+    // (no stop yet: it plays until its key is let go, or it's choked)
+    this.cleanup(v);
+    this.voices.push(v);
+  }
+
+  /** Mono legato: the voice slides to `note` from `t` (or jumps, with no glide). */
+  private glide(v: Voice, note: number, t: number): void {
+    const g = this.s.glide, tc = 0.005 + g * g * 0.35;
+    for (const [o, n] of [[v.o1, note], [v.o2, note], [v.sub, note - 12]] as [OscillatorNode, number][]) {
+      o.frequency.cancelScheduledValues(t);
+      if (g > 0.01) o.frequency.setTargetAtTime(hz(n), t, tc);
+      else o.frequency.setValueAtTime(hz(n), t);
+    }
   }
 
   /** A note lets go (at time t). */
   noteOff(note: number, t: number): void {
-    t = Math.max(t, this.ctx.currentTime);
+    t = Math.max(t, this.ctx.currentTime + AHEAD);
     for (const v of this.voices) {
-      if (v.note !== note || v.off !== Infinity || v.on > t) continue;
-      const r = secs(this.s.r, 0.01, 5), fr = secs(this.s.fr, 0.01, 5);
-      v.amp.gain.cancelScheduledValues(t);
-      v.amp.gain.setTargetAtTime(0, t, r / 4);
-      v.f.detune.cancelScheduledValues(t);
-      v.f.detune.setTargetAtTime(0, t, fr / 4);
-      v.off = t + r * 1.5 + 0.05;
-      this.stopAt(v, v.off);
+      if (v.done || v.note !== note || v.off !== Infinity || v.on > t) continue;
+      this.release(v, t);
     }
     this.held.delete(note);
   }
 
+  /** Let a voice go at `t`: its own release gain falls from 1 to exactly 0 (the envelope is left as it was), then it stops. */
+  private release(v: Voice, t: number): void {
+    const s = this.s, r = secs(s.r, 0.01, 5) * 2.3, P = v.rel.gain;
+    P.setValueAtTime(1, t);
+    P.exponentialRampToValueAtTime(FLOOR, t + r);
+    P.setValueAtTime(FLOOR, t + r);
+    P.linearRampToValueAtTime(0, t + r + LAND);
+    // the filter's envelope goes back to where it started, from wherever it is at t
+    const amt = (s.env - 0.5) * 2 * 6000;
+    if (Math.abs(amt) > 1) {
+      const fa = secs(s.fa, 0.002, 3), fd = secs(s.fd, 0.01, 3), dt = t - v.on;
+      const at = dt < fa ? (amt * dt) / fa : amt * s.fs + (amt - amt * s.fs) * Math.exp(-(dt - fa) / (fd / 4));
+      const c = this.ctx.createConstantSource();
+      c.offset.value = 0;
+      c.offset.setValueAtTime(0, t);
+      c.offset.setTargetAtTime(-at, t, secs(s.fr, 0.01, 5) / 4);
+      c.connect(v.f.detune);
+      c.start(t);
+      v.fRel = c;
+    }
+    v.off = t;
+    v.end = t + r + LAND;
+    this.stopAt(v, v.end + 0.02);
+  }
+
+  /** Mono legato onto a voice whose key was due to be let go later: it isn't (the next note's own let-go decides). */
+  private unrelease(v: Voice, t: number): void {
+    v.rel.gain.cancelScheduledValues(t);   // (every one of its events is at its let-go, after t: it stays at 1)
+    if (v.fRel) { try { v.fRel.stop(t); } catch { /* */ } v.fRel.disconnect(); v.fRel = null; }
+    v.off = Infinity; v.end = Infinity;
+    this.stopAt(v, t + 3600);   // (replaced by the next let-go's)
+  }
+
+  /** Cut a voice off so it's silent exactly at `t`: its choke gain, 1 → 0 over 4 ms; then it stops. */
+  private chokeAt(v: Voice, t: number): void {
+    if (v.done || v.end <= t) return;
+    const from = Math.max(v.on, t - 0.004);
+    v.choke.gain.setValueAtTime(1, from);
+    v.choke.gain.linearRampToValueAtTime(0, t);
+    if (v.off === Infinity) v.off = t;
+    this.held.delete(v.note);
+    v.end = t;
+    this.stopAt(v, t + 0.01);
+  }
+
   /** Everything off now (stop, panic). */
   allOff(): void {
-    const t = this.ctx.currentTime;
-    for (const v of this.voices) if (v.off === Infinity) this.noteOff(v.note, t);
+    const t = this.ctx.currentTime + AHEAD;
+    for (const v of this.voices) if (!v.done && v.off === Infinity && v.on <= t) this.release(v, t);
     this.held.clear();
   }
 
-  /** Silence every note queued to start after `t` (the sequencer's, on Stop). */
+  /** Silence every note queued to start after `t` (the sequencer's, on Stop): they never sound. */
   cancelFrom(t: number): void {
-    for (const v of this.voices) if (v.on > t) this.kill(v, t);
+    for (const v of this.voices) if (!v.done && v.on > t) { v.choke.gain.value = 0; v.end = t; this.stopAt(v, t); }
   }
 
-  private kill(v: Voice, t: number): void {
-    v.amp.gain.cancelScheduledValues(t);
-    v.amp.gain.setTargetAtTime(0, t, 0.004);
-    v.off = t + 0.03;
-    this.held.delete(v.note);
-    this.stopAt(v, v.off);
-  }
   private stopAt(v: Voice, at: number): void {
     for (const o of [v.o1, v.o2, v.sub, v.nz]) { try { o.stop(at); } catch { /* already */ } }
+    if (v.fRel) { try { v.fRel.stop(at); } catch { /* */ } }
+  }
+  /** Once it has stopped, the voice lets go of its nodes. */
+  private cleanup(v: Voice): void {
     v.o1.onended = () => {
+      v.done = true;
       this.voices = this.voices.filter(x => x !== v);
-      for (const n of [v.g1, v.g2, v.gs, v.gn, v.f, v.amp]) n.disconnect();
+      for (const n of [v.g1, v.g2, v.gs, v.gn, v.f, v.amp, v.rel, v.choke, v.o1, v.o2, v.sub, v.nz]) n.disconnect();
+      if (v.fRel) v.fRel.disconnect();
       try { this.lfoDepth.disconnect(v.o1.detune); } catch { /* not joined */ }
       try { this.lfoDepth.disconnect(v.o2.detune); } catch { /* not joined */ }
       try { this.lfoDepth.disconnect(v.f.detune); } catch { /* not joined */ }
     };
   }
+  /** How many voices exist (sounding or queued). */
+  get liveVoices(): number { return this.voices.length; }
 }

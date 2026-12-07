@@ -135,3 +135,16 @@ export async function selfTest(): Promise<{ hardStop: number[]; faded: number[] 
   };
   return { hardStop: await one(false), faded: await one(true) };
 }
+
+/** For looking into a flagged click: the output's samples around time t (±ms), and the onsets near it. */
+export async function around(pt: Pattern, t: number, ms = 4): Promise<{ x: number[]; pre: number[]; onsets: number[]; i0: number }> {
+  const r = await render(pt), i0 = Math.round((t - ms / 1000) * SR), i1 = Math.round((t + ms / 1000) * SR);
+  return { x: Array.from(r.out.subarray(i0, i1)), pre: Array.from(r.pre.subarray(i0, i1)), onsets: r.onsets.filter(o => Math.abs(o - t) < 0.2), i0 };
+}
+
+/** For looking into flags: the clicks in the output and before the master, each with how long after the last onset it falls. */
+export async function where(pt: Pattern): Promise<{ out: (Click & { after: number })[]; pre: (Click & { after: number })[] }> {
+  const r = await render(pt);
+  const tag = (c: Click) => ({ ...c, after: c.t - Math.max(-1, ...r.onsets.filter(o => o <= c.t)) });
+  return { out: findClicks(r.out).map(tag), pre: findClicks(r.pre).map(tag) };
+}
