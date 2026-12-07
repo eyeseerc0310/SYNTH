@@ -167,7 +167,7 @@ export class Scene {
     const ok = (x: number, y: number, rr: number) => {
       if (x < 3 || y < 3 || x > W - 3 || y > H - 3) return false;
       for (const s of g.stones) if (Math.hypot(x - s.x, y - s.y) < s.r * 1.2 + rr) return false;
-      for (const q of g.puddles) if (((x - q.x) / (q.rx + rr + 2)) ** 2 + ((y - q.y) / (q.ry + rr + 2)) ** 2 < 1) return false;
+      if (g.wetDist(x, y) < rr + 2) return false;
       for (const t of taken) if (Math.hypot(x - t.x, y - t.y) < t.r + rr) return false;
       return true;
     };
@@ -246,19 +246,24 @@ export class Scene {
     for (let i = 0; i < 2; i++) {
       const sideA = i === 0 ? 0 : 2;
       const P = (side: number): [number, number] => side === 0 ? [-6, H * (0.2 + 0.6 * r())] : side === 1 ? [W + 6, H * (0.2 + 0.6 * r())] : side === 2 ? [W * (0.2 + 0.6 * r()), -6] : [W * (0.2 + 0.6 * r()), H + 6];
-      const [x0, y0] = P(sideA), [x2, y2] = P(sideA + 1);
-      const x1 = W * (0.25 + 0.5 * r()), y1 = H * (0.25 + 0.5 * r());
-      // a curve, then walked at one pixel a step
-      const raw: number[] = [];
-      for (let k = 0; k <= 400; k++) {
-        const t = k / 400, u = 1 - t;
-        raw.push(u * u * x0 + 2 * u * t * x1 + t * t * x2 + Math.sin(t * 9 + i) * 3, u * u * y0 + 2 * u * t * y1 + t * t * y2 + Math.cos(t * 7 + i) * 3);
-      }
-      const pts: number[] = [raw[0], raw[1]];
-      let lx = raw[0], ly = raw[1];
-      for (let k = 2; k < raw.length; k += 2) {
-        const d = Math.hypot(raw[k] - lx, raw[k + 1] - ly);
-        if (d >= 1) { lx = raw[k]; ly = raw[k + 1]; pts.push(lx, ly); }
+      // (the driest of a few ways across: ants go round the puddles)
+      let pts: number[] = [], wet = Infinity;
+      for (let tries = 0; tries < 8 && wet > 0; tries++) {
+        const [x0, y0] = P(sideA), [x2, y2] = P(sideA + 1);
+        const x1 = W * (0.25 + 0.5 * r()), y1 = H * (0.25 + 0.5 * r());
+        // a curve, then walked at one pixel a step
+        const raw: number[] = [];
+        for (let k = 0; k <= 400; k++) {
+          const t = k / 400, u = 1 - t;
+          raw.push(u * u * x0 + 2 * u * t * x1 + t * t * x2 + Math.sin(t * 9 + i) * 3, u * u * y0 + 2 * u * t * y1 + t * t * y2 + Math.cos(t * 7 + i) * 3);
+        }
+        const way: number[] = [raw[0], raw[1]];
+        let lx = raw[0], ly = raw[1], w = 0;
+        for (let k = 2; k < raw.length; k += 2) {
+          const d = Math.hypot(raw[k] - lx, raw[k + 1] - ly);
+          if (d >= 1) { lx = raw[k]; ly = raw[k + 1]; way.push(lx, ly); if (g.wetDist(lx, ly) < 2) w++; }
+        }
+        if (w < wet) { wet = w; pts = way; }
       }
       const n = pts.length / 2, ang = new Float32Array(n);
       for (let k = 0; k < n; k++) { const a = Math.max(0, k - 2), b = Math.min(n - 1, k + 2); ang[k] = Math.atan2(pts[b * 2 + 1] - pts[a * 2 + 1], pts[b * 2] - pts[a * 2]); }
@@ -666,12 +671,14 @@ export class Scene {
       return s === 0 ? [-5, rnd(0.1, 0.9) * H] : s === 1 ? [W + 5, rnd(0.1, 0.9) * H] : s === 2 ? [rnd(0.1, 0.9) * W, -5] : [rnd(0.1, 0.9) * W, H + 5];
     };
     const inside = (): [number, number] => {
-      let x = rnd(0.08, 0.92) * W, y = rnd(0.08, 0.92) * H;
-      const g = this.gather;
-      if (g > 0) { x += (W / 2 - x) * 0.6 * g; y += (H / 2 - y) * 0.6 * g; }
-      else if (g < 0) { const ax = x - W / 2, ay = y - H / 2, d = Math.hypot(ax, ay) || 1; x = clamp(x + (ax / d) * 30 * -g, 6, W - 6); y = clamp(y + (ay / d) * 30 * -g, 6, H - 6); }
-      for (const q of this.ground.puddles) if (((x - q.x) / (q.rx + 3)) ** 2 + ((y - q.y) / (q.ry + 3)) ** 2 < 1) { y = q.y + (y > q.y ? 1 : -1) * (q.ry + 5); }
-      return [clamp(x, 4, W - 4), clamp(y, 4, H - 4)];
+      for (let k = 0; ; k++) {   // (not in a puddle)
+        let x = rnd(0.08, 0.92) * W, y = rnd(0.08, 0.92) * H;
+        const g = this.gather;
+        if (g > 0) { x += (W / 2 - x) * 0.6 * g; y += (H / 2 - y) * 0.6 * g; }
+        else if (g < 0) { const ax = x - W / 2, ay = y - H / 2, d = Math.hypot(ax, ay) || 1; x = clamp(x + (ax / d) * 30 * -g, 6, W - 6); y = clamp(y + (ay / d) * 30 * -g, 6, H - 6); }
+        x = clamp(x, 4, W - 4); y = clamp(y, 4, H - 4);
+        if (k >= 8 || this.ground.wetDist(x, y) >= 3) return [x, y];
+      }
     };
     for (let kind = 0; kind < 3; kind++) {
       const here = this.bugs.filter(b => b.kind === kind && !b.leaving && !b.runner);
@@ -816,9 +823,7 @@ export class Scene {
   render(f: Frame): void {
     const { p } = this, pal = f.pal, t = this.time, motion = f.calm ? 0.4 : 1;
     const gustE = this.gust < 3.5 ? Math.sin((Math.PI * this.gust) / 3.5) : 0;
-    // the canopy sways (and a gust pushes it)
-    const ox = t * 0.5 + Math.sin(t * 0.13) * 6 * motion + gustE * 6 * motion, oy = t * 0.2 + Math.cos(t * 0.11) * 5 * motion;
-    this.ground.render(this.px, pal, this.moss, this.light + this.flash, ox, oy, t, this.lift);
+    this.ground.render(this.px, pal, this.moss, this.light + this.flash, t, this.lift);
 
     // the roots glow along their length with each bass note
     const glowC = mix(pal.glow, pal.light, 0.4 * (1 - pal.bio));
