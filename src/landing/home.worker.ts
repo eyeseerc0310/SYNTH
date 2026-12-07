@@ -45,11 +45,11 @@ function frame(): void {
     for (let tr = 0; tr < DRUMS; tr++) {
       const vel = pat.vel[tr][step];
       if (!vel || p.tracks[tr].mute) continue;
-      v.padFlash[tr] = Math.max(v.padFlash[tr], 0.5 + vel / 6);
+      v.padFlash[tr] = 1;
       if (tr <= 1) { desk.react('kick', vel / 3); kick = 1; }
     }
   }
-  for (let i = 0; i < 16; i++) v.padFlash[i] = Math.max(0, v.padFlash[i] - dt * 3.2);
+  for (let i = 0; i < 16; i++) v.padFlash[i] = Math.max(0, v.padFlash[i] - dt * 6);
   v.t = t; v.dt = dt; v.playhead = step;
   v.pump = kick ? 0.6 : Math.max(0, v.pump - dt * 6);
   v.gbScreen[3] = `STEP ${step + 1}/16`;
@@ -77,13 +77,14 @@ self.onmessage = (e: MessageEvent<ToHome>) => {
     const at = (id: string) => { const c = ctls.find(x => x.id === id); return c ? { x: c.cx!, y: c.cy! } : null; };
     for (const c of p.cables) {
       const a = at(c.from), b = at(c.to);
-      if (a && b) ropes.push({ rope: new Rope(a, b), a, b, col: c.col, from: c.from, to: c.to });
+      if (a && b) ropes.push({ rope: new Rope(a, b, 1.02, c.pins ?? []), a, b, col: c.col, from: c.from, to: c.to });
     }
     const knob: Record<string, number> = {};
     for (const c of ctls) if (c.kind === 'knob' || c.kind === 'fader') knob[c.id] = 0.35 + 0.3 * ((c.x * 7 + c.y * 13) % 10) / 10;
     const pad = (n: number) => String(n);
     v = {
-      t: 0, dt: 0, p, knob, lit: {}, padFlash: new Array<number>(16).fill(0), playhead: -1, track: 0, mode: 0,
+      t: 0, dt: 0, p, knob, lit: {}, padFlash: new Array<number>(16).fill(0), pageFlash: new Array<number>(16).fill(0), playhead: -1,
+      padsUsed: p.pats[p.cur].vel.slice(0, 16).map(r => r.some(Boolean)), keysHeld: new Set(), hoverPin: null, track: 0, mode: 0,
       pedalDrag: null, canUndo: false, canRedo: false, resetArmed: false, midiOn: false,
       synMode: false, page: 0, pagesUsed: new Array<boolean>(16).fill(false), tapeTrack: 0, tapeState: 'stopped', tapeHas: [false, false, false, false], tapePos: -1,
       gbScreen: [`${'ABCD'[p.cur]} KICK`, `KIT ${KITS[p.kit]}`, `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`, 'STEP 1/16'],

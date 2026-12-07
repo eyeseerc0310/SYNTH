@@ -93,20 +93,21 @@ export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'CLEAR', 'COPY', 'PASTE', 
 /** The groovebox's buttons (on the right, names printed on them): where each row is. */
 export const GBB = { x: 96, w: 90, play: 56, mode: 69, pat: 88, edit: 107, f1: 120, f2: 131 };
 
-/** The panels along the groovebox's and the synth's backs that hold their jacks (a jack with its name printed under it). */
-export const GB_REAR: Box = { x: GB.x + 6, y: GB.y - 16, w: 172, h: 17 };
-export const SYN_REAR: Box = { x: SYN.x + 12, y: SYN.y - 16, w: 62, h: 17 };
+/** The panels along the groovebox's and the synth's backs that hold their jacks (each jack's name printed above it, clear of the cables hanging from it). */
+export const GB_REAR: Box = { x: GB.x + 8, y: GB.y - 15, w: 170, h: 16 };
+export const SYN_REAR: Box = { x: SYN.x + 12, y: SYN.y - 15, w: 58, h: 16 };
 /** The groovebox's jacks: id, the name printed under it, what it's called (read out, and the tooltip's start). */
 export const GB_JACKS: [string, string, string][] = [
-  ['gb.o0', 'KICK', 'KICK out (group out 1)'], ['gb.o1', 'SNR', 'SNR out (group out 2)'], ['gb.o2', 'HAT', 'HAT out (group out 3)'], ['gb.o3', 'PERC', 'PERC out (group out 4)'],
+  ['gb.o0', 'KICK', 'KICK out: Kick, Boom (patched, they leave MAIN)'],
+  ['gb.o1', 'SNR', 'SNR out: Snare, Rimshot, Clap (patched, they leave MAIN)'],
+  ['gb.o2', 'HAT', 'HAT out: Closed hat, Open hat, Shaker, Crash, Ride (patched, they leave MAIN)'],
+  ['gb.o3', 'PERC', 'PERC out: Low, Mid and High tom, Conga, Cowbell, Clave (patched, they leave MAIN)'],
   ['gb.main', 'MAIN', 'Groovebox main out'], ['gb.seq', 'SEQ', 'Groovebox SEQ out (its synth track, to the synth)'],
 ];
 /** Where along the panel each jack's middle is (the four group outs together, a gap, MAIN and SEQ). */
-export const GB_JACK_X = [14, 38, 62, 86, 128, 154];
+export const GB_JACK_X = [14, 36, 58, 80, 126, 152];
 export const SYN_JACKS: [string, string, string, 'in' | 'out'][] = [['syn.seq', 'SEQ', 'Synth SEQ in (from the groovebox)', 'in'], ['syn.out', 'OUT', 'Synth out', 'out']];
-export const SYN_JACK_X = [16, 44];
-/** The short names of the group outs (on the OUT button and the screen). */
-export const GROUP_SHORT = ['KICK', 'SNR', 'HAT', 'PERC'];
+export const SYN_JACK_X = [14, 42];
 
 /** Where the groovebox's parts are. */
 export const GBL = {
@@ -136,9 +137,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   const out: Ctl[] = [];
   // the groovebox: its jacks in a row on the panel along its back (the four group outs, MAIN, SEQ)
   const g = GB;
-  GB_JACKS.forEach(([id, , label], i) => out.push(jack(id, 'gb', label, GB_REAR.x + GB_JACK_X[i], GB_REAR.y + 5, 'out')));
-  // which out the drum chosen goes to (OUT KICK, OUT SNR...): pressing it moves the drum to the next group out
-  out.push(button('gb.route', 'gb', 'OUT: which group out the drum chosen goes to (press for the next)', g.x + 8, g.y + 1, 36, 9));
+  GB_JACKS.forEach(([id, , label], i) => out.push(jack(id, 'gb', label, GB_REAR.x + GB_JACK_X[i], GB_REAR.y + 11, 'out')));
   // the kit: arrows on the top right (left of MAIN, so its cable hangs clear of them)
   out.push(button('gb.kitprev', 'gb', 'Previous drum kit', g.x + 122, g.y + 1, 13, 9));
   out.push(button('gb.kitnext', 'gb', 'Next drum kit', g.x + 137, g.y + 1, 13, 9));
@@ -159,7 +158,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 23, g.y + (i < 4 ? GBB.f1 : GBB.f2), 21, 9)));
   // the synth
   const s = SYN;
-  SYN_JACKS.forEach(([id, , label, dir], i) => out.push(jack(id, 'syn', label, SYN_REAR.x + SYN_JACK_X[i], SYN_REAR.y + 5, dir)));
+  SYN_JACKS.forEach(([id, , label, dir], i) => out.push(jack(id, 'syn', label, SYN_REAR.x + SYN_JACK_X[i], SYN_REAR.y + 11, dir)));
   out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
