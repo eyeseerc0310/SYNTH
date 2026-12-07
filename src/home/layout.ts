@@ -150,6 +150,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
   out.push(button('syn.lock', 'syn', 'LOCK: the keys keep to the key and scale', s.x + 116, s.y + 12, 20, 9));
+  out.push(button('syn.hold', 'syn', 'HOLD: a key you press stays down (press it again to let go); with ARP, the held keys keep playing', s.x + 164, s.y + 12, 20, 9));
   out.push(button('syn.arpbtn', 'syn', 'ARP: the held keys play one after another', s.x + 140, s.y + 12, 20, 9));
   out.push(button('syn.octdn', 'syn', 'Octave down', s.x + s.w - 58, s.y + 12, 12, 9));
   out.push(button('syn.octup', 'syn', 'Octave up', s.x + s.w - 44, s.y + 12, 12, 9));

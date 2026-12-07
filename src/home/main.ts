@@ -148,6 +148,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     const was = JSON.stringify(p);
     stopPlay();
     studio.allOff(); keysDown.clear();
+    studio.setHold(false); latchKeys.clear();
     p = blankProject();
     studio.setProject(p);
     // (the tape and the looper are wiped too)
@@ -608,6 +609,11 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'gb.chain': p.chainOn = !p.chainOn; commit(); refreshPanel(); announce(p.chainOn ? `Song on: ${p.chain.map(i => PAT_NAME[i]).join(' ')}` : 'Song off: the pattern loops'); return;
       case 'syn.prev': case 'syn.next': cyclePreset(id === 'syn.next' ? 1 : -1); return;
       case 'syn.mono': p.synth.mono = !p.synth.mono; commit(); announce(p.synth.mono ? 'Mono' : 'Poly'); return;
+      case 'syn.hold':
+        studio.setHold(!studio.hold);
+        if (!studio.hold) latchKeys.clear();
+        announce(studio.hold ? 'Hold on: a key you press stays down; press it again to let go' : 'Hold off: every held note let go');
+        return;
       case 'syn.arpbtn':
         if (p.synth.arp === 'off') p.synth.arp = lastArp;
         else { lastArp = p.synth.arp; p.synth.arp = 'off'; }
@@ -667,9 +673,12 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     keyOf.delete(pointer);
   }
   const keyOf = new Map<number, number>();
+  /** Notes HOLD is holding, and the key each was pressed on (they stay lit). */
+  const latchKeys = new Map<number, number>();
   function playNote(n: number, vel: number, pointer: number, key?: number): void {
     const at = studio.keyOn(n, vel);
     lastNote = n;     // (the note the steps place, in SYNTH)
+    if (key !== undefined) { if (studio.isLatched(n)) latchKeys.set(n, key); else latchKeys.delete(n); }
     heldKeys.set(pointer, n);
     if (key !== undefined) { keysDown.add(key); keyOf.set(pointer, key); }
     if (n < 52) desk.react('bass', 0.7);
@@ -1436,9 +1445,13 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     lit['syn.mono'] = p.synth.mono ? 1 : 0;
     lit['syn.lock'] = p.lock ? 1 : 0;
     lit['syn.arpbtn'] = p.synth.arp !== 'off' ? 1 : 0;
+    lit['syn.hold'] = studio.hold ? 1 : 0;
     // knobs and faders where they are
     for (const c of ctls) if (c.kind === 'knob' || c.kind === 'fader') v.knob[c.id] = knobDef(c.id)?.get() ?? 0;
     v.playhead = playhead; v.track = track; v.mode = mode;
+    // (the keys HOLD is holding look pressed)
+    for (const n of latchKeys.keys()) if (!studio.isLatched(n)) latchKeys.delete(n);
+    v.keysDown = latchKeys.size ? new Set([...keysDown, ...latchKeys.values()]) : keysDown;
     v.synMode = synMode; v.page = synPage; v.pagesUsed = pagesUsed(p.pats[p.cur]);
     v.tapeTrack = st.tape.track; v.tapeState = st.tape.state; v.tapeHas = st.tape.takes.map(Boolean); v.tapePos = st.tapePos();
     const out = st.ctx ? st.out().rms : 0;
@@ -1452,7 +1465,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`,
       `${['STEP', 'VEL', 'PROB', 'RAT'][mode]}${st.recording ? ' REC' : ''}${fill ? ' FIL' : ''} ${st.playing ? `${playhead >= 0 ? playhead + 1 : 1}/16` : 'STOP'}`,
     ];
-    v.synScreen = [presetName.toUpperCase().slice(0, 15), `C${p.octave / 12 - 1} ${p.synth.arp !== 'off' ? `ARP ${p.synth.arp.toUpperCase()}` : p.synth.mono ? 'MONO' : 'POLY'}`];
+    v.synScreen = [presetName.toUpperCase().slice(0, 15), `C${p.octave / 12 - 1} ${p.synth.arp !== 'off' ? `ARP ${p.synth.arp.toUpperCase()}` : p.synth.mono ? 'MONO' : 'POLY'}${studio.hold ? ' HOLD' : ''}`];
     v.pedalOn = Object.fromEntries(p.pedals.map(x => [x.kind, x.on]));
     v.loop = st.pedals.get('loop')?.loop ?? { state: 'empty', pos: 0, len: 0 };
     // the cables: one rope each, held at its jacks

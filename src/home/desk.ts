@@ -409,6 +409,7 @@ export class Desk {
     this.label(s.x + 103, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
     this.label(s.x + 126, s.y + 3, 'LOCK', dk(SYN_BODY, 0.5), true);
     this.label(s.x + 150, s.y + 3, 'ARP', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 174, s.y + 3, 'HOLD', dk(SYN_BODY, 0.5), true);
     // (the octave buttons and the name sit at the right end)
     const r = s.x + s.w;
     this.label(r - 45, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
