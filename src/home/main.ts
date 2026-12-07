@@ -14,7 +14,7 @@ import { Desk, TRACK_COL, type View } from './desk';
 import { Rope } from './cables';
 import {
   DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
-  WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
+  WAVES, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
 import { VIEWS, WW, WH, ZOOMS, pedalBox, trayPedal, type Ctl } from './layout';
@@ -147,17 +147,23 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     undoPending = false;
     const was = JSON.stringify(p);
     stopPlay();
-    p = newProject();
+    studio.allOff(); keysDown.clear();
+    p = blankProject();
     studio.setProject(p);
+    // (the tape and the looper are wiped too)
+    studio.tape.takes = [null, null, null, null]; studio.tape.track = 0;
+    studio.pedals.get('loop')?.clear?.();
+    presetName = 'Keys'; lastArp = 'up'; fill = false; mode = 0; clip = null;
     if (undo[undo.length - 1] !== was) undo.push(was);
     undo.push(JSON.stringify(p));
     redo = [];
     synMode = false; track = 0; drumSel = 0; synPage = 0; studio.page = 0;
     bake(); buildControls(); refreshAll(); save();
     notify(['FRESH', 'START']);
-    announce('A fresh project. Undo brings the last one back.');
+    announce('A blank slate: no beats, no cables, the tape wiped. Patch the cables to hear it. Undo brings the last project back.');
   }
   let resetArmed = 0;
+  let lastArp: Exclude<SynthSet['arp'], 'off'> = 'up';
   function doRedo(): void {
     const next = redo.pop();
     if (!next) { announce('Nothing to redo'); return; }
@@ -602,6 +608,12 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'gb.chain': p.chainOn = !p.chainOn; commit(); refreshPanel(); announce(p.chainOn ? `Song on: ${p.chain.map(i => PAT_NAME[i]).join(' ')}` : 'Song off: the pattern loops'); return;
       case 'syn.prev': case 'syn.next': cyclePreset(id === 'syn.next' ? 1 : -1); return;
       case 'syn.mono': p.synth.mono = !p.synth.mono; commit(); announce(p.synth.mono ? 'Mono' : 'Poly'); return;
+      case 'syn.arpbtn':
+        if (p.synth.arp === 'off') p.synth.arp = lastArp;
+        else { lastArp = p.synth.arp; p.synth.arp = 'off'; }
+        commit(); refreshAria();
+        announce(p.synth.arp === 'off' ? 'Arpeggiator off' : `Arpeggiator on: ${p.synth.arp} (the ARP knob chooses up, down or random)`);
+        return;
       case 'syn.lock': p.lock = !p.lock; commit(); announce(p.lock ? `Scale lock: ${NOTE_NAMES[p.root]} ${p.scale}` : 'Scale lock off'); return;
       case 'syn.octdn': case 'syn.octup': p.octave = clamp(p.octave + (id === 'syn.octup' ? 12 : -12), 24, 60); commit(); flash(id); announce(`Octave ${p.octave / 12 - 1}`); return;
       case 'cl.mug': desk.react('sip'); announce('A sip of coffee'); return;
@@ -1423,6 +1435,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     lit['tp.start'] = tps === 'rec' ? blink : tps === 'play' ? 1 : lit['tp.start'] ?? 0;
     lit['syn.mono'] = p.synth.mono ? 1 : 0;
     lit['syn.lock'] = p.lock ? 1 : 0;
+    lit['syn.arpbtn'] = p.synth.arp !== 'off' ? 1 : 0;
     // knobs and faders where they are
     for (const c of ctls) if (c.kind === 'knob' || c.kind === 'fader') v.knob[c.id] = knobDef(c.id)?.get() ?? 0;
     v.playhead = playhead; v.track = track; v.mode = mode;

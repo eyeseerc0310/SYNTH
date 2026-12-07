@@ -150,6 +150,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
   out.push(button('syn.lock', 'syn', 'LOCK: the keys keep to the key and scale', s.x + 116, s.y + 12, 20, 9));
+  out.push(button('syn.arpbtn', 'syn', 'ARP: the held keys play one after another', s.x + 140, s.y + 12, 20, 9));
   out.push(button('syn.octdn', 'syn', 'Octave down', s.x + s.w - 58, s.y + 12, 12, 9));
   out.push(button('syn.octup', 'syn', 'Octave up', s.x + s.w - 44, s.y + 12, 12, 9));
   SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 22 + Math.round((c * (s.w - 44)) / 6), s.y + 36 + r * 20, n))));
