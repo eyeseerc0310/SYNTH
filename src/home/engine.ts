@@ -26,7 +26,7 @@
 // moment it's heard.
 
 import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
-import { drumHit, fadeHit, kitDirt, warmKit, type Hit } from './drums';
+import { CHOKES, chokeVoice, drumHit, dropVoice, kitDirt, liveDrumVoices, type DrumVoice } from './drums';
 import { Synth } from './synth';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
@@ -40,9 +40,19 @@ export type HomeEvent =
   | { t: number; k: 'tick'; beat: number };
 
 const VEL = [0, 0.45, 0.72, 1];
-const CHH = TRACKS.indexOf('chh'), OHH = TRACKS.indexOf('ohh');
-/** The drums that ring on under their next hit (cymbals); every other drum fades its last hit out as the next one starts. */
-const RINGS = new Set([TRACKS.indexOf('crash'), TRACKS.indexOf('ride')]);
+// ---------- the mix: headroom on each bus, then the master ----------
+/** The drums' bus and the synth's (peaks around −6 dB with everything playing). */
+const DRUM_BUS = 0.5, SYNTH_BUS = 0.6;
+/** What goes into the master's clipper (after the compressor): the level heard. */
+const MASTER_TRIM = 1.12;
+/** The master's soft clipper over ±4: straight up to 0.8, then easing into 0.98 (so nothing ever reaches 1.0). */
+const SOFT_CLIP = Float32Array.from({ length: 4097 }, (_, i) => {
+  const x = ((i / 4096) * 2 - 1) * 4, a = Math.abs(x);
+  return Math.sign(x) * (a <= 0.8 ? a : 0.8 + 0.18 * Math.tanh((a - 0.8) / 0.18));
+});
+
+/** For each drum track, the tracks whose last hit it chokes (see drums.ts `CHOKES`). */
+const CHOKE_OF = TRACKS.map(id => (CHOKES[id] ?? []).map(x => TRACKS.indexOf(x)));
 const PROB = [1, 0.75, 0.5, 0.25];
 
 // ---------- jacks ----------
@@ -100,10 +110,9 @@ export class Studio {
   timer = 0;
   private events: HomeEvent[] = [];
   /** Each drum's last hit (its gain, and when it started), so the next one can fade it out. */
-  private lastHit: ({ h: Hit; t: number } | null)[] = [];
+  private lastHit: (DrumVoice | null)[] = [];
   /** The hits queued ahead of the clock (Stop silences those not yet heard). */
-  private queuedHits: { h: Hit; t: number }[] = [];
-  private warmed = -1;   // (the kit whose sounds are made)
+  private queuedHits: DrumVoice[] = [];
   private fadeK = 1;
   vol = 0.8;
   muted = false;
@@ -146,6 +155,8 @@ export class Studio {
 
   get running(): boolean { return !!this.ctx && this.ctx.state === 'running'; }
   get stepDur(): number { return 60 / this.p.bpm / 4; }
+  /** What's sounding (for checking it stays bounded): drum voices and their nodes, synth voices. */
+  get live(): { drums: number; drumNodes: number; synth: number } { const d = liveDrumVoices(); return { drums: d.voices, drumNodes: d.nodes, synth: this.synth?.liveVoices ?? 0 }; }
   /** The audio clock as heard (minus the output's latency). */
   heard(): number {
     if (!this.ctx) return 0;
@@ -162,18 +173,22 @@ export class Studio {
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     this.bank = makeBank(ctx);
 
-    // the speakers: a limiter that never lets it clip, a clean ceiling, the volume
+    // the speakers (the master): a DC blocker, a gentle compressor, a soft clipper that never passes 0.98, the volume
     const spk = g(1);
     this.jacks.set('spk.in', spk);
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
+    const dc = ctx.createBiquadFilter();
+    dc.type = 'highpass'; dc.frequency.value = 15; dc.Q.value = 0.5;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 2.5; comp.attack.value = 0.012; comp.release.value = 0.25;
     const clip = ctx.createWaveShaper();
-    clip.curve = this.bank.ceiling;
+    clip.curve = SOFT_CLIP;
+    clip.oversample = '2x';
     this.post = g(1);
     this.side = g(1);
     this.volume = g(0);
-    spk.connect(limiter).connect(g(0.45)).connect(clip).connect(g(2)).connect(this.post);
-    this.side.connect(this.post);
+    // (the clipper's curve spans ±4: a quarter goes in)
+    spk.connect(dc).connect(comp).connect(g(MASTER_TRIM / 4)).connect(clip).connect(this.post);
+    this.side.connect(dc);
     this.post.connect(this.volume).connect(ctx.destination);
     this.tapeBus = g(1);
     this.tapeBus.connect(this.volume);
@@ -187,10 +202,10 @@ export class Studio {
 
     // the groovebox: each drum track into MAIN, or (its group patched) the group's output; the kit's colour on each
     const lp = () => { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 20000; f.Q.value = 0.5; this.dirt.push(f); return f; };
-    const main = g(1), mainSum = g(1);
+    const main = g(1), mainSum = g(DRUM_BUS);
     mainSum.connect(lp()).connect(main);
     this.jacks.set('gb.main', main);
-    const groups = GROUPS.map((_, i) => { const sum = g(1), jack = g(1); sum.connect(lp()).connect(jack); this.jacks.set(`gb.o${i}`, jack); return sum; });
+    const groups = GROUPS.map((_, i) => { const sum = g(DRUM_BUS), jack = g(1); sum.connect(lp()).connect(jack); this.jacks.set(`gb.o${i}`, jack); return sum; });
     for (let i = 0; i < DRUMS; i++) {
       const tOut = g(0), m = g(1), own = g(0);
       tOut.connect(m).connect(mainSum);
@@ -199,7 +214,7 @@ export class Studio {
     }
     // the synth
     this.synth = new Synth(ctx, this.bank.noise, this.p.synth);
-    const synOut = g(1);
+    const synOut = g(SYNTH_BUS);
     this.synth.out.connect(synOut);
     this.jacks.set('syn.out', synOut);
     // the pedals (all eleven exist; only the five on the board can be patched)
@@ -254,7 +269,6 @@ export class Studio {
       this.toMain[i].gain.setTargetAtTime(own ? 0 : 1, t, 0.008);
       this.toOwn[i].gain.setTargetAtTime(own ? 1 : 0, t, 0.008);
     }
-    if (this.warmed !== p.kit) { this.warmed = p.kit; warmKit(ctx, p.kit, p.tracks); }
     const dirt = kitDirt(p.kit);
     for (const f of this.dirt) f.frequency.setTargetAtTime(dirt || 20000, t, 0.02);
     this.synth.set(p.synth);
@@ -378,22 +392,18 @@ export class Studio {
   private hit(tr: number, t: number, vel: number): void {
     const ctx = this.ctx!;
     const set = this.p.tracks[tr];
-    // one at a time, as on the real thing: a drum hit again fades its last hit out over 12 ms
-    // (so hits never pile up); a closed hat does it to the open one; the crash and ride ring on
-    const fade = (i: number) => {
+    // a drum that chokes (the kick, the boom, the hats, the toms: CHOKES) cuts its last hit off so it's
+    // silent exactly as this one starts, on that hit's own choke gain; the rest ring on under the next
+    for (const i of CHOKE_OF[tr]) {
       const h = this.lastHit[i];
-      if (!h || h.t >= t) return;
-      this.lastHit[i] = null;
-      fadeHit(h.h, t);
-    };
-    if (!RINGS.has(tr)) fade(tr);
-    if (tr === CHH) fade(OHH);
+      if (h && h.start < t) chokeVoice(h, t);
+    }
     const h = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set);
     const prev = this.lastHit[tr];
-    if (!prev || t >= prev.t) this.lastHit[tr] = { h, t };
+    if (!prev || t >= prev.start) this.lastHit[tr] = h;
     if (t > ctx.currentTime + 0.01) {
-      if (this.queuedHits.length > 48) this.queuedHits = this.queuedHits.filter(q => q.t > ctx.currentTime);
-      this.queuedHits.push({ h, t });
+      if (this.queuedHits.length > 48) this.queuedHits = this.queuedHits.filter(q => q.start > ctx.currentTime);
+      this.queuedHits.push(h);
     }
     this.events.push({ t, k: 'hit', tr, vel });
   }
@@ -508,13 +518,9 @@ export class Studio {
     // what the conductor had already queued, up to 200 ms ahead, doesn't sound after Stop
     if (this.ctx) {
       const now = this.ctx.currentTime + 0.01;
-      for (const q of this.queuedHits) {
-        if (q.t <= now) continue;
-        q.h.g.disconnect();
-        try { q.h.src.stop(now); } catch { /* ended */ }
-      }
+      for (const q of this.queuedHits) if (q.start > now) dropVoice(q, now);
       this.queuedHits = [];
-      this.lastHit = this.lastHit.map(x => (x && x.t > now ? null : x));
+      this.lastHit = this.lastHit.map(x => (x && x.start > now ? null : x));
       this.synth?.cancelFrom(now);
       this.events = this.events.filter(e => e.t <= now);   // (nor shows in the picture)
     }
