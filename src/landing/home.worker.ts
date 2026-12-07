@@ -84,6 +84,7 @@ self.onmessage = (e: MessageEvent<ToHome>) => {
     const pad = (n: number) => String(n);
     v = {
       t: 0, dt: 0, p, knob, lit: {}, padFlash: new Array<number>(16).fill(0), playhead: -1, track: 0, mode: 0,
+      synMode: false, page: 0, pagesUsed: new Array<boolean>(16).fill(false), tapeTrack: 0, tapeState: 'stopped', tapeHas: [false, false, false, false], tapePos: -1,
       gbScreen: [`${'ABCD'[p.cur]} KICK`, `KIT ${KITS[p.kit]}`, `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`, 'STEP 1/16'],
       synScreen: [p.name.toUpperCase().slice(0, 15), 'POLY'], meters: [0.4, 0.3, 0.2, 0.4], out: 0.3, pump: 0,
       keysDown: new Set(), pedalOn: Object.fromEntries(p.pedals.map(x => [x.kind, x.on])), loop: { state: 'empty', pos: 0, len: 0 },

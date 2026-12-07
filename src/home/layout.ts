@@ -54,14 +54,13 @@ export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: numb
 
 // ---------- the clutter (what you can touch) ----------
 export const MUG: Box = { x: 592, y: 316, w: 40, h: 38 };
-export const PLANT: Box = { x: 586, y: 122, w: 44, h: 52 };
+export const PLANT: Box = { x: 576, y: 122, w: 44, h: 52 };
 export const STICKY: Box = { x: 584, y: 256, w: 50, h: 52 };
 export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };
 export const CASSETTE: Box = { x: 544, y: 190, w: 90, h: 50 };
 export const PHONE: Box = { x: 544, y: 254, w: 30, h: 56 };
 /** The studio light: a long bar on the wall above the desk, shining down over all of it. */
-export const LIGHT: Box = { x: 196, y: 1, w: 248, h: 11 };
-export const VINYL: Box = { x: 60, y: 104, w: 48, h: 20 };
+export const LIGHT: Box = { x: 112, y: 1, w: 416, h: 11 };
 export const SNACKS: Box = { x: 546, y: 322, w: 34, h: 28 };
 
 // ---------- the controls ----------
@@ -74,8 +73,10 @@ const jack = (id: string, dev: string, label: string, cx: number, cy: number, di
 export const GB_KNOBS = ['tempo', 'swing', 'vol', 'pitch', 'decay', 'tone'];
 export const GB_KNOB_LABEL = ['TEMPO', 'SWING', 'LEVEL', 'PITCH', 'DECAY', 'TONE'];
 export const GB_MODES = ['STEP', 'VEL', 'PROB', 'RATCH'];
-export const GB_FUNCS = ['fill', 'mute', 'solo', 'copy', 'paste', 'clear', 'gen', 'chain'];
-export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'COPY', 'PASTE', 'CLEAR', 'GEN', 'CHAIN'];
+export const GB_FUNCS = ['fill', 'mute', 'solo', 'clear', 'copy', 'paste', 'gen', 'chain'];
+export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'CLEAR', 'COPY', 'PASTE', 'GEN', 'SONG'];
+/** The groovebox's buttons (on the right, names printed on them): where each row is. */
+export const GBB = { x: 96, w: 90, play: 56, mode: 69, pat: 88, edit: 107, f1: 120, f2: 131 };
 
 /** Where the groovebox's parts are. */
 export const GBL = {
@@ -120,12 +121,13 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
     out.push(button(`gb.pad${i}`, 'gb', `Pad ${i + 1}: ${TRACK_NAME[TRACKS[i]]}`, pads.x + c * (pads.size + pads.gap), pads.y + (3 - r) * (pads.size + pads.gap), pads.size, pads.size, 'pad'));
   }
   for (let i = 0; i < 16; i++) out.push(button(`gb.step${i}`, 'gb', `Step ${i + 1}`, steps.x + i * (steps.w + steps.gap), steps.y, steps.w, steps.h, 'step'));
-  const bx = g.x + 96, bw = 20;
-  ['play', 'stop', 'rec'].forEach((id, i) => out.push(button(`gb.${id}`, 'gb', id.toUpperCase(), bx + i * (bw + 4), g.y + 60, bw, 10)));
-  out.push(button('gb.syn', 'gb', 'SYN: the synth track (the step buttons write notes)', bx + 72, g.y + 60, 18, 10));
-  for (let i = 0; i < 4; i++) out.push(button(`gb.pat${i}`, 'gb', `Pattern ${'ABCD'[i]}`, bx + i * 22, g.y + 80, 18, 9));
-  for (let i = 0; i < 4; i++) out.push(button(`gb.m${i}`, 'gb', `${GB_MODES[i]} mode`, bx + i * 22, g.y + 98, 18, 8));
-  GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 22, g.y + 114 + Math.floor(i / 4) * 14, 18, 8)));
+  const bx = g.x + GBB.x;
+  ['play', 'stop', 'rec'].forEach((id, i) => out.push(button(`gb.${id}`, 'gb', id.toUpperCase(), bx + i * 31, g.y + GBB.play, 28, 10)));
+  out.push(button('gb.drums', 'gb', 'DRUMS: the pads play the drums', bx, g.y + GBB.mode, 44, 10));
+  out.push(button('gb.synth', 'gb', 'SYNTH: the pads choose the synth’s pages; play a key, then the steps', bx + 46, g.y + GBB.mode, 44, 10));
+  for (let i = 0; i < 4; i++) out.push(button(`gb.pat${i}`, 'gb', `Pattern ${'ABCD'[i]}`, bx + i * 23, g.y + GBB.pat, 21, 9));
+  for (let i = 0; i < 4; i++) out.push(button(`gb.m${i}`, 'gb', `${GB_MODES[i]} mode`, bx + i * 23, g.y + GBB.edit, 21, 9));
+  GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 23, g.y + (i < 4 ? GBB.f1 : GBB.f2), 21, 9)));
   // the synth
   const s = SYN;
   out.push(jack('syn.out', 'syn', 'Synth out', s.x + s.w - 10, s.y + 4, 'out'));
@@ -170,7 +172,12 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   thing('cl.sticky', 'Sticky note: the next tip', STICKY);
   thing('cl.phone', 'Phone: metronome on or off', PHONE);
   thing('cl.light', 'Studio light: on or off', LIGHT);
-  thing('cl.cassette', 'Cassette deck: record a WAV', CASSETTE);
+  // the cassette deck's buttons: start, stop, back and forward through its four tracks
+  const c = CASSETTE;
+  out.push(button('tp.start', 'tape', 'Tape: start (records onto an empty track)', c.x + 62, c.y + 7, 11, 9));
+  out.push(button('tp.stop', 'tape', 'Tape: stop (hold to erase this track)', c.x + 75, c.y + 7, 11, 9));
+  out.push(button('tp.prev', 'tape', 'Tape: previous track', c.x + 62, c.y + 18, 11, 9));
+  out.push(button('tp.next', 'tape', 'Tape: next track', c.x + 75, c.y + 18, 11, 9));
   thing('cl.drawer', 'Pedal drawer', DRAWER);
   thing('cl.plant', 'The plant', PLANT);
   for (const z of ZOOMS) out.push({ id: `zm.${z.view}`, kind: 'zoom', label: `Zoom in on the ${z.name}`, dev: 'desk', x: z.x - 7, y: z.y - 7, w: 14, h: 14, cx: z.x, cy: z.y });
