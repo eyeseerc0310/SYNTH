@@ -26,7 +26,7 @@
 // moment it's heard.
 
 import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
-import { drumHit, fadeHit, kitDirt, type Hit } from './drums';
+import { drumHit, fadeHit, kitDirt, warmKit, type Hit } from './drums';
 import { Synth } from './synth';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
@@ -103,6 +103,7 @@ export class Studio {
   private lastHit: ({ h: Hit; t: number } | null)[] = [];
   /** The hits queued ahead of the clock (Stop silences those not yet heard). */
   private queuedHits: { h: Hit; t: number }[] = [];
+  private warmed = -1;   // (the kit whose sounds are made)
   private fadeK = 1;
   vol = 0.8;
   muted = false;
@@ -253,6 +254,7 @@ export class Studio {
       this.toMain[i].gain.setTargetAtTime(own ? 0 : 1, t, 0.008);
       this.toOwn[i].gain.setTargetAtTime(own ? 1 : 0, t, 0.008);
     }
+    if (this.warmed !== p.kit) { this.warmed = p.kit; warmKit(ctx, p.kit, p.tracks); }
     const dirt = kitDirt(p.kit);
     for (const f of this.dirt) f.frequency.setTargetAtTime(dirt || 20000, t, 0.02);
     this.synth.set(p.synth);
@@ -377,7 +379,7 @@ export class Studio {
     const ctx = this.ctx!;
     const set = this.p.tracks[tr];
     // one at a time, as on the real thing: a drum hit again fades its last hit out over 12 ms
-    // (a long BOOM under the next one stacked up into the limiter, which clicked); a closed hat does it to the open one
+    // (so hits never pile up); a closed hat does it to the open one; the crash and ride ring on
     const fade = (i: number) => {
       const h = this.lastHit[i];
       if (!h || h.t >= t) return;
@@ -386,7 +388,7 @@ export class Studio {
     };
     if (!RINGS.has(tr)) fade(tr);
     if (tr === CHH) fade(OHH);
-    const h = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set, this.bank, TRACKS[tr]);
+    const h = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set);
     const prev = this.lastHit[tr];
     if (!prev || t >= prev.t) this.lastHit[tr] = { h, t };
     if (t > ctx.currentTime + 0.01) {
@@ -509,7 +511,7 @@ export class Studio {
       for (const q of this.queuedHits) {
         if (q.t <= now) continue;
         q.h.g.disconnect();
-        for (const src of q.h.src) { try { src.stop(now); } catch { /* not started */ } }
+        try { q.h.src.stop(now); } catch { /* ended */ }
       }
       this.queuedHits = [];
       this.lastHit = this.lastHit.map(x => (x && x.t > now ? null : x));
