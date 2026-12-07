@@ -1,0 +1,46 @@
+/* room.css — the trial front page: the room in the middle of a plain
+   backdrop (its colour follows the hour), the places' names, and the places
+   themselves when we go into one. (The name is the neon in the picture; the
+   mute button and the places' layer come from landing.css.) */
+
+body.room { background: var(--r-bg, #1a1c2a); transition: background-color 2s linear; }
+.r-canvas {
+  position: fixed; left: 0; top: 0; z-index: 0;
+  image-rendering: pixelated; image-rendering: crisp-edges;
+  opacity: 0; transition: opacity 1.6s var(--o-ease);
+  transform-origin: 0 0;
+}
+body.lit .r-canvas { opacity: 1; }
+body.away .r-canvas, body.away .r-spots { visibility: hidden; }
+.r-canvas.on-spot { cursor: pointer; }
+
+/* the name, for screen readers (it's drawn in neon on the wall) */
+.r-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+/* the places: a button over each (seen only as the outline on the picture), its name above it */
+.r-spots { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+.r-spot {
+  position: absolute; padding: 0; margin: 0; border: 0; background: none;
+  opacity: 0; pointer-events: none;
+}
+.r-tag {
+  position: absolute; transform: translate(-50%, -100%);
+  padding: 8px 12px 8px 15px;
+  font-size: 16px; letter-spacing: 3px; color: var(--o-text); white-space: nowrap;
+  background: rgb(var(--o-bg)); box-shadow: 0 4px 0 var(--o-shadow);
+  text-shadow: 0 2px 0 rgba(0, 0, 0, .35);
+  opacity: 0; translate: 0 6px;
+  transition: opacity .35s var(--o-ease), translate .45s var(--o-ease);
+}
+.r-tag::before { content: ""; position: absolute; inset: 3px; border: 2px solid var(--o-line); pointer-events: none; }
+.r-tag.below { transform: translate(-50%, 0); translate: 0 -6px; }
+.r-tag.on { opacity: 1; translate: 0 0; }
+/* (no pointer to hover with: the names stay up) */
+@media (hover: none) { .r-spots.in .r-tag { opacity: 1; translate: 0 0; } }
+body.leaving .r-tag { opacity: 0; transition-duration: .3s; }
+@media (max-width: 519px) { .r-tag { font-size: 12px; letter-spacing: 2px; padding: 6px 9px 6px 11px; } }
+
+@media (prefers-reduced-motion: reduce) { .r-tag { translate: 0 0; } }
