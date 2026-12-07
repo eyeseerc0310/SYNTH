@@ -26,7 +26,7 @@
 // moment it's heard.
 
 import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
-import { drumHit, kitDirt } from './drums';
+import { FADE, drumHit, kitDirt } from './drums';
 import { Synth } from './synth';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
@@ -41,6 +41,8 @@ export type HomeEvent =
 
 const VEL = [0, 0.45, 0.72, 1];
 const CHH = TRACKS.indexOf('chh'), OHH = TRACKS.indexOf('ohh');
+/** The drums that ring on under their next hit (cymbals); every other drum fades its last hit out as the next one starts. */
+const RINGS = new Set([TRACKS.indexOf('crash'), TRACKS.indexOf('ride')]);
 const PROB = [1, 0.75, 0.5, 0.25];
 
 // ---------- jacks ----------
@@ -97,7 +99,8 @@ export class Studio {
   private worklets = false;
   timer = 0;
   private events: HomeEvent[] = [];
-  private openHat: GainNode | null = null;
+  /** Each drum's last hit (its gain, and when it started), so the next one can fade it out. */
+  private lastHit: ({ g: GainNode; t: number } | null)[] = [];
   private fadeK = 1;
   vol = 0.8;
   muted = false;
@@ -358,12 +361,19 @@ export class Studio {
   private hit(tr: number, t: number, vel: number): void {
     const ctx = this.ctx!;
     const set = this.p.tracks[tr];
-    if (tr === CHH && this.openHat) {   // a closed hat chokes the open one
-      this.openHat.gain.cancelScheduledValues(t);
-      this.openHat.gain.setTargetAtTime(0, t, 0.006);
-    }
+    // one at a time, as on the real thing: a drum hit again fades its last hit out over 12 ms
+    // (a long BOOM under the next one stacked up into the limiter, which clicked); a closed hat does it to the open one
+    const fade = (i: number) => {
+      const h = this.lastHit[i];
+      if (!h || h.t >= t) return;
+      this.lastHit[i] = null;
+      try { h.g.gain.setValueCurveAtTime(FADE, t, 0.012); } catch { h.g.gain.setTargetAtTime(0, t, 0.004); }
+    };
+    if (!RINGS.has(tr)) fade(tr);
+    if (tr === CHH) fade(OHH);
     const g = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set, this.bank, TRACKS[tr]);
-    if (tr === OHH && g) this.openHat = g;
+    const prev = this.lastHit[tr];
+    if (!prev || t >= prev.t) this.lastHit[tr] = { g, t };
     this.events.push({ t, k: 'hit', tr, vel });
   }
   private synthNote(n: number, t: number, vel: number, dur: number, pg?: number): void {

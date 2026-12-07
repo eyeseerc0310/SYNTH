@@ -19,6 +19,14 @@ const lerp = (a: number, b: number, x: number) => a + (b - a) * x;
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const gain = (ctx: Ctx, v = 0) => { const g = ctx.createGain(); g.gain.value = v; return g; };
 const filt = (ctx: Ctx, type: BiquadFilterType, f: number, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = Math.min(20000, f); b.Q.value = q; return b; };
+/** How long a hit's sources run, in its decays: by then its envelope is down past −70 dB, so stopping them is silent. */
+const TAIL = 1.6;
+/** A smooth rise (half a cosine), for the low drums: their attack turns over into the decay without a corner. */
+const RISE = Float32Array.from({ length: 32 }, (_, i) => 0.5 - 0.5 * Math.cos((Math.PI * i) / 31));
+function envSmooth(g: GainNode, t: number, peak: number, dec: number, att: number): void {
+  g.gain.setValueCurveAtTime(RISE.map(x => x * peak), t, att);
+  g.gain.setTargetAtTime(0, t + att, dec / 5);
+}
 function env(g: GainNode, t: number, peak: number, dec: number, att = 0.001): void {
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(peak, t + att);
@@ -38,11 +46,18 @@ function osc(ctx: Ctx, type: OscillatorType, f: number, t: number): OscillatorNo
   o.frequency.setValueAtTime(f, t);
   return o;
 }
+/** The drums' drive: tanh over ±4 (no gain of its own), so a hit driven hard rounds off and is never cut flat
+ * (a shaper clamps whatever goes past its curve's ends: driven past them, the boom went square, and clicked). */
+/** (what the drive's level comes back up by, so a driven drum is as loud as it was) */
+const DRIVE_MAKEUP = 1.5;
+const DRIVE = Float32Array.from({ length: 4096 }, (_, i) => Math.tanh(((i / 4095) * 2 - 1) * 4));
 /** Into `out`, through the kit's drive (if it has any). */
-function driven(ctx: Ctx, out: AudioNode, bank: Bank, k: number): AudioNode {
+function driven(ctx: Ctx, out: AudioNode, _bank: Bank, k: number): AudioNode {
   if (k < 0.02) return out;
-  const pre = gain(ctx, 1 + 4 * k), sh = ctx.createWaveShaper(), post = gain(ctx, 1 / (1 + 2.2 * k));
-  sh.curve = bank.drive;
+  // (the input is a quarter, as the curve spans ±4: tanh of the signal × (1 + 4k))
+  const pre = gain(ctx, (1 + 4 * k) / 4), sh = ctx.createWaveShaper(), post = gain(ctx, DRIVE_MAKEUP / (1 + 2.2 * k));
+  sh.curve = DRIVE;
+  sh.oversample = '2x';
   pre.connect(sh).connect(post).connect(out);
   return pre;
 }
@@ -57,8 +72,8 @@ const kick: Voice = (ctx, out, t, v, k, bank, s) => {
   o.frequency.setTargetAtTime(46 * p, t + 0.06, dec);
   const g = gain(ctx);
   env(g, t, v, dec, 0.002);
-  o.connect(g).connect(driven(ctx, out, bank, 0.25 + s.drive * 0.75 + s.tone * 0.3));
-  o.start(t); o.stop(t + dec * 1.4 + 0.05);
+  o.connect(g).connect(driven(ctx, out, bank, 0.08 + s.drive * 0.6 + s.tone * 0.2));
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
   const cg = gain(ctx);
   env(cg, t, v * (0.05 + 0.45 * s.tone), 0.012, 0.0005);
   noise(ctx, bank, t, 0.03).connect(filt(ctx, 'highpass', 2000)).connect(cg).connect(out);
@@ -71,9 +86,10 @@ const boom: Voice = (ctx, out, t, v, k, bank, s) => {
   o.frequency.exponentialRampToValueAtTime(42 * p, t + 0.08);
   o.frequency.setTargetAtTime(38 * p, t + 0.1, dec * 0.8);
   const g = gain(ctx);
-  env(g, t, v * 0.9, dec, 0.003);
-  o.connect(g).connect(driven(ctx, out, bank, s.drive * 0.8 + s.tone * 0.6));
-  o.start(t); o.stop(t + dec * 1.4 + 0.05);
+  envSmooth(g, t, v * 0.9, dec, 0.006);
+  // (a round, clean sub: only a dirty kit, or the Tone knob past its middle, grits it up; driven hard it went square, and every hit on top of the last one clicked)
+  o.connect(g).connect(driven(ctx, out, bank, s.drive * 0.5 + Math.max(0, s.tone - 0.55) * 0.8));
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
 };
 
 const snare: Voice = (ctx, out, t, v, k, bank, s) => {
@@ -83,10 +99,10 @@ const snare: Voice = (ctx, out, t, v, k, bank, s) => {
   const og = gain(ctx);
   env(og, t, v * 0.5 * (1.1 - s.tone * 0.6), dec * 0.5);
   o.connect(og).connect(out);
-  o.start(t); o.stop(t + dec + 0.05);
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
   const ng = gain(ctx);
   env(ng, t, v * 0.55, dec);
-  noise(ctx, bank, t, dec + 0.05).connect(filt(ctx, 'bandpass', lerp(1100, 4200, s.tone) * Math.sqrt(p), 0.8)).connect(filt(ctx, 'highpass', 400)).connect(ng).connect(driven(ctx, out, bank, s.drive));
+  noise(ctx, bank, t, TAIL * dec + 0.08).connect(filt(ctx, 'bandpass', lerp(1100, 4200, s.tone) * Math.sqrt(p), 0.8)).connect(filt(ctx, 'highpass', 400)).connect(ng).connect(driven(ctx, out, bank, s.drive));
 };
 
 /** A rimshot: two pitched knocks and a crack, very short. */
@@ -95,7 +111,7 @@ const rim: Voice = (ctx, out, t, v, k, bank, s) => {
   const bp = filt(ctx, 'bandpass', lerp(1200, 2600, s.tone) * p, 2.5);
   const g = gain(ctx);
   env(g, t, v * 0.9, dec);
-  for (const f of [480, 1720]) { const o = osc(ctx, s.wave === 'sine' ? 'triangle' : 'square', f * p, t); o.connect(bp); o.start(t); o.stop(t + dec + 0.05); }
+  for (const f of [480, 1720]) { const o = osc(ctx, s.wave === 'sine' ? 'triangle' : 'square', f * p, t); o.connect(bp); o.start(t); o.stop(t + TAIL * dec + 0.08); }
   bp.connect(g).connect(out);
   const ng = gain(ctx);
   env(ng, t, v * 0.3, 0.01);
@@ -115,7 +131,7 @@ const clap: Voice = (ctx, out, t, v, k, bank, s) => {
   }
   g.gain.setValueAtTime(v * 0.6, t + 0.034);
   g.gain.setTargetAtTime(0, t + 0.035, dec / 5);
-  noise(ctx, bank, t, dec + 0.08).connect(bp).connect(g).connect(out);
+  noise(ctx, bank, t, TAIL * dec + 0.08).connect(bp).connect(g).connect(out);
 };
 
 /** A hat: the metal, high-passed. Returns its gain, so a closed hat can choke an open one. */
@@ -123,7 +139,7 @@ function hat(open: boolean): Voice {
   return (ctx, out, t, v, k, bank, s) => {
     const p = semis(k, 6) * Math.sqrt(s.pm);
     const dec = (open ? lerp(0.15, 1.1, k.decay) : lerp(0.02, 0.14, k.decay)) * s.dm;
-    const src = noise(ctx, bank, t, dec + 0.1, bank.metal);
+    const src = noise(ctx, bank, t, TAIL * dec + 0.08, bank.metal);
     src.playbackRate.value = p;
     const g = gain(ctx);
     env(g, t, v * (open ? 0.42 : 0.5), dec);
@@ -137,7 +153,7 @@ const shaker: Voice = (ctx, out, t, v, k, bank, s) => {
   const p = semis(k) * Math.sqrt(s.pm), dec = lerp(0.04, 0.2, k.decay) * s.dm;
   const g = gain(ctx);
   env(g, t, v * 0.42, dec, 0.012 + 0.01 * (1 - s.tone));
-  noise(ctx, bank, t, dec + 0.08).connect(filt(ctx, 'bandpass', lerp(5000, 9000, s.tone) * p, 1.4)).connect(g).connect(out);
+  noise(ctx, bank, t, TAIL * dec + 0.08).connect(filt(ctx, 'bandpass', lerp(5000, 9000, s.tone) * p, 1.4)).connect(g).connect(out);
 };
 
 /** A tom at `base` Hz: a sine bending down, a little skin noise. */
@@ -147,9 +163,9 @@ function tom(base: number): Voice {
     const o = osc(ctx, s.wave === 'square' ? 'triangle' : 'sine', base * p, t);
     o.frequency.exponentialRampToValueAtTime(base * 0.64 * p, t + dec * 0.6);
     const g = gain(ctx);
-    env(g, t, v * 0.7, dec);
+    envSmooth(g, t, v * 0.7, dec, 0.003);
     o.connect(g).connect(driven(ctx, out, bank, s.drive * 0.6));
-    o.start(t); o.stop(t + dec + 0.05);
+    o.start(t); o.stop(t + TAIL * dec + 0.08);
     const ng = gain(ctx);
     env(ng, t, v * 0.25 * (0.3 + s.tone), 0.03);
     noise(ctx, bank, t, 0.05).connect(filt(ctx, 'lowpass', 3000)).connect(ng).connect(out);
@@ -164,7 +180,7 @@ const conga: Voice = (ctx, out, t, v, k, bank, s) => {
   const g = gain(ctx);
   env(g, t, v * 0.6, dec);
   o.connect(g).connect(out);
-  o.start(t); o.stop(t + dec + 0.05);
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
   const ng = gain(ctx);
   env(ng, t, v * 0.5 * s.tone, 0.02);
   noise(ctx, bank, t, 0.04).connect(filt(ctx, 'bandpass', 2500 * p, 2)).connect(ng).connect(out);
@@ -179,7 +195,7 @@ const bell: Voice = (ctx, out, t, v, k, _bank, s) => {
   g.gain.linearRampToValueAtTime(v * 0.36, t + 0.001);
   g.gain.setTargetAtTime(v * 0.12, t + 0.001, 0.012);
   g.gain.setTargetAtTime(0, t + 0.03, dec / 5);
-  for (const f of [540, 800]) { const o = osc(ctx, 'square', f * p, t); o.connect(bp); o.start(t); o.stop(t + dec + 0.08); }
+  for (const f of [540, 800]) { const o = osc(ctx, 'square', f * p, t); o.connect(bp); o.start(t); o.stop(t + TAIL * dec + 0.08); }
   bp.connect(g).connect(out);
 };
 
@@ -190,26 +206,26 @@ const clave: Voice = (ctx, out, t, v, k, _bank, s) => {
   const g = gain(ctx);
   env(g, t, v * 0.55, dec);
   o.connect(g).connect(out);
-  o.start(t); o.stop(t + dec + 0.05);
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
 };
 
 /** A crash: metal and noise, long, washing out. */
 const crash: Voice = (ctx, out, t, v, k, bank, s) => {
   const p = semis(k, 5) * Math.sqrt(s.pm), dec = lerp(0.5, 2.6, k.decay) * s.dm;
-  const src = noise(ctx, bank, t, dec + 0.2, bank.metal);
+  const src = noise(ctx, bank, t, TAIL * dec + 0.08, bank.metal);
   src.playbackRate.value = 0.8 * p;
   const g = gain(ctx);
   env(g, t, v * 0.3, dec, 0.004);
   const hp = filt(ctx, 'highpass', lerp(3500, 7500, s.tone));
   src.connect(hp);
-  noise(ctx, bank, t, dec + 0.2).connect(gain(ctx, 0.35)).connect(hp);
+  noise(ctx, bank, t, TAIL * dec + 0.08).connect(gain(ctx, 0.35)).connect(hp);
   hp.connect(g).connect(out);
 };
 
 /** A ride: the metal pinging, with a bell in it, a long even tail. */
 const ride: Voice = (ctx, out, t, v, k, bank, s) => {
   const p = semis(k, 5) * Math.sqrt(s.pm), dec = lerp(0.4, 1.8, k.decay) * s.dm;
-  const src = noise(ctx, bank, t, dec + 0.2, bank.metal);
+  const src = noise(ctx, bank, t, TAIL * dec + 0.08, bank.metal);
   src.playbackRate.value = 1.15 * p;
   const g = gain(ctx);
   env(g, t, v * 0.34, dec, 0.002);
@@ -219,7 +235,7 @@ const ride: Voice = (ctx, out, t, v, k, bank, s) => {
   const pg = gain(ctx);
   env(pg, t, v * 0.07, dec * 0.6);
   o.connect(pg).connect(out);
-  o.start(t); o.stop(t + dec + 0.05);
+  o.start(t); o.stop(t + TAIL * dec + 0.08);
 };
 
 /** The voices, in track (and pad) order. */
@@ -252,8 +268,8 @@ const KIT_SETS: Kit[] = [
 /** The kit's low-pass on the whole groovebox (Hz; 0 = open). */
 export const kitDirt = (kit: number): number => KIT_SETS[kit]?.dirt ?? 0;
 
-/** Hit drum `tr` (0–15) on `out` at `t`, as kit `kit` plays it. Returns a gain (the open hat's, so the closed one can choke it). */
-export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: number, v: number, k: Knobs, bank: Bank, id: Track): GainNode | void {
+/** Hit drum `tr` (0–15) on `out` at `t`, as kit `kit` plays it. Returns the hit's own gain (at 1), so the next hit can fade it out. */
+export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: number, v: number, k: Knobs, bank: Bank, id: Track): GainNode {
   const kit = KIT_SETS[kitI] ?? KIT_SETS[0];
   const o = kit.v[id] ?? {};
   const s: Shape = {
@@ -262,5 +278,10 @@ export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: n
     tone: clamp(k.tone + kit.tone + (o.t ?? 0)),
     drive: kit.drive, wave: kit.wave, dirt: kit.dirt,
   };
-  return VOICES[tr](ctx, out, t, v, k, bank, s);
+  const vca = gain(ctx, 1);
+  vca.connect(out);
+  VOICES[tr](ctx, vca, t, v, k, bank, s);
+  return vca;
 }
+/** A smooth fade from 1 to 0 (a raised cosine): a hit faded out this way ends without a click. */
+export const FADE = Float32Array.from({ length: 64 }, (_, i) => 0.5 + 0.5 * Math.cos((Math.PI * i) / 63));
