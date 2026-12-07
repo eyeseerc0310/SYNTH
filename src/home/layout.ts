@@ -26,8 +26,8 @@ export interface Ctl extends Box {
 export interface Device extends Box { id: string; name: string; front: number }
 
 // ---------- the devices ----------
-export const GB: Device = { id: 'gb', name: 'Groovebox', x: 128, y: 140, w: 190, h: 170, front: 6 };
-export const SYN: Device = { id: 'syn', name: 'Synth', x: 330, y: 146, w: 202, h: 160, front: 6 };
+export const GB: Device = { id: 'gb', name: 'Groovebox', x: 8, y: 140, w: 190, h: 170, front: 6 };
+export const SYN: Device = { id: 'syn', name: 'Synth', x: 210, y: 140, w: 322, h: 170, front: 6 };
 export const BOARD: Device = { id: 'board', name: 'Pedalboard', x: 112, y: 26, w: 290, h: 96, front: 4 };
 export const MX: Device = { id: 'mx', name: 'Mixer', x: 410, y: 26, w: 122, h: 94, front: 5 };
 export const SPK_L: Device = { id: 'spk', name: 'Speakers', x: 8, y: 18, w: 92, h: 96, front: 62 };
@@ -53,12 +53,9 @@ export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: numb
 ];
 
 // ---------- the clutter (what you can touch) ----------
-export const MUG: Box = { x: 98, y: 196, w: 24, h: 26 };
-export const PLANT: Box = { x: 14, y: 122, w: 44, h: 52 };
-export const NOTEBOOK: Box = { x: 10, y: 182, w: 74, h: 58 };
+export const MUG: Box = { x: 592, y: 316, w: 40, h: 38 };
+export const PLANT: Box = { x: 586, y: 122, w: 44, h: 52 };
 export const STICKY: Box = { x: 584, y: 256, w: 50, h: 52 };
-export const PHONES: Box = { x: 10, y: 284, w: 84, h: 62 };
-export const PENCILS: Box = { x: 98, y: 300, w: 22, h: 30 };
 export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };
 export const CASSETTE: Box = { x: 544, y: 190, w: 90, h: 50 };
 export const PHONE: Box = { x: 544, y: 254, w: 30, h: 56 };
@@ -95,7 +92,7 @@ export const SYN_KNOBS: [string, string, number?][][] = [
 ];
 export const SYNL = {
   screen: { x: SYN.x + 8, y: SYN.y + 9, w: 66, h: 16 },
-  keys: { x: SYN.x + 11, y: SYN.y + 112, white: 12, h: 42, count: 25 },
+  keys: { x: SYN.x + 16, y: SYN.y + 118, white: 10, h: 44, count: 49 },   // four octaves, C to C
 };
 /** The keyboard's white keys (in semitones from its lowest C). */
 export const WHITE = [0, 2, 4, 5, 7, 9, 11];
@@ -137,14 +134,14 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
   out.push(button('syn.lock', 'syn', 'SCALE', s.x + 116, s.y + 12, 20, 9));
-  out.push(button('syn.octdn', 'syn', 'Octave down', s.x + 144, s.y + 12, 12, 9));
-  out.push(button('syn.octup', 'syn', 'Octave up', s.x + 158, s.y + 12, 12, 9));
-  SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 19 + c * 33, s.y + 36 + r * 19, n))));
+  out.push(button('syn.octdn', 'syn', 'Octave down', s.x + s.w - 58, s.y + 12, 12, 9));
+  out.push(button('syn.octup', 'syn', 'Octave up', s.x + s.w - 44, s.y + 12, 12, 9));
+  SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 22 + Math.round((c * (s.w - 44)) / 5), s.y + 36 + r * 20, n))));
   const k = SYNL.keys;
   let wi = 0;
   for (let n = 0; n < k.count; n++) {
     const black = isBlack(n);
-    if (black) out.push(button(`syn.key${n}`, 'syn', `Key ${n + 1}`, k.x + wi * k.white - 4, k.y, 8, 25, 'key'));
+    if (black) out.push(button(`syn.key${n}`, 'syn', `Key ${n + 1}`, k.x + wi * k.white - 3, k.y, 6, 25, 'key'));
     else { out.push(button(`syn.key${n}`, 'syn', `Key ${n + 1}`, k.x + wi * k.white, k.y, k.white, k.h, 'key')); wi++; }
   }
   // the pedals on the board
@@ -170,9 +167,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   // the things on the desk you can touch
   const thing = (id: string, label: string, b: Box) => out.push({ id, kind: 'thing', label, dev: 'desk', ...b });
   thing('cl.mug', 'Coffee mug: take a sip', MUG);
-  thing('cl.notebook', 'Notebook: your projects', NOTEBOOK);
   thing('cl.sticky', 'Sticky note: the next tip', STICKY);
-  thing('cl.phones', 'Headphones: mute or unmute', PHONES);
   thing('cl.phone', 'Phone: metronome on or off', PHONE);
   thing('cl.light', 'Studio light: on or off', LIGHT);
   thing('cl.cassette', 'Cassette deck: record a WAV', CASSETTE);

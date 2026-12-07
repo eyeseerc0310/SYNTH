@@ -229,7 +229,7 @@ export function checkProject(x: unknown): Project {
     groove: num(m.groove, d.mixer.groove), synth: num(m.synth, d.mixer.synth), aux: num(m.aux, d.mixer.aux), master: num(m.master, d.mixer.master),
     mute: [0, 1, 2].map(i => Array.isArray(m.mute) && m.mute[i] === true) as [boolean, boolean, boolean],
   };
-  p.octave = int(o.octave, d.octave, 24, 84);
+  p.octave = int(o.octave, d.octave, 24, 60);
   return p;
 }
 
