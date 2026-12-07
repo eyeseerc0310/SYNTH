@@ -533,11 +533,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'syn.prev': case 'syn.next': cyclePreset(id === 'syn.next' ? 1 : -1); return;
       case 'syn.mono': p.synth.mono = !p.synth.mono; commit(); announce(p.synth.mono ? 'Mono' : 'Poly'); return;
       case 'syn.lock': p.lock = !p.lock; commit(); announce(p.lock ? `Scale lock: ${NOTE_NAMES[p.root]} ${p.scale}` : 'Scale lock off'); return;
-      case 'syn.octdn': case 'syn.octup': p.octave = clamp(p.octave + (id === 'syn.octup' ? 12 : -12), 24, 84); commit(); flash(id); announce(`Octave ${p.octave / 12 - 1}`); return;
+      case 'syn.octdn': case 'syn.octup': p.octave = clamp(p.octave + (id === 'syn.octup' ? 12 : -12), 24, 60); commit(); flash(id); announce(`Octave ${p.octave / 12 - 1}`); return;
       case 'cl.mug': desk.react('sip'); announce('A sip of coffee'); return;
-      case 'cl.notebook': openPanel('desk'); announce('Your projects are in the panel'); return;
       case 'cl.sticky': tipI = (tipI + 1) % TIPS.length; announce(TIP_SAYS[tipI]); return;
-      case 'cl.phones': s.muted = !s.muted; studio.setVolume(s.volume / 100, s.muted); save(); mini.refresh(); announce(s.muted ? 'Muted' : 'Sound on'); return;
       case 'cl.phone': s.metronome = !s.metronome; studio.metronome = s.metronome; save(); notify(['METRO', s.metronome ? 'ON' : 'OFF']); announce(`Metronome ${s.metronome ? 'on' : 'off'}`); return;
       case 'cl.light': s.lampOn = !s.lampOn; save(); bake(); announce(s.lampOn ? 'Light on' : 'Light off'); return;
       case 'zm.gb': case 'zm.syn': case 'zm.board': case 'zm.mx': { const to = id.slice(3) as ViewId; zoom(view === to ? 'desk' : to); return; }
@@ -861,7 +859,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       if (at !== null) { commit(); refreshAria(); }
       return;
     }
-    if (view === 'syn' && (k === 'z' || k === 'x')) { e.preventDefault(); e.stopImmediatePropagation(); p.octave = clamp(p.octave + (k === 'x' ? 12 : -12), 24, 84); save(); announce(`Octave ${p.octave / 12 - 1}`); return; }
+    if (view === 'syn' && (k === 'z' || k === 'x')) { e.preventDefault(); e.stopImmediatePropagation(); p.octave = clamp(p.octave + (k === 'x' ? 12 : -12), 24, 60); save(); announce(`Octave ${p.octave / 12 - 1}`); return; }
     if (e.key === 'Escape' && view !== 'desk' && !$('panel').contains(document.activeElement)) { zoom('desk'); }
   }, true);
   window.addEventListener('keyup', e => {
@@ -988,10 +986,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const page = sections([{ value: 'groove', text: 'Beats' }, { value: 'synth', text: 'Synth' }, { value: 'board', text: 'Pedals' }, { value: 'desk', text: 'Desk' }], controlsEl);
   controlsEl.before(page.bar);
   controlsEl.append(page.panes.groove, rule(), page.panes.synth, rule(), page.panes.board, rule(), page.panes.desk);
-  const openPanel = (sec: 'groove' | 'synth' | 'board' | 'desk') => {
-    if (shell.mode === 'sheet') shell.setSheet('full'); else shell.setSide(true);
-    setTimeout(() => (page.bar.children[['groove', 'synth', 'board', 'desk'].indexOf(sec)] as HTMLButtonElement).click(), 50);
-  };
   const actions = (parent: HTMLElement, list: [string, string, () => void][]) => {
     const row = document.createElement('div');
     row.className = 'o-actions';

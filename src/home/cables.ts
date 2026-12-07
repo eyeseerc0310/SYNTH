@@ -10,7 +10,7 @@ export class Rope {
   pts: { x: number; y: number; px: number; py: number }[] = [];
   /** How much longer than the straight line it is (the slack). */
   slack: number;
-  constructor(a: P, b: P, slack = 1.04) {
+  constructor(a: P, b: P, slack = 1.02) {
     this.slack = slack;
     for (let i = 0; i < N; i++) {
       const u = i / (N - 1);
@@ -23,7 +23,7 @@ export class Rope {
   step(dt: number, a: P, b: P, kick = 0, calm = false): void {
     const pts = this.pts;
     const d = Math.hypot(b.x - a.x, b.y - a.y);
-    const seg = (Math.max(12, d) * this.slack + 10) / (N - 1);
+    const seg = (Math.max(12, d) * this.slack + 6) / (N - 1);
     const g = 900 * dt * dt;
     const damp = calm ? 0.8 : 0.94;
     for (let i = 1; i < N - 1; i++) {

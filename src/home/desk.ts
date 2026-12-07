@@ -20,7 +20,7 @@ import type { Light } from './palettes';
 import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './model';
 import {
   WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
-  MUG, NOTEBOOK, STICKY, PHONES, PENCILS, LIGHT, LAVA, CASSETTE, PHONE, VINYL, SNACKS, ZOOMS,
+  MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, VINYL, SNACKS, ZOOMS,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -224,9 +224,10 @@ export class Desk {
 
   private paintClutter(): void {
     // the plant's pot (its leaves move: drawn each frame)
-    this.castDisc(36 + 3, 160 + 4, 12);
-    this.disc(36, 160, 12, (dx, dy, d) => d > 0.85 ? [150, 78, 52] : dx + dy < -6 ? [214, 122, 82] : [188, 102, 66]);
-    this.disc(36, 160, 9, [70, 50, 36]);
+    const px = PLANT.x + 22, py = PLANT.y + 38;
+    this.castDisc(px + 3, py + 4, 12);
+    this.disc(px, py, 12, (dx, dy, d) => d > 0.85 ? [150, 78, 52] : dx + dy < -6 ? [214, 122, 82] : [188, 102, 66]);
+    this.disc(px, py, 9, [70, 50, 36]);
     // a record and its sleeve
     const v = VINYL;
     this.castShadow({ x: v.x, y: v.y + 22, w: 44, h: 22 }, 2, 3, 0.4);
@@ -235,15 +236,6 @@ export class Desk {
     this.rect(v.x + 4, v.y + 30, 14, 2, [236, 200, 90]);
     this.castDisc(v.x + 26, v.y + 20, 20, 0.45);
     this.disc(v.x + 24, v.y + 18, 20, (_x, _y, d) => d < 0.32 ? (d < 0.06 ? [20, 20, 22] : [200, 70, 60]) : (Math.round(d * 14) % 2 ? [26, 26, 30] : [36, 36, 40]));
-    // the notebook: a dark red cover, its spiral, a band
-    const n = NOTEBOOK;
-    this.castShadow(n, 2, 3, 0.45);
-    this.rect(n.x, n.y, n.w, n.h, [122, 44, 44]);
-    this.rect(n.x + 1, n.y + 1, n.w - 2, 1, [150, 64, 60]);
-    for (let y = n.y + 3; y < n.y + n.h - 2; y += 4) this.rect(n.x - 2, y, 5, 2, METAL);
-    this.rect(n.x + n.w - 12, n.y, 3, n.h, [30, 26, 26]);
-    this.rect(n.x + 14, n.y + 10, 40, 12, [232, 222, 200]);
-    this.label(n.x + 16, n.y + 14, 'SONGS', INK_DARK);
     // the pad of sticky notes: the sheets under the top one showing at its edge (its words are drawn each frame)
     const st = STICKY;
     this.castShadow(st, 2, 3, 0.4);
@@ -252,26 +244,13 @@ export class Desk {
     this.rect(st.x, st.y, st.w, st.h, [246, 222, 104]);
     this.rect(st.x, st.y, st.w, 4, [232, 204, 84]);
     this.rect(st.x, st.y + 4, st.w, 1, [252, 232, 130]);
-    // the headphones: two cups and the band
-    const h = PHONES;
-    for (const cx of [h.x + 14, h.x + h.w - 14]) {
-      this.castDisc(cx + 3, h.y + 36, 14, 0.5);
-      this.disc(cx, h.y + 32, 14, (dx, dy, d) => d > 0.86 ? [24, 24, 26] : d > 0.55 ? [46, 46, 50] : dx + dy < -4 ? [80, 80, 86] : [60, 60, 66]);
-    }
-    for (let i = 0; i <= 40; i++) {
-      const u = i / 40, x = h.x + 14 + (h.w - 28) * u, y = h.y + 22 - Math.sin(Math.PI * u) * 18;
-      for (let k = 0; k < 4; k++) this.put(x, y + k, k === 0 ? [90, 90, 96] : [34, 34, 38]);
-    }
-    // the pencil cup
-    this.castDisc(PENCILS.x + 13, PENCILS.y + 15, 11, 0.5);
-    this.disc(PENCILS.x + 11, PENCILS.y + 13, 11, (_x, _y, d) => d > 0.8 ? [60, 90, 110] : [40, 64, 80]);
-    const pens: RGB[] = [[230, 196, 70], [214, 64, 58], [70, 130, 220], [240, 240, 240], [80, 180, 90]];
-    pens.forEach((c, i) => { const a = i * 1.3; this.disc(PENCILS.x + 11 + Math.cos(a) * 5, PENCILS.y + 13 + Math.sin(a) * 5, 2, c); });
     // the mug's body (the coffee moves)
-    this.castDisc(MUG.x + 13, MUG.y + 15, 11, 0.55);
-    this.rect(MUG.x + 18, MUG.y + 9, 6, 8, [214, 206, 192]);
-    this.rect(MUG.x + 19, MUG.y + 11, 3, 4, dk(WOOD, 0.9));
-    this.disc(MUG.x + 10, MUG.y + 13, 10.5, (dx, dy, d) => d > 0.86 ? (dx + dy < 0 ? [250, 246, 236] : [196, 188, 176]) : [64, 40, 26]);
+    const mx = MUG.x + 16, my = MUG.y + 19;
+    this.castDisc(mx + 3, my + 2, 16.5, 0.55);
+    this.rect(mx + 12, my - 7, 9, 13, [214, 206, 192]);
+    this.rect(mx + 12, my - 6, 9, 1, [236, 230, 218]);
+    this.rect(mx + 14, my - 4, 4, 7, dk(WOOD, 0.9));
+    this.disc(mx, my, 15.5, (dx, dy, d) => d > 0.88 ? (dx + dy < 0 ? [250, 246, 236] : [196, 188, 176]) : d > 0.8 ? [44, 28, 18] : [64, 40, 26]);
     // the lava lamp: its base, the glass (the wax is drawn each frame), its cap
     const l = LAVA;
     this.castShadow({ x: l.x + 2, y: l.y + 10, w: l.w - 4, h: l.h - 10 }, 3, 3, 0.45);
@@ -404,14 +383,17 @@ export class Desk {
     }
     this.label(s.x + 103, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
     this.label(s.x + 126, s.y + 3, 'SCALE', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 157, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 148, s.y + 14, '-', INK);
-    this.label(s.x + 162, s.y + 14, '+', INK);
-    this.label(s.x + 180, s.y + 13, 'HB', [200, 90, 60]);
-    this.label(s.x + 176, s.y + 20, 'SYN', dk(SYN_BODY, 0.5));
+    // (the octave buttons and the name sit at the right end)
+    const r = s.x + s.w;
+    this.label(r - 45, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
+    this.label(r - 54, s.y + 14, '-', INK);
+    this.label(r - 40, s.y + 14, '+', INK);
+    this.label(r - 22, s.y + 13, 'HB', [200, 90, 60]);
+    this.label(r - 26, s.y + 20, 'SYN', dk(SYN_BODY, 0.5));
     // the keys' bed
     const k = SYNL.keys;
-    this.rect(k.x - 3, k.y - 3, 15 * k.white + 6, k.h + 5, [36, 30, 26]);
+    const whites = Array.from({ length: k.count }, (_, n) => n).filter(n => !isBlack(n)).length;
+    this.rect(k.x - 3, k.y - 3, whites * k.white + 6, k.h + 5, [36, 30, 26]);
     let wi = 0;
     for (let n = 0; n < k.count; n++) {
       if (isBlack(n)) continue;
@@ -489,7 +471,7 @@ export class Desk {
   react(kind: 'kick' | 'bass' | 'sip', v = 1): void {
     if (kind === 'kick') { this.ripple.push(0); if (this.ripple.length > 4) this.ripple.shift(); }
     else if (kind === 'bass') this.plantV -= 1.4 * v;
-    else if (kind === 'sip') { this.sip = 1; for (let i = 0; i < 6; i++) this.steam.push({ x: MUG.x + 6 + Math.random() * 8, y: MUG.y + 6 + Math.random() * 6, age: -i * 0.15 }); }
+    else if (kind === 'sip') { this.sip = 1; for (let i = 0; i < 6; i++) this.steam.push({ x: MUG.x + 10 + Math.random() * 12, y: MUG.y + 10 + Math.random() * 8, age: -i * 0.15 }); }
   }
 
   /** Light a pixel by the room's light at that spot. */
@@ -752,20 +734,20 @@ export class Desk {
   private clutter(v: View): void {
     const dt = v.dt, t = v.t;
     // the mug: rings on the kick, the coffee rocking after a sip
-    const mx = MUG.x + 10, my = MUG.y + 13;
+    const mx = MUG.x + 16, my = MUG.y + 19;
     this.ripple = this.ripple.map(a => a + dt).filter(a => a < 0.9);
     this.sip = Math.max(0, this.sip - dt * 0.8);
     for (const a of this.ripple) {
-      const r = 1 + a * 9;
+      const r = 1 + a * 13;
       for (let k = 0; k < 28; k++) {
         const ang = (k / 28) * Math.PI * 2;
         const x = mx + Math.cos(ang) * r, y = my + Math.sin(ang) * r;
-        if (Math.hypot(x - mx, y - my) < 8.5 && (1 - a) > BAYER[(k * 5) & 15]) this.lp(x, y, [120, 84, 60]);
+        if (Math.hypot(x - mx, y - my) < 12.5 && (1 - a) > BAYER[(k * 5) & 15]) this.lp(x, y, [120, 84, 60]);
       }
     }
-    if (this.sip > 0) this.ldisc(mx + Math.sin(t * 9) * this.sip * 2, my, 3, [96, 64, 44]);
+    if (this.sip > 0) this.ldisc(mx + Math.sin(t * 9) * this.sip * 3, my, 4.5, [96, 64, 44]);
     // steam
-    if (!v.calm && Math.random() < dt * 1.2) this.steam.push({ x: mx - 3 + Math.random() * 6, y: my - 2, age: 0 });
+    if (!v.calm && Math.random() < dt * 1.2) this.steam.push({ x: mx - 5 + Math.random() * 10, y: my - 3, age: 0 });
     this.steam = this.steam.filter(s => s.age < 1.6);
     for (const s of this.steam) {
       s.age += dt;
@@ -780,7 +762,7 @@ export class Desk {
       for (let k = 2; k < len; k++) {
         const u = k / len;
         const a = a0 + sway * u * (i % 2 ? 1 : -1) * 1.5;
-        const x = 36 + Math.cos(a) * k, y = 158 + Math.sin(a) * k * 0.8 - Math.sin(Math.PI * u) * 3;
+        const x = PLANT.x + 22 + Math.cos(a) * k, y = PLANT.y + 36 + Math.sin(a) * k * 0.8 - Math.sin(Math.PI * u) * 3;
         const w = Math.sin(Math.PI * u) * 3;
         for (let q = -w; q <= w; q++) this.lp(x - Math.sin(a) * q, y + Math.cos(a) * q * 0.8, q > w - 1 ? [60, 120, 60] : u > 0.8 ? [110, 180, 90] : [80, 150, 72]);
       }
@@ -820,11 +802,6 @@ export class Desk {
     // the sticky note's words
     const ty = STICKY.y + 5 + Math.round((STICKY.h - 5 - v.tip.length * 9) / 2);
     v.tip.forEach((line, i) => this.ltext(STICKY.x + STICKY.w / 2, ty + i * 9, line, [70, 60, 40], true));
-    // the headphones: the volume round the band, a cross when muted
-    const h = PHONES;
-    const n = Math.round(v.volume * 10);
-    for (let i = 0; i < 10; i++) this.ep(h.x + 26 + i * 3, h.y + 50, v.muted ? [80, 40, 40] : i < n ? [120, 220, 255] : [40, 50, 60]);
-    if (v.muted) for (let k = -3; k <= 3; k++) { this.ep(h.x + 42 + k, h.y + 40 + k, LED_RED); this.ep(h.x + 42 + k, h.y + 40 - k, LED_RED); }
     // the phone: its screen
     const ph = PHONE;
     const scr: RGB = v.phoneFlash > 0 ? lt([40, 60, 110], v.phoneFlash * 0.3) : [24, 34, 60];
