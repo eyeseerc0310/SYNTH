@@ -28,6 +28,7 @@
 import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
 import { CHOKES, chokeVoice, drumHit, dropVoice, kitDirt, liveDrumVoices, type DrumVoice } from './drums';
 import { Synth } from './synth';
+import { notBefore, soon } from './soon';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
 import { makeBank, type Bank } from '../forest/voices';
@@ -179,9 +180,10 @@ export class Studio {
     if (this.ctx) return;
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
     if (session) session.type = 'playback';
-    // (a little more buffer than the least the browser can do: wireless headphones add their own delay anyway, and with too little
-    // the sound can run dry for a moment over Bluetooth and crackle)
-    const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 'balanced' }));
+    // (20 ms of buffer, not the least the browser can do (10 ms, which is what 'balanced' gets too): with too little, a busy
+    // moment on a slower computer or over Bluetooth runs the sound dry and it pops. The beat is set 200 ms ahead; what's
+    // played live starts a buffer and 8 ms ahead (soon.ts), so a bigger buffer would make the pads and keys feel late)
+    const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 0.02 }));
     this.worklets = await loadWorklets(ctx);
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     this.bank = makeBank(ctx);
@@ -405,6 +407,7 @@ export class Studio {
   /** A drum hit on track `tr`, at `t`. */
   private hit(tr: number, t: number, vel: number): void {
     const ctx = this.ctx!;
+    t = notBefore(ctx, t);   // (a step caught up on after a stall, or a pad: never set for a moment already being played)
     const set = this.p.tracks[tr];
     // a drum that chokes (the kick, the boom, the hats, the toms: CHOKES) cuts its last hit off so it's
     // silent exactly as this one starts, on that hit's own choke gain; the rest ring on under the next
@@ -415,7 +418,7 @@ export class Studio {
     const h = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set);
     const prev = this.lastHit[tr];
     if (!prev || t >= prev.start) this.lastHit[tr] = h;
-    if (t > ctx.currentTime + 0.01) {
+    if (t > soon(ctx)) {
       if (this.queuedHits.length > 48) this.queuedHits = this.queuedHits.filter(q => q.start > ctx.currentTime);
       this.queuedHits.push(h);
     }
@@ -431,13 +434,12 @@ export class Studio {
   /** Hit a pad now (drum tracks 0–15). Recording: it's written to the nearest step. Returns that step, if written. */
   pad(tr: number, vel = 0.85): number | null {
     if (!this.ctx) return null;
-    const t = this.ctx.currentTime + 0.005;
-    this.hit(tr, t, vel);
+    this.hit(tr, soon(this.ctx), vel);
     return this.recordAt(tr, vel);
   }
   /** Hear a drum now (nothing written). */
   preview(tr: number, vel = 0.8): void {
-    if (this.ctx) this.hit(tr, this.ctx.currentTime + 0.01, vel);
+    if (this.ctx) this.hit(tr, soon(this.ctx), vel);
   }
   /** Where something played now lands on the grid (recording only): the step, written in. */
   private recordAt(tr: number, vel: number, note = 0): number | null {
@@ -470,14 +472,14 @@ export class Studio {
       if (!this.arpHeld.includes(n)) this.arpHeld.push(n);
       return null;
     }
-    this.synth.noteOn(n, this.ctx.currentTime + 0.005, vel);
+    this.synth.noteOn(n, soon(this.ctx), vel);
     this.events.push({ t: this.ctx.currentTime, k: 'note', n, vel, dur: 0.3 });
     return this.recordAt(DRUMS + this.page, vel, n);
   }
   keyOff(n: number): void {
     if (!this.ctx || this.latched.has(n)) return;   // (HOLD keeps it)
     this.arpHeld = this.arpHeld.filter(x => x !== n);
-    this.synth.noteOff(n, this.ctx.currentTime + 0.005);
+    this.synth.noteOff(n, soon(this.ctx));
   }
   allOff(): void { this.arpHeld = []; this.latched.clear(); this.synth?.allOff(); }
 
@@ -486,7 +488,7 @@ export class Studio {
     const s = this.p.synth;
     // the arp switched on or off while HOLD holds notes: they move across (sounding ↔ arpeggiated)
     if (s.arp !== this.arpMode) {
-      const was = this.arpMode, now = this.ctx!.currentTime + 0.01;
+      const was = this.arpMode, now = soon(this.ctx!);
       this.arpMode = s.arp;
       if (this.latched.size && (was === 'off') !== (s.arp === 'off')) {
         for (const n of this.latched) {
@@ -531,7 +533,7 @@ export class Studio {
     this.allOff();   // (the synth too: the notes HOLD held, the arp's)
     // what the conductor had already queued, up to 200 ms ahead, doesn't sound after Stop
     if (this.ctx) {
-      const now = this.ctx.currentTime + 0.01;
+      const now = soon(this.ctx);
       for (const q of this.queuedHits) if (q.start > now) dropVoice(q, now);
       this.queuedHits = [];
       this.lastHit = this.lastHit.map(x => (x && x.start > now ? null : x));

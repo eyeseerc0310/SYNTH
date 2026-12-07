@@ -16,6 +16,7 @@
 // the held notes on the groovebox's own grid (see engine.ts).
 
 import type { SynthSet } from './model';
+import { notBefore, soon } from './soon';
 
 const MAX = 8;
 const hz = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
@@ -43,8 +44,6 @@ interface Voice {
 
 /** The release's fall: to 1/10 000 (−80 dB), then 8 ms down to exactly 0. */
 const FLOOR = 1e-4, LAND = 0.008;
-/** Notes never start on the audio clock's "now" (its first moment may already be playing): a hair after. */
-const AHEAD = 0.005;
 
 export class Synth {
   readonly out: GainNode;
@@ -110,7 +109,7 @@ export class Synth {
   /** A note starts at `t` on the audio clock (a little ahead of it). */
   noteOn(note: number, t: number, vel = 0.85): void {
     const s = this.s, ctx = this.ctx;
-    t = Math.max(t, ctx.currentTime + AHEAD);
+    t = notBefore(ctx, t);   // (never sooner than the browser's next buffer: see soon.ts)
     const glideFrom = this.lastNote;
     if (s.mono) {
       // the voice sounding at t, if any
@@ -196,7 +195,7 @@ export class Synth {
 
   /** A note lets go (at time t). */
   noteOff(note: number, t: number): void {
-    t = Math.max(t, this.ctx.currentTime + AHEAD);
+    t = notBefore(this.ctx, t);
     for (const v of this.voices) {
       if (v.done || v.note !== note || v.off !== Infinity || v.on > t) continue;
       this.release(v, t);
@@ -251,7 +250,7 @@ export class Synth {
 
   /** Everything off now (stop, panic). */
   allOff(): void {
-    const t = this.ctx.currentTime + AHEAD;
+    const t = soon(this.ctx);
     for (const v of this.voices) if (!v.done && v.off === Infinity && v.on <= t) this.release(v, t);
     this.held.clear();
   }
