@@ -42,17 +42,6 @@ export type HomeEvent =
 
 const VEL = [0, 0.45, 0.72, 1];
 // ---------- the mix: headroom on each bus, then the master ----------
-/** Keep the output from ever being true silence: a steady noise at about −84 dB (far below hearing, at any volume), straight
- * to the speakers. Wireless headphones (and the phone or computer sending to them) switch off after a moment of digital
- * silence and pop as they switch back on with the next sound, which between drum hits is all the time. */
-function keepAwake(ctx: BaseAudioContext): void {
-  const n = ctx.sampleRate * 2, b = ctx.createBuffer(2, n, ctx.sampleRate);
-  for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() + Math.random() - 1) * 1.5e-4; }
-  const src = ctx.createBufferSource();
-  src.buffer = b; src.loop = true;
-  src.connect(ctx.destination);
-  src.start();
-}
 /** The drums' bus and the synth's (peaks around −6 dB with everything playing). */
 const DRUM_BUS = 0.5, SYNTH_BUS = 0.6;
 /** What goes into the master's clipper (after the compressor): the level heard. */
@@ -205,7 +194,6 @@ export class Studio {
     spk.connect(dc).connect(comp).connect(g(MASTER_TRIM / 4)).connect(clip).connect(this.post);
     this.side.connect(dc);
     this.post.connect(this.volume).connect(ctx.destination);
-    keepAwake(ctx);
     this.tapeBus = g(1);
     this.tapeBus.connect(this.volume);
     this.analyser = ctx.createAnalyser();

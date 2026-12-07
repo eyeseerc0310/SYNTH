@@ -46,13 +46,17 @@ export const STRIP_BTNS: [string, string, string, number][] = [
   ['wl.reset', 'RESET', 'Reset: a fresh project (press twice; Undo brings it back)', 21],
   ['wl.wav', 'WAV', 'Save a WAV: the tape’s four tracks, or a few bars of the speakers', 18], ['wl.midi', 'MIDI', 'Play the synth from a MIDI keyboard', 19],
 ];
+/** How far the groovebox's frame reaches up past its top row (its jacks sit there, their names above them). */
+export const GB_TOP = 10;
+/** The groovebox's body as drawn: GB, its frame reaching up GB_TOP. */
+export const GB_FRAME: Device = { ...GB, y: GB.y - GB_TOP, h: GB.h + GB_TOP };
 export const DEVICES = [GB, SYN, BOARD, MX, SPK_L, SPK_R];
 
 /** The boxes the camera zooms to. */
 export const VIEWS: Record<string, Box> = {
   desk: { x: 0, y: 0, w: WW, h: WH },
   gb: { x: GB.x - 6, y: GB.y - 20, w: GB.w + 14, h: GB.h + 26 },
-  syn: { x: SYN.x - 6, y: SYN.y - 20, w: SYN.w + 14, h: SYN.h + 26 },
+  syn: { x: SYN.x - 6, y: SYN.y - 15, w: SYN.w + 14, h: SYN.h + 21 },
   board: { x: BOARD.x - 6, y: BOARD.y - 10, w: BOARD.w + 14, h: BOARD.h + 16 },
   mx: { x: MX.x - 8, y: MX.y - 10, w: MX.w + 16, h: MX.h + 16 },
   spk: { x: 0, y: 10, w: 112, h: 120 },
@@ -60,7 +64,7 @@ export const VIEWS: Record<string, Box> = {
 };
 /** Each device's zoom button (its middle), on its top right corner: in to it, and back out. */
 export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: number; y: number }[] = [
-  { view: 'gb', name: 'groovebox', x: GB.x + GB.w - 1, y: GB.y - 3 },
+  { view: 'gb', name: 'groovebox', x: GB.x + GB.w - 1, y: GB.y - GB_TOP - 3 },
   { view: 'syn', name: 'synth', x: SYN.x + SYN.w + 1, y: SYN.y - 8 },
   { view: 'board', name: 'pedals', x: BOARD.x + BOARD.w, y: BOARD.y - 2 },
   { view: 'mx', name: 'mixer', x: MX.x + MX.w - 1, y: MX.y - 2 },
@@ -93,9 +97,7 @@ export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'CLEAR', 'COPY', 'PASTE', 
 /** The groovebox's buttons (on the right, names printed on them): where each row is. */
 export const GBB = { x: 96, w: 90, play: 56, mode: 69, pat: 88, edit: 107, f1: 120, f2: 131 };
 
-/** The panels along the groovebox's and the synth's backs that hold their jacks (each jack's name printed above it, clear of the cables hanging from it). */
-export const GB_REAR: Box = { x: GB.x + 8, y: GB.y - 15, w: 170, h: 16 };
-export const SYN_REAR: Box = { x: SYN.x + 12, y: SYN.y - 15, w: 58, h: 16 };
+/** The jacks: the groovebox's along the top of its frame, the synth's at the left of its top row; each jack's name printed above it (clear of the cable hanging from it). */
 /** The groovebox's jacks: id, the name printed under it, what it's called (read out, and the tooltip's start). */
 export const GB_JACKS: [string, string, string][] = [
   ['gb.o0', 'KICK', 'KICK out: Kick, Boom (patched, they leave MAIN)'],
@@ -104,10 +106,13 @@ export const GB_JACKS: [string, string, string][] = [
   ['gb.o3', 'PERC', 'PERC out: Low, Mid and High tom, Conga, Cowbell, Clave (patched, they leave MAIN)'],
   ['gb.main', 'MAIN', 'Groovebox main out'], ['gb.seq', 'SEQ', 'Groovebox SEQ out (its synth track, to the synth)'],
 ];
-/** Where along the panel each jack's middle is (the four group outs together, a gap, MAIN and SEQ). */
-export const GB_JACK_X = [14, 36, 58, 80, 126, 152];
+/** Where along the groovebox each jack's middle is (the four group outs together, a gap, MAIN and SEQ), and how far down. */
+export const GB_JACK_X = [22, 44, 66, 88, 134, 160];
+export const GB_JACK_Y = 3;
 export const SYN_JACKS: [string, string, string, 'in' | 'out'][] = [['syn.seq', 'SEQ', 'Synth SEQ in (from the groovebox)', 'in'], ['syn.out', 'OUT', 'Synth out', 'out']];
-export const SYN_JACK_X = [14, 42];
+export const SYN_JACK_X = [18, 38];
+/** (the synth's jacks' names go under them: their cables go up, to the pedals and the mixer) */
+export const SYN_JACK_Y = 11;
 
 /** Where the groovebox's parts are. */
 export const GBL = {
@@ -123,7 +128,7 @@ export const SYN_KNOBS: [string, string, number?][][] = [
   [['lfoRate', 'LFO'], ['lfoDepth', 'DEPTH'], ['lfoTarget', 'TO', 3], ['arp', 'ARP', 4], ['arpRate', 'A.RATE', 4], ['arpOct', 'A.OCT', 3], ['scale', 'SCALE', 4]],
 ];
 export const SYNL = {
-  screen: { x: SYN.x + 8, y: SYN.y + 9, w: 66, h: 16 },
+  screen: { x: SYN.x + 52, y: SYN.y + 9, w: 66, h: 16 },
   keys: { x: SYN.x + 16, y: SYN.y + 118, white: 10, h: 44, count: 49 },   // four octaves, C to C
 };
 /** The keyboard's white keys (in semitones from its lowest C). */
@@ -135,13 +140,13 @@ export const pedalBox = (slot: number): Box => ({ x: BOARD.x + 10 + slot * 56, y
 
 export function controls(board: readonly PedalKind[]): Ctl[] {
   const out: Ctl[] = [];
-  // the groovebox: its jacks in a row on the panel along its back (the four group outs, MAIN, SEQ)
+  // the groovebox: its jacks in a row along the top (the four group outs, MAIN, SEQ)
   const g = GB;
-  GB_JACKS.forEach(([id, , label], i) => out.push(jack(id, 'gb', label, GB_REAR.x + GB_JACK_X[i], GB_REAR.y + 11, 'out')));
-  // the kit: arrows on the top right (left of MAIN, so its cable hangs clear of them)
-  out.push(button('gb.kitprev', 'gb', 'Previous drum kit', g.x + 122, g.y + 1, 13, 9));
-  out.push(button('gb.kitnext', 'gb', 'Next drum kit', g.x + 137, g.y + 1, 13, 9));
-  GB_KNOBS.forEach((k, i) => out.push(knob(`gb.${k}`, 'gb', GB_KNOB_LABEL[i], g.x + 104 + (i % 3) * 28, g.y + 18 + Math.floor(i / 3) * 22)));
+  GB_JACKS.forEach(([id, , label], i) => out.push(jack(id, 'gb', label, g.x + GB_JACK_X[i], g.y + GB_JACK_Y, 'out')));
+  // the kit: up and down, one over the other, right of the knobs (its name under them, clear of the SEQ cable)
+  out.push(button('gb.kitprev', 'gb', 'Previous drum kit', g.x + 171, g.y + 26, 13, 9));
+  out.push(button('gb.kitnext', 'gb', 'Next drum kit', g.x + 171, g.y + 37, 13, 9));
+  GB_KNOBS.forEach((k, i) => out.push(knob(`gb.${k}`, 'gb', GB_KNOB_LABEL[i], g.x + 101 + (i % 3) * 26, g.y + 18 + Math.floor(i / 3) * 22)));
   const { pads, steps } = GBL;
   for (let i = 0; i < 16; i++) {
     const r = Math.floor(i / 4), c = i % 4;
@@ -158,13 +163,14 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 23, g.y + (i < 4 ? GBB.f1 : GBB.f2), 21, 9)));
   // the synth
   const s = SYN;
-  SYN_JACKS.forEach(([id, , label, dir], i) => out.push(jack(id, 'syn', label, SYN_REAR.x + SYN_JACK_X[i], SYN_REAR.y + 11, dir)));
-  out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
-  out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
-  out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
-  out.push(button('syn.lock', 'syn', 'LOCK: the keys keep to the key and scale', s.x + 116, s.y + 12, 20, 9));
-  out.push(button('syn.hold', 'syn', 'HOLD: a key you press stays down (press it again to let go); with ARP, the held keys keep playing', s.x + 164, s.y + 12, 20, 9));
-  out.push(button('syn.arpbtn', 'syn', 'ARP: the held keys play one after another', s.x + 140, s.y + 12, 20, 9));
+  // its jacks at the left of the top row; then the screen, the preset buttons, MONO, LOCK, ARP, HOLD
+  SYN_JACKS.forEach(([id, , label, dir], i) => out.push(jack(id, 'syn', label, s.x + SYN_JACK_X[i], s.y + SYN_JACK_Y, dir)));
+  out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 122, s.y + 9, 9, 8));
+  out.push(button('syn.next', 'syn', 'Next preset', s.x + 122, s.y + 18, 9, 8));
+  out.push(button('syn.mono', 'syn', 'MONO', s.x + 138, s.y + 12, 18, 9));
+  out.push(button('syn.lock', 'syn', 'LOCK: the keys keep to the key and scale', s.x + 160, s.y + 12, 20, 9));
+  out.push(button('syn.hold', 'syn', 'HOLD: a key you press stays down (press it again to let go); with ARP, the held keys keep playing', s.x + 208, s.y + 12, 20, 9));
+  out.push(button('syn.arpbtn', 'syn', 'ARP: the held keys play one after another', s.x + 184, s.y + 12, 20, 9));
   out.push(button('syn.octdn', 'syn', 'Octave down', s.x + s.w - 58, s.y + 12, 12, 9));
   out.push(button('syn.octup', 'syn', 'Octave up', s.x + s.w - 44, s.y + 12, 12, 9));
   SYN_KNOBS.forEach((row, r) => row.forEach(([id, label, n], c) => out.push(knob(`syn.${id}`, 'syn', label, s.x + 22 + Math.round((c * (s.w - 44)) / 6), s.y + 36 + r * 20, n))));
