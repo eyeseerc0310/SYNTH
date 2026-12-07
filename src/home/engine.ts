@@ -123,6 +123,19 @@ export class Studio {
   page = 0;
   /** The arpeggiator's held notes, and where it is in them. */
   private arpHeld: number[] = [];
+  /** HOLD: a key pressed stays down (pressed again, it lets go); and the notes it's holding. */
+  hold = false;
+  private latched = new Set<number>();
+  private arpMode = 'off';
+  isLatched(n: number): boolean { return this.latched.has(n); }
+  /** HOLD on or off (off lets go of every note it was holding). */
+  setHold(on: boolean): void {
+    this.hold = on;
+    if (on) return;
+    const ns = [...this.latched];
+    this.latched.clear();
+    for (const n of ns) this.keyOff(n);
+  }
   private arpI = 0;
   private arpLast = -1;
 
@@ -416,6 +429,11 @@ export class Studio {
   /** A key on the synth goes down (or the arpeggiator takes it). */
   keyOn(n: number, vel = 0.85): number | null {
     if (!this.ctx) return null;
+    if (this.hold) {
+      // (held already: this press lets it go)
+      if (this.latched.has(n)) { this.latched.delete(n); this.keyOff(n); return null; }
+      this.latched.add(n);
+    }
     if (this.p.synth.arp !== 'off') {
       if (!this.arpHeld.includes(n)) this.arpHeld.push(n);
       return null;
@@ -425,15 +443,26 @@ export class Studio {
     return this.recordAt(DRUMS + this.page, vel, n);
   }
   keyOff(n: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || this.latched.has(n)) return;   // (HOLD keeps it)
     this.arpHeld = this.arpHeld.filter(x => x !== n);
     this.synth.noteOff(n, this.ctx.currentTime + 0.005);
   }
-  allOff(): void { this.arpHeld = []; this.synth?.allOff(); }
+  allOff(): void { this.arpHeld = []; this.latched.clear(); this.synth?.allOff(); }
 
   /** The arpeggiator: the held notes, in turn, on the grid. */
   private arpTick(t0: number, sd: number): void {
     const s = this.p.synth;
+    // the arp switched on or off while HOLD holds notes: they move across (sounding ↔ arpeggiated)
+    if (s.arp !== this.arpMode) {
+      const was = this.arpMode, now = this.ctx!.currentTime + 0.01;
+      this.arpMode = s.arp;
+      if (this.latched.size && (was === 'off') !== (s.arp === 'off')) {
+        for (const n of this.latched) {
+          if (s.arp === 'off') { this.arpHeld = this.arpHeld.filter(x => x !== n); this.synth.noteOn(n, now, 0.8); }
+          else { this.synth.noteOff(n, now); if (!this.arpHeld.includes(n)) this.arpHeld.push(n); }
+        }
+      }
+    }
     if (s.arp === 'off' || !this.arpHeld.length) { this.arpI = 0; return; }
     const odd = this.step % 2 === 1;
     const offs = s.arpRate === 0 ? (odd ? [] : [0]) : s.arpRate === 1 ? [0] : s.arpRate === 2 ? (odd ? [1 / 3] : [0, 2 / 3]) : [0, 0.5];
@@ -467,7 +496,7 @@ export class Studio {
     this.recording = false;
     this.queued = null;
     this.skip.clear();
-    this.synth?.allOff();
+    this.allOff();   // (the synth too: the notes HOLD held, the arp's)
   }
   /** Switch pattern: at once when stopped, at the next bar line while playing. */
   choose(i: number): void {
