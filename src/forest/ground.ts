@@ -1,13 +1,14 @@
 // ground.ts — the forest floor itself, seen from straight above: soil, moss,
 // big fallen leaves, twigs, stones, roots and puddles that hold the sky, with
-// sunlight dappled through the canopy, swaying gently.
+// sunlight dappled through the canopy.
 //
 // It's worked out once for each size: every pixel gets a material and a
 // shade (and how soon moss reaches it). Each frame the pixels are coloured
 // from the palette's short ramps, with the dappled light added and an
 // ordered dither between ramp steps, so the colours glide with the palette
-// and the light moves, but nothing is drawn twice. Moss spreads as the
-// forest grows: a pixel turns to moss once the growth passes its own mark.
+// but nothing is drawn twice. The dappled light holds still, so the floor
+// does too. Moss spreads as the forest grows: a pixel turns to moss once the
+// growth passes its own mark.
 
 import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { mix } from '../shared/colour';
@@ -85,6 +86,7 @@ export class Ground {
   mossAt = new Uint8Array(0);   // a pixel becomes moss once the growth passes this (0–255)
   roots: Root[] = [];
   puddles: Puddle[] = [];
+  private wetD = new Uint16Array(0);   // how far each pixel is from the water (in thirds of a pixel)
   /** Where the big stones are (things keep off them). */
   stones: { x: number; y: number; r: number }[] = [];
 
@@ -111,57 +113,149 @@ export class Ground {
       this.shade[i] = Math.min(255, Math.max(0, s * 255));
       this.mossAt[i] = 255;
     };
-    // puddles: one or two, lying in a hollow and holding the sky. Each is a
-    // few overlapping lobes run together (so it has bays and points, not a
-    // round edge), with a rim of wet mud, a shallow band where the mud shows
+    // puddles, lying in hollows and holding the sky, spread the way rain
+    // pools on a forest floor: a body of a few lobes run together, with arms
+    // reaching out along the ruts (one long, some forking) and narrowing to a
+    // point. One or two lie out in the open and a few more run in from the
+    // edges. Each has a rim of wet mud, a shallow band where the mud shows
     // through, the sky deepening toward the middle, a sunlit streak across it
     // and the canopy's dark reflection in patches
     this.puddles = [];
-    const np = W * H > 50000 ? 2 : 1;
-    for (let k = 0; k < np; k++) {
-      let cx = 0, cy = 0;
-      for (let tries = 0; tries < 12; tries++) {   // (well apart from the other)
-        cx = W * (0.18 + 0.64 * r()); cy = H * (0.2 + 0.6 * r());
-        if (this.puddles.every(q => Math.hypot((cx - q.x) / (q.rx + 30), (cy - q.y) / (q.ry + 22)) > 1)) break;
+    const ra = rng(seed * 7 + 3);   // (their arms and the ones at the edges: the rest of the floor stays as it was)
+    const F = new Float32Array(n);
+    let bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;   // the box this puddle's field covers
+    // add a soft lobe (rotated by ca, sa) of weight w to the field
+    const splat = (lx: number, ly: number, rx: number, ry: number, ca: number, sa: number, w: number) => {
+      const R = Math.max(rx, ry) * 2.3;
+      const x0 = Math.max(0, Math.floor(lx - R)), x1 = Math.min(W - 1, Math.ceil(lx + R));
+      const y0 = Math.max(0, Math.floor(ly - R)), y1 = Math.min(H - 1, Math.ceil(ly + R));
+      if (x0 > x1 || y0 > y1) return;
+      bx0 = Math.min(bx0, x0); by0 = Math.min(by0, y0); bx1 = Math.max(bx1, x1); by1 = Math.max(by1, y1);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const dx0 = x + 0.5 - lx, dy0 = y + 0.5 - ly, dx = (dx0 * ca + dy0 * sa) / rx, dy = (-dx0 * sa + dy0 * ca) / ry;
+        F[y * W + x] += w * Math.exp(-(dx * dx + dy * dy) * 1.9);
       }
-      const rx0 = 15 + r() * 8, ry0 = 9 + r() * 5, tilt = (r() - 0.5) * 0.8;
-      const lobes: { x: number; y: number; rx: number; ry: number }[] = [{ x: cx, y: cy, rx: rx0, ry: ry0 }];
-      for (let j = 0, nl = 3 + Math.floor(r() * 3), a0 = r() * TAU; j < nl; j++) {
-        const a = a0 + (j / nl) * TAU + (r() - 0.5) * 0.9, d = 0.6 + r() * 0.35;
-        lobes.push({ x: cx + Math.cos(a) * rx0 * d, y: cy + Math.sin(a) * ry0 * d, rx: rx0 * (0.4 + r() * 0.3), ry: ry0 * (0.45 + r() * 0.35) });
-      }
-      let ex = 0, ey = 0;
-      for (const l of lobes) { ex = Math.max(ex, Math.abs(l.x - cx) + l.rx); ey = Math.max(ey, Math.abs(l.y - cy) + l.ry); }
-      this.puddles.push({ x: cx, y: cy, rx: ex, ry: ey });
-      const ca = Math.cos(tilt), sa = Math.sin(tilt);
-      const field = (x: number, y: number) => {
-        let F = 0;
-        for (const l of lobes) {
-          const dx0 = x - l.x, dy0 = y - l.y, dx = (dx0 * ca + dy0 * sa) / l.rx, dy = (-dx0 * sa + dy0 * ca) / l.ry;
-          F += Math.exp(-(dx * dx + dy * dy) * 1.9);
+    };
+    // an arm: a run of small lobes along a wandering line, its water about
+    // `h` deep, narrowing from r0 to a point (and now and then a finger off it)
+    const arm = (x: number, y: number, a: number, len: number, r0: number, h: number, fork: boolean) => {
+      const s = 1.2, steps = Math.max(2, Math.ceil(len / s));
+      let bend = (ra() - 0.5) * 0.06;   // (it curves one way, then the other)
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps, rr = 1.5 + (r0 - 1.5) * Math.pow(1 - u, 0.75), hh = h * (1 - 0.25 * u);
+        splat(x, y, rr, rr, 1, 0, (hh * s) / (rr * 1.286));
+        if (fork && r0 > 3 && u > 0.25 && u < 0.7 && ra() < 0.035) {
+          arm(x, y, a + (ra() < 0.5 ? -1 : 1) * (0.6 + ra() * 0.7), len * (1 - u) * (0.35 + ra() * 0.3), rr * 0.8, hh * 0.95, false);
         }
-        return F + (fbm(x / 8, y / 8, 21 + k, 3) - 0.5) * 0.24 + (fbm(x / 3, y / 3, 31 + k, 2) - 0.5) * 0.06;
-      };
-      for (let y = Math.floor(cy - ey - 4); y <= cy + ey + 4; y++) for (let x = Math.floor(cx - ex - 4); x <= cx + ex + 4; x++) {
-        if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        const F = field(x + 0.5, y + 0.5), i = y * W + x;
-        if (F >= 0.5) {
-          const depth = Math.min(1, (F - 0.5) * 2.2);
+        bend = (bend + (ra() - 0.5) * 0.035) * 0.97;
+        a += bend + (ra() - 0.5) * 0.12;
+        x += Math.cos(a) * s; y += Math.sin(a) * s;
+      }
+    };
+    const pour = (k: number, cx: number, cy: number, lobes: { x: number; y: number; rx: number; ry: number }[], tilt: number, ex: number, ey: number, arms: { a: number; len: number }[]) => {
+      F.fill(0); bx0 = W; by0 = H; bx1 = -1; by1 = -1;
+      const ca = Math.cos(tilt), sa = Math.sin(tilt);
+      for (const l of lobes) splat(l.x, l.y, l.rx, l.ry, ca, sa, 1);
+      const r0 = Math.min(ex, ey) * 0.42;
+      for (const m of arms) arm(cx + Math.cos(m.a) * ex * 0.45, cy + Math.sin(m.a) * ey * 0.45, m.a, m.len, r0 * (0.75 + ra() * 0.35), 0.95, true);
+      for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+        const i = y * W + x;
+        if (this.mat[i] === Mat.Puddle) continue;   // (where two run together)
+        const f = F[i] + (fbm(x / 8, y / 8, 21 + k, 3) - 0.5) * 0.24 + (fbm(x / 3, y / 3, 31 + k, 2) - 0.5) * 0.06;
+        if (f >= 0.5) {
+          const depth = Math.min(1, (f - 0.5) * 2.2);
           // light streak: a band across the water, from the sun at the top left
           const u = ((x - cx) * 0.7 - (y - cy) * 0.7) / ex;
           const streak = Math.max(0, 1 - Math.abs(u + 0.15) * 7) * (0.6 + 0.4 * depth);
           const dark = fbm(x / 6 + 3, y / 6, 77 + k, 2) > 0.62 ? 0.22 : 0;
-          let v = F < 0.56 ? 0.12 : 0.62 - 0.22 * depth + 0.3 * streak - dark;
-          if (F >= 0.56 && F < 0.62 && (x + y) % 3 === 0) v -= 0.08;   // the shallows' edge
+          let v = f < 0.56 ? 0.12 : 0.62 - 0.22 * depth + 0.3 * streak - dark;
+          if (f >= 0.56 && f < 0.62 && (x + y) % 3 === 0) v -= 0.08;   // the shallows' edge
           set(x, y, Mat.Puddle, v);
-        } else if (F >= 0.3) {
+        } else if (f >= 0.3) {
           // wet mud round it: dark, no moss
           this.mat[i] = Mat.Soil;
-          this.shade[i] = Math.min(this.shade[i], (0.08 + (F < 0.4 ? 0.12 : 0)) * 255 + hash(x, y, 13) * 20);
+          this.shade[i] = Math.min(this.shade[i], (0.08 + (f < 0.4 ? 0.12 : 0)) * 255 + hash(x, y, 13) * 20);
           this.mossAt[i] = 255;
-        } else if (F >= 0.2) { this.shade[i] *= 0.75; this.mossAt[i] = Math.max(this.mossAt[i], 140); }
+        } else if (f >= 0.2) { this.shade[i] *= 0.75; this.mossAt[i] = Math.max(this.mossAt[i], 140); }
       }
+      this.puddles.push({ x: cx, y: cy, rx: ex, ry: ey });
+    };
+    // a body of lobes round (cx, cy), about rx0 × ry0
+    const body = (rand: () => number, cx: number, cy: number, rx0: number, ry0: number, nl: number, a0: number) => {
+      const lobes = [{ x: cx, y: cy, rx: rx0, ry: ry0 }];
+      for (let j = 0; j < nl; j++) {
+        const a = a0 + (j / nl) * TAU + (rand() - 0.5) * 0.9, d = 0.6 + rand() * 0.35;
+        lobes.push({ x: cx + Math.cos(a) * rx0 * d, y: cy + Math.sin(a) * ry0 * d, rx: rx0 * (0.4 + rand() * 0.3), ry: ry0 * (0.45 + rand() * 0.35) });
+      }
+      let ex = 0, ey = 0;
+      for (const l of lobes) { ex = Math.max(ex, Math.abs(l.x - cx) + l.rx); ey = Math.max(ey, Math.abs(l.y - cy) + l.ry); }
+      return { lobes, ex, ey };
+    };
+    // arms all round, one of them long
+    const reach = (n: number, R: number, toward: number | null) => {
+      const out: { a: number; len: number }[] = [];
+      const long = Math.floor(ra() * n), a0 = ra() * TAU;
+      for (let j = 0; j < n; j++) {
+        const a = toward === null ? a0 + (j / n) * TAU + (ra() - 0.5) * 0.8 : toward + (j / Math.max(1, n - 1) - 0.5) * 2.6 + (ra() - 0.5) * 0.5;
+        out.push({ a, len: R * (j === long ? 1.8 + ra() * 0.7 : 0.5 + ra() * 0.6) });
+      }
+      return out;
+    };
+    // out in the open (where they always lay)
+    const np = W * H > 50000 ? 2 : 1;
+    const spots: { x: number; y: number; rx: number; ry: number }[] = [];
+    for (let k = 0; k < np; k++) {
+      let cx = 0, cy = 0;
+      for (let tries = 0; tries < 12; tries++) {   // (well apart from the other)
+        cx = W * (0.18 + 0.64 * r()); cy = H * (0.2 + 0.6 * r());
+        if (spots.every(q => Math.hypot((cx - q.x) / (q.rx + 30), (cy - q.y) / (q.ry + 22)) > 1)) break;
+      }
+      const rx0 = 15 + r() * 8, ry0 = 9 + r() * 5, tilt = (r() - 0.5) * 0.8;
+      const b = body(r, cx, cy, rx0, ry0, 3 + Math.floor(r() * 3), r() * TAU);
+      spots.push({ x: cx, y: cy, rx: b.ex, ry: b.ey });
+      const g = 1.2;   // (grown a little)
+      const lobes = b.lobes.map(l => ({ x: cx + (l.x - cx) * g, y: cy + (l.y - cy) * g, rx: l.rx * g, ry: l.ry * g }));
+      pour(k, cx, cy, lobes, tilt, b.ex * g, b.ey * g, reach(3 + Math.floor(ra() * 2), (rx0 + ry0) * 0.6, null));
     }
+    // and running in from the edges, partly off the floor
+    const ne = W * H > 50000 ? 3 : 1;
+    for (let k = 0, tries = 0; k < ne && tries < 60; tries++) {
+      const side = Math.floor(ra() * 4), t = ra();   // (a corner now and then)
+      const rx0 = 22 + ra() * 10, ry0 = 14 + ra() * 7;
+      const cx = side === 0 ? -rx0 * 0.4 : side === 1 ? W + rx0 * 0.4 : W * t;
+      const cy = side === 2 ? -ry0 * 0.4 : side === 3 ? H + ry0 * 0.4 : H * t;
+      if (this.puddles.some(q => Math.hypot((cx - q.x) / (q.rx + rx0 + 50), (cy - q.y) / (q.ry + ry0 + 40)) < 1)) continue;
+      const b = body(ra, cx, cy, rx0, ry0, 4 + Math.floor(ra() * 2), ra() * TAU);
+      const inward = Math.atan2(H / 2 - cy, W / 2 - cx);
+      pour(np + k, cx, cy, b.lobes, (ra() - 0.5) * 0.8, b.ex, b.ey, reach(2 + Math.floor(ra() * 2), (rx0 + ry0) * 0.55, inward));
+      k++;
+    }
+    // how far every pixel is from the water (so things can keep off it)
+    const D = new Uint16Array(n).fill(65535);
+    for (let i = 0; i < n; i++) if (this.mat[i] === Mat.Puddle) D[i] = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      let d = D[i];
+      if (x > 0) d = Math.min(d, D[i - 1] + 3);
+      if (y > 0) {
+        d = Math.min(d, D[i - W] + 3);
+        if (x > 0) d = Math.min(d, D[i - W - 1] + 4);
+        if (x < W - 1) d = Math.min(d, D[i - W + 1] + 4);
+      }
+      D[i] = d;
+    }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+      const i = y * W + x;
+      let d = D[i];
+      if (x < W - 1) d = Math.min(d, D[i + 1] + 3);
+      if (y < H - 1) {
+        d = Math.min(d, D[i + W] + 3);
+        if (x < W - 1) d = Math.min(d, D[i + W + 1] + 4);
+        if (x > 0) d = Math.min(d, D[i + W - 1] + 4);
+      }
+      D[i] = d;
+    }
+    this.wetD = D;
     // roots: wandering from the edges, a pixel or two thick
     this.roots = [];
     const nr = 3 + Math.round(r() * 2);
@@ -192,7 +286,7 @@ export class Ground {
       if (r() > 0.25 + 0.75 * this.mossAt[i0] / 255) continue;
       const a = r() * Math.PI * 2, kind = (r() * LEAF_KINDS) | 0, L = 11 + r() * 13;
       // (never in or touching a puddle)
-      if (this.puddles.some(q => ((x0 - q.x) / (q.rx + L * 1.3 + 3)) ** 2 + ((y0 - q.y) / (q.ry + L * 1.3 + 3)) ** 2 < 1)) continue;
+      if (this.wetDist(x0, y0) < L * 1.3 + 3) continue;
       k++;
       const m = (Mat.Leaf0 + ((r() * 3) | 0)) as Mat, base = 0.47 + r() * 0.18;
       const ca = Math.cos(a), sa = Math.sin(a), R = L * 1.3 + 1;
@@ -248,10 +342,9 @@ export class Ground {
   /**
    * Colour the ground into `px`. `moss` 0–1: how far the moss has spread.
    * `light` scales the sun (a build brightens, a breakdown dims) and `lift`
-   * raises or lowers it all a little; `ox`, `oy` are the canopy's sway (in
-   * pixels).
+   * raises or lowers it all a little.
    */
-  render(px: Uint32Array, pal: Palette, moss: number, light: number, ox: number, oy: number, t: number, lift = 0): void {
+  render(px: Uint32Array, pal: Palette, moss: number, light: number, t: number, lift = 0): void {
     const { W, H, mat, shade, mossAt } = this;
     const deep: RGB = [0, 0, 0];
     // each ramp with a deep-shade step below and a sunlit step above
@@ -266,7 +359,7 @@ export class Ground {
     const mossR = ext(pal.moss);
     const mossMark = moss * 255;
     const sun = pal.sun * light;
-    const ox1 = Math.round(ox), oy1 = Math.round(oy), ox2 = Math.round(-ox * 0.6 + 40), oy2 = Math.round(oy * 0.7 + 17);
+    const ox1 = 0, oy1 = 0, ox2 = 40, oy2 = 17;
     const sky = 0.15 * Math.sin(t * 0.4);
     for (let y = 0; y < H; y++) {
       const row = y * W, by = (y & 3) << 2;
@@ -278,7 +371,7 @@ export class Ground {
         let v = shade[i] / 255;
         if (m === Mat.Soil && mossAt[i] < mossMark) { ramp = mossR; v = 0.2 + v * 0.55 + Math.min(0.2, (mossMark - mossAt[i]) / 500); }
         else if (m === Mat.Puddle) v += sky * v;
-        // the canopy's light, two layers of it drifting against each other
+        // the canopy's light, two layers of it over each other
         const L = (CANOPY[cy1 | ((x + ox1) & 127)] + CANOPY[cy2 | ((((x * 3) >> 2) + ox2) & 127)]) * 0.5;
         v = 0.1 + lift + v * 0.72 + (L - 0.5) * sun * 0.8;
         const n = ramp.length - 1;
@@ -287,6 +380,14 @@ export class Ground {
         px[i] = ramp[k];
       }
     }
+  }
+
+  /** How far (in pixels) this point is from the nearest puddle. */
+  wetDist(x: number, y: number): number {
+    const { W, H } = this;
+    if (!this.wetD.length) return Infinity;
+    const xi = Math.min(W - 1, Math.max(0, x | 0)), yi = Math.min(H - 1, Math.max(0, y | 0));
+    return this.wetD[yi * W + xi] / 3;
   }
 
   /** Is this pixel moss now (for the moss's pulse on the kick)? */

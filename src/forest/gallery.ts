@@ -63,7 +63,7 @@ class Plate {
     this.g.resize(W, H, seed);
     this.g.puddles = [];
   }
-  floor(t: number): void { this.g.render(this.px, this.pal, this.moss, 1, t * 0.5, t * 0.2, t); }
+  floor(t: number): void { this.g.render(this.px, this.pal, this.moss, 1, t); }
   show(): void { this.ctx.putImageData(this.img, 0, 0); }
 }
 
