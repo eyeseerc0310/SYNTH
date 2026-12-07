@@ -5,7 +5,7 @@
 // invisible control over each one, so mouse, touch, keyboard and screen
 // reader all reach the same things.
 
-import { PEDALS, type PedalKind } from './model';
+import { GROUPS, PEDALS, TRACKS, TRACK_NAME, type PedalKind } from './model';
 
 export const WW = 640, WH = 360;
 
@@ -108,24 +108,31 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   const out: Ctl[] = [];
   // the groovebox
   const g = GB;
-  out.push(jack('gb.main', 'gb', 'Groovebox main out', g.x + 12, g.y + 4, 'out'));
-  for (let i = 0; i < 8; i++) out.push(jack(`gb.t${i}`, 'gb', `Track ${i + 1} out`, g.x + 30 + i * 11, g.y + 4, 'out'));
+  // the group outs (kick, snare, hats, perc), then MAIN
+  GROUPS.forEach((n, i) => out.push(jack(`gb.o${i}`, 'gb', `${n[0] + n.slice(1).toLowerCase()} drums out`, g.x + 12 + i * 11, g.y + 4, 'out')));
+  out.push(jack('gb.main', 'gb', 'Groovebox main out', g.x + 177, g.y + 4, 'out'));
+  out.push(jack('gb.seq', 'gb', 'Groovebox SEQ out (its synth track, to the synth)', g.x + 183, g.y + 50, 'out'));
+  // the kit: arrows on the top right (left of MAIN, so its cable hangs clear of them)
+  out.push(button('gb.kitprev', 'gb', 'Previous drum kit', g.x + 122, g.y + 1, 13, 9));
+  out.push(button('gb.kitnext', 'gb', 'Next drum kit', g.x + 137, g.y + 1, 13, 9));
   GB_KNOBS.forEach((k, i) => out.push(knob(`gb.${k}`, 'gb', GB_KNOB_LABEL[i], g.x + 104 + (i % 3) * 28, g.y + 18 + Math.floor(i / 3) * 22)));
   const { pads, steps } = GBL;
   for (let i = 0; i < 16; i++) {
     const r = Math.floor(i / 4), c = i % 4;
     // pad 1 at the bottom left, as on the real thing
-    out.push(button(`gb.pad${i}`, 'gb', `Pad ${i + 1}`, pads.x + c * (pads.size + pads.gap), pads.y + (3 - r) * (pads.size + pads.gap), pads.size, pads.size, 'pad'));
+    out.push(button(`gb.pad${i}`, 'gb', `Pad ${i + 1}: ${TRACK_NAME[TRACKS[i]]}`, pads.x + c * (pads.size + pads.gap), pads.y + (3 - r) * (pads.size + pads.gap), pads.size, pads.size, 'pad'));
   }
   for (let i = 0; i < 16; i++) out.push(button(`gb.step${i}`, 'gb', `Step ${i + 1}`, steps.x + i * (steps.w + steps.gap), steps.y, steps.w, steps.h, 'step'));
   const bx = g.x + 96, bw = 20;
   ['play', 'stop', 'rec'].forEach((id, i) => out.push(button(`gb.${id}`, 'gb', id.toUpperCase(), bx + i * (bw + 4), g.y + 60, bw, 10)));
+  out.push(button('gb.syn', 'gb', 'SYN: the synth track (the step buttons write notes)', bx + 72, g.y + 60, 18, 10));
   for (let i = 0; i < 4; i++) out.push(button(`gb.pat${i}`, 'gb', `Pattern ${'ABCD'[i]}`, bx + i * 22, g.y + 80, 18, 9));
   for (let i = 0; i < 4; i++) out.push(button(`gb.m${i}`, 'gb', `${GB_MODES[i]} mode`, bx + i * 22, g.y + 98, 18, 8));
   GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 22, g.y + 114 + Math.floor(i / 4) * 14, 18, 8)));
   // the synth
   const s = SYN;
   out.push(jack('syn.out', 'syn', 'Synth out', s.x + s.w - 10, s.y + 4, 'out'));
+  out.push(jack('syn.seq', 'syn', 'Synth SEQ in (from the groovebox)', s.x + 3, s.y + 44, 'in'));
   out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));
