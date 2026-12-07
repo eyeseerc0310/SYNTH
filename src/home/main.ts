@@ -9,11 +9,11 @@
 import '../shared/pixel.css';
 import '../shared/place.css';
 import './home.css';
-import { Studio, isIn, isOut, wouldLoop, type HomeEvent } from './engine';
+import { Studio, isIn, isOut, isSeq, seqOn, wouldLoop, type HomeEvent } from './engine';
 import { Desk, TRACK_COL, type View } from './desk';
 import { Rope } from './cables';
 import {
-  DRUMS, GEN_STYLES, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, SCALES, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
+  DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
   WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, newProject, snap,
   type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
@@ -42,6 +42,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TIPS: string[][] = [
   ['PRESS', 'PLAY'], ['DRAG A', 'CABLE'], ['ESC =', 'ZOOM', 'OUT'], ['GEN =', 'A NEW', 'BEAT'], ['REC +', 'PADS'],
   ['+ ZOOMS', 'IN'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', 'WAV'], ['SHIFT', 'FINE', 'TUNE'], ['LIGHT', 'ON/OFF'],
+  ['< > =', 'DRUM', 'KITS'], ['SEQ =', 'SYNTH', 'TRACK'],
 ];
 const TIP_SAYS = [
   'Press Play (or Space) to hear the beat.', 'Drag from one jack to another to patch a cable. Click a cable to pull it out.',
@@ -49,6 +50,7 @@ const TIP_SAYS = [
   'Press REC, then play the pads: what you play is written into the pattern.', 'The little magnifier on each device zooms in on it; press it again to zoom out.',
   'Double-click a knob to set it back.', 'Click the cassette deck to record a WAV of what the speakers play.',
   'Hold Shift while turning a knob for fine steps.', 'Click the light bar at the top to turn it off or on.',
+  'The arrows by KIT on the groovebox change the drum kit.', 'The amber SEQ cable lets the groovebox play the synth: press SYN, then the step buttons write notes.',
 ];
 
 export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandle {
@@ -469,20 +471,13 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if (c.kind === 'pad') {
       const i = Number(id.slice(6));
       ensureStarted();
-      if (i < 8) {
-        track = i;
-        padFlash[i] = 1;
-        const at = studio.pad(i, vel);
-        if (fill) studio.fills.set(i, vel);
-        heldKeys.set(pointer, -1 - i);
-        if (at !== null) commit();
-      } else {
-        track = DRUMS;
-        const sc = SCALES[p.scale], d = i - 8;
-        const n = 48 + p.root + sc[d % sc.length] + 12 * Math.floor(d / sc.length);
-        playNote(n, vel, pointer);
-        padFlash[i] = 1;
-      }
+      // every pad is a drum: it plays, and its track is the one the steps edit
+      track = i;
+      padFlash[i] = 1;
+      const at = studio.pad(i, vel);
+      if (fill) studio.fills.set(i, vel);
+      heldKeys.set(pointer, -1 - i);
+      if (at !== null) commit();
       refreshAria();
       return;
     }
@@ -505,6 +500,21 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         if (studio.recording && !studio.playing) startPlay();
         announce(studio.recording ? 'Recording: play the pads or the keys' : 'Recording off');
         return;
+      case 'gb.syn':
+        track = DRUMS; refreshAria();
+        announce(seqOn(p) ? 'Synth track: the step buttons write the last note you played on the synth; REC records the keys'
+          : 'Synth track: patch the SEQ cable from the groovebox to the synth to hear it');
+        notify(seqOn(p) ? ['SYNTH', 'TRACK'] : ['PATCH', 'SEQ']);
+        return;
+      case 'gb.kitprev': case 'gb.kitnext': {
+        p.kit = (p.kit + (id === 'gb.kitnext' ? 1 : KITS.length - 1)) % KITS.length;
+        commit(); refreshPanel(); flash(id);
+        notify(['KIT', KITS[p.kit]]);
+        announce(`Drum kit: ${KITS[p.kit]}`);
+        // (a taste of it: the chosen drum, when nothing's playing)
+        if (studio.running && !studio.playing) studio.preview(track < DRUMS ? track : 0);
+        return;
+      }
       case 'gb.fill': fill = !fill; if (!fill) studio.fills.clear(); announce(fill ? 'Fill on: hold a pad to repeat it' : 'Fill off'); return;
       case 'gb.mute': trk().mute = !trk().mute; commit(); announce(`${TRACK_NAME[TRACKS[track]]} ${trk().mute ? 'muted' : 'on'}`); return;
       case 'gb.solo': { const was = trk().solo; for (const t of p.tracks) t.solo = false; trk().solo = !was; commit(); announce(was ? 'Solo off' : `${TRACK_NAME[TRACKS[track]]} solo`); return; }
@@ -560,6 +570,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   function playNote(n: number, vel: number, pointer: number, key?: number): void {
     const at = studio.keyOn(n, vel);
     lastNote = n;
+    // (the synth track is the one the steps edit now)
+    if (track !== DRUMS) { track = DRUMS; refreshAria(); }
     heldKeys.set(pointer, n);
     if (key !== undefined) { keysDown.add(key); keyOf.set(pointer, key); }
     if (n < 52) desk.react('bass', 0.7);
@@ -640,6 +652,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     let from = a, to = b;
     if (isIn(a) && isOut(b)) { from = b; to = a; }
     if (!isOut(from) || !isIn(to)) { announce('A cable goes from an output to an input'); return false; }
+    if (isSeq(from) !== isSeq(to)) { spark(to); announce('The SEQ jacks carry notes, not sound: the groovebox SEQ out goes to the synth SEQ in'); return false; }
     if (from.split('.').slice(0, 2).join('.') === to.split('.').slice(0, 2).join('.') && from.startsWith('pd.')) { spark(to); announce('Not into itself'); return false; }
     const others = p.cables.filter(c => c.to !== to);
     if (wouldLoop(from, to, others)) { spark(to); announce('That would feed back into itself: blocked'); return false; }
@@ -1031,7 +1044,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   add(gp, choice('Song', [{ value: 0, text: 'Loop' }, { value: 1, text: 'Song' }], () => (p.chainOn ? 1 : 0), v => { p.chainOn = v === 1; commit(); }));
   add(gp, choice('Key', NOTE_NAMES.map((n, i) => ({ value: i, text: n })).filter((_, i) => [0, 2, 4, 5, 7, 9, 11].includes(i)), () => p.root, v => { p.root = v; commit(); }));
   add(gp, choice('Scale', (['minor', 'major', 'dorian', 'penta'] as ScaleId[]).map(v => ({ value: v, text: v === 'penta' ? 'Penta' : v[0].toUpperCase() + v.slice(1) })), () => p.scale, v => { p.scale = v; commit(); }));
-  hint(gp, 'Pads 1–8 play the drums, 9–16 the synth in the key. REC writes what you play. The step buttons edit the track you last played: STEP, VEL, PROB and RAT choose what they set.');
+  add(gp, choice('Kit', KITS.map((k, i) => ({ value: i, text: k[0] + k.slice(1).toLowerCase() })), () => p.kit, v => { p.kit = v; commit(); }));
+  hint(gp, 'Each of the 16 pads is a drum; the arrows by KIT change the kit. SYN picks the synth track: patch the SEQ cable from the groovebox to the synth and its notes play the synth (the step buttons write the last note you played). REC writes what you play. The step buttons edit the track you last played: STEP, VEL, PROB and RAT choose what they set.');
 
   // SYNTH: presets, and saving your own
   const sp = page.panes.synth;
@@ -1237,7 +1251,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     sparks, calm: false, selected: null, view: 'desk',
   };
   let t = 0, last = performance.now(), cost = 0, gap = 1 / 60, kickPush = 0, pump = 0, bakeT = 0;
-  let playhead = -1, pending: HomeEvent[] = [];
+  let playhead = -1, pending: HomeEvent[] = [], synPulse = 0;
   function frame(dt: number): void {
     t += dt;
     const v = view0;
@@ -1253,17 +1267,16 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         if (e.k === 'step') playhead = e.s;
         else if (e.k === 'hit') {
           padFlash[e.tr] = Math.max(padFlash[e.tr], 0.5 + 0.5 * e.vel);
-          if (e.tr === 0) { kickPush = 1.2; pump = 1; desk.react('kick', e.vel); }
+          if (e.tr <= 1) { kickPush = 1.2; pump = 1; desk.react('kick', e.vel); }
         } else if (e.k === 'note') {
-          const sc = SCALES[p.scale];
-          const rel = e.n - (48 + p.root), deg = sc.indexOf(((rel % 12) + 12) % 12) + sc.length * Math.floor(rel / 12);
-          if (deg >= 0 && deg < 8) padFlash[8 + deg] = Math.max(padFlash[8 + deg], 0.8);
+          synPulse = 1;
           if (e.n < 52) desk.react('bass', e.vel);
         } else if (e.k === 'bar') { refreshAria(); }
       }
     }
     if (!studio.playing) playhead = -1;
     for (let i = 0; i < 16; i++) padFlash[i] = Math.max(0, padFlash[i] - dt * 3.2);
+    synPulse = Math.max(0, synPulse - dt * 4);
     for (const k of Object.keys(lit)) lit[k] = Math.max(0, lit[k] - dt * 3);
     pump = Math.max(0, pump - dt * 6);
     // the lights on the buttons
@@ -1277,6 +1290,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     lit['gb.mute'] = trk().mute ? 1 : 0;
     lit['gb.solo'] = trk().solo ? 1 : 0;
     lit['gb.chain'] = p.chainOn ? 1 : 0;
+    lit['gb.syn'] = track === DRUMS ? 0.7 + 0.3 * synPulse : synPulse * 0.5;
     lit['syn.mono'] = p.synth.mono ? 1 : 0;
     lit['syn.lock'] = p.lock ? 1 : 0;
     // knobs and faders where they are
@@ -1288,10 +1302,10 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     v.meters = st.ctx ? [st.level('mx.in0'), st.level('mx.in1'), st.level('mx.in2'), st.level('mx.out')] : [0, 0, 0, 0];
     const tn = TRACKS[track];
     v.gbScreen = [
-      `${PAT_NAME[p.cur]}${p.chainOn ? `${st.chainPos + 1}/${p.chain.length}` : ''} ${TRACK_SHORT[tn]}${trk().mute ? ' M' : ''}${trk().solo ? ' S' : ''}`,
+      `${PAT_NAME[p.cur]}${p.chainOn ? `${st.chainPos + 1}/${p.chain.length}` : ''} ${track === DRUMS ? `SYN ${seqOn(p) ? NOTE_NAMES[lastNote % 12] + (Math.floor(lastNote / 12) - 1) : 'NO SEQ'}` : TRACK_SHORT[tn]}${trk().mute ? ' M' : ''}${trk().solo ? ' S' : ''}`,
+      `KIT ${KITS[p.kit]}`,
       `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`,
-      `${['STEP', 'VEL', 'PROB', 'RATCH'][mode]}${st.recording ? ' REC' : ''}${fill ? ' FILL' : ''}`,
-      st.playing ? `${playhead >= 0 ? playhead + 1 : 1}/16` : 'STOP',
+      `${['STEP', 'VEL', 'PROB', 'RAT'][mode]}${st.recording ? ' REC' : ''}${fill ? ' FIL' : ''} ${st.playing ? `${playhead >= 0 ? playhead + 1 : 1}/16` : 'STOP'}`,
     ];
     v.synScreen = [presetName.toUpperCase().slice(0, 15), `C${p.octave / 12 - 1} ${p.synth.arp !== 'off' ? `ARP ${p.synth.arp.toUpperCase()}` : p.synth.mono ? 'MONO' : 'POLY'}`];
     v.pedalOn = Object.fromEntries(p.pedals.map(x => [x.kind, x.on]));

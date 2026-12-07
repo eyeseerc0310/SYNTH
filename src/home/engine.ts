@@ -9,11 +9,13 @@
 // a chain that isn't patched to them is silent. A cable that would make a
 // loop (a device feeding itself) is refused (the desk shows a spark).
 //
-//   groovebox MAIN, track outs 1–8 ┐            ┌─ pedal IN → effect → OUT ─┐
+//   groovebox MAIN, group outs ────┐            ┌─ pedal IN → effect → OUT ─┐
 //   synth OUT ─────────────────────┼─ cables ───┤                            ├─ mixer IN 1–3 → faders → MASTER ─ cable ─ speakers IN → limiter → volume
 //                                                └────────────────────────────┘
 //
-// A drum track whose own output is patched leaves the MAIN mix (as on real gear).
+// A drum whose group output (KICK, SNARE, HATS, PERC) is patched leaves the
+// MAIN mix (as on real gear). The SEQ cable (groovebox SEQ → synth SEQ) is
+// not sound: it's what lets the groovebox's SYNTH track play the synth.
 //
 // ONE CLOCK. A conductor on a 16th-note grid looks a little ahead on the
 // audio clock and schedules each step that falls inside it (much further
@@ -23,8 +25,8 @@
 // the same grid. Everything that plays is queued for the picture with the
 // moment it's heard.
 
-import { DRUMS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
-import { DRUM_VOICES } from './drums';
+import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
+import { drumHit, kitDirt } from './drums';
 import { Synth } from './synth';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
@@ -38,11 +40,16 @@ export type HomeEvent =
   | { t: number; k: 'tick'; beat: number };
 
 const VEL = [0, 0.45, 0.72, 1];
+const CHH = TRACKS.indexOf('chh'), OHH = TRACKS.indexOf('ohh');
 const PROB = [1, 0.75, 0.5, 0.25];
 
 // ---------- jacks ----------
-export const isOut = (j: string) => /^(gb\.(main|t[0-7])|syn\.out|pd\.[a-z]+\.out|mx\.out)$/.test(j);
-export const isIn = (j: string) => /^(pd\.[a-z]+\.in|mx\.in[0-2]|spk\.in)$/.test(j);
+export const isOut = (j: string) => /^(gb\.(main|o[0-3]|seq)|syn\.out|pd\.[a-z]+\.out|mx\.out)$/.test(j);
+export const isIn = (j: string) => /^(pd\.[a-z]+\.in|mx\.in[0-2]|spk\.in|syn\.seq)$/.test(j);
+/** The SEQ jacks carry notes, not sound: they only go to each other. */
+export const isSeq = (j: string) => j === 'gb.seq' || j === 'syn.seq';
+/** Is the groovebox's SYNTH track patched to the synth? */
+export const seqOn = (p: Project) => p.cables.some(c => c.from === 'gb.seq' && c.to === 'syn.seq');
 /** Which device a jack is on: gb, syn, pd.<kind>, mx or spk. */
 export const deviceOf = (j: string) => (j.startsWith('pd.') ? j.split('.').slice(0, 2).join('.') : j.split('.')[0]);
 
@@ -74,6 +81,9 @@ export class Studio {
   private trackOut: GainNode[] = [];                        // each track's level (after mute and solo)
   private toMain: GainNode[] = [];
   private toOwn: GainNode[] = [];
+  private dirt: BiquadFilterNode[] = [];                    // the kit's low-pass (on MAIN and each group out)
+  private seqAt: number[] = [];                             // when the SEQ cable carried a note (for its light)
+  private seqV = 0;
   private chIn: GainNode[] = [];
   private chFader: GainNode[] = [];
   private masterFader!: GainNode;
@@ -151,15 +161,17 @@ export class Studio {
       this.post.connect(this.tape);
     }
 
-    // the groovebox: each drum track into MAIN, or (patched) its own output
-    const main = g(1);
+    // the groovebox: each drum track into MAIN, or (its group patched) the group's output; the kit's colour on each
+    const lp = () => { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 20000; f.Q.value = 0.5; this.dirt.push(f); return f; };
+    const main = g(1), mainSum = g(1);
+    mainSum.connect(lp()).connect(main);
     this.jacks.set('gb.main', main);
+    const groups = GROUPS.map((_, i) => { const sum = g(1), jack = g(1); sum.connect(lp()).connect(jack); this.jacks.set(`gb.o${i}`, jack); return sum; });
     for (let i = 0; i < DRUMS; i++) {
-      const tOut = g(0), m = g(1), own = g(0), jack = g(1);
-      tOut.connect(m).connect(main);
-      tOut.connect(own).connect(jack);
+      const tOut = g(0), m = g(1), own = g(0);
+      tOut.connect(m).connect(mainSum);
+      tOut.connect(own).connect(groups[GROUP_OF[i]]);
       this.trackOut.push(tOut); this.toMain.push(m); this.toOwn.push(own);
-      this.jacks.set(`gb.t${i}`, jack);
     }
     // the synth
     this.synth = new Synth(ctx, this.bank.noise, this.p.synth);
@@ -214,10 +226,12 @@ export class Studio {
       const tr = p.tracks[i];
       const heard = solo ? tr.solo : !tr.mute;
       this.trackOut[i].gain.setTargetAtTime(heard ? tr.vol * tr.vol * 1.2 : 0, t, tc);
-      const own = p.cables.some(c => c.from === `gb.t${i}`);
+      const own = p.cables.some(c => c.from === `gb.o${GROUP_OF[i]}`);
       this.toMain[i].gain.setTargetAtTime(own ? 0 : 1, t, 0.008);
       this.toOwn[i].gain.setTargetAtTime(own ? 1 : 0, t, 0.008);
     }
+    const dirt = kitDirt(p.kit);
+    for (const f of this.dirt) f.frequency.setTargetAtTime(dirt || 20000, t, 0.02);
     this.synth.set(p.synth);
     for (const pd of p.pedals) {
       const node = this.pedals.get(pd.kind)!;
@@ -315,7 +329,9 @@ export class Studio {
     this.events.push({ t, k: 'step', s: ps });
     const pat = p.pats[p.cur];
     const solo = p.tracks.some(x => x.solo);
+    const seq = seqOn(p);
     for (let tr = 0; tr < TRACKS.length; tr++) {
+      if (tr === DRUMS && !seq) continue;   // (the SYNTH track plays only through the SEQ cable)
       const v = pat.vel[tr][ps];
       if (!v) continue;
       const set = p.tracks[tr];
@@ -327,7 +343,7 @@ export class Studio {
         const at = t + (j * sd) / r, vel = VEL[v] * Math.pow(0.82, j);
         if (tr === DRUMS) {
           const n = pat.note[ps];
-          if (n) this.synthNote(n + Math.round((set.pitch - 0.5) * 24), at, vel * (0.4 + 0.6 * set.vol), (sd / r) * (0.35 + set.decay * 1.6));
+          if (n) { this.synthNote(n + Math.round((set.pitch - 0.5) * 24), at, vel * (0.4 + 0.6 * set.vol), (sd / r) * (0.35 + set.decay * 1.6)); if (this.seqAt.push(at) > 64) this.seqAt.shift(); }
         } else this.hit(tr, at, vel);
       }
     }
@@ -337,12 +353,12 @@ export class Studio {
   private hit(tr: number, t: number, vel: number): void {
     const ctx = this.ctx!;
     const set = this.p.tracks[tr];
-    if (tr === 3 && this.openHat) {   // a closed hat chokes the open one
+    if (tr === CHH && this.openHat) {   // a closed hat chokes the open one
       this.openHat.gain.cancelScheduledValues(t);
       this.openHat.gain.setTargetAtTime(0, t, 0.006);
     }
-    const g = DRUM_VOICES[tr](ctx, this.trackOut[tr], t, vel, set, this.bank);
-    if (tr === 4 && g) this.openHat = g;
+    const g = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set, this.bank, TRACKS[tr]);
+    if (tr === OHH && g) this.openHat = g;
     this.events.push({ t, k: 'hit', tr, vel });
   }
   private synthNote(n: number, t: number, vel: number, dur: number): void {
@@ -352,12 +368,16 @@ export class Studio {
   }
 
   // ---------- playing live ----------
-  /** Hit a pad now (drum tracks 0–7). Recording: it's written to the nearest step. Returns that step, if written. */
+  /** Hit a pad now (drum tracks 0–15). Recording: it's written to the nearest step. Returns that step, if written. */
   pad(tr: number, vel = 0.85): number | null {
     if (!this.ctx) return null;
     const t = this.ctx.currentTime + 0.005;
     this.hit(tr, t, vel);
     return this.recordAt(tr, vel);
+  }
+  /** Hear a drum now (nothing written). */
+  preview(tr: number, vel = 0.8): void {
+    if (this.ctx) this.hit(tr, this.ctx.currentTime + 0.01, vel);
   }
   /** Where something played now lands on the grid (recording only): the step, written in. */
   private recordAt(tr: number, vel: number, note = 0): number | null {
@@ -479,6 +499,13 @@ export class Studio {
   /** How loud a jack is now (0–1, smoothed): for the light along its cables, the meters. */
   level(jack: string): number {
     const ctx = this.ctx;
+    if (ctx && jack === 'gb.seq') {
+      // the SEQ cable: a pulse for each note it carries
+      const now = this.heard();
+      if (this.seqAt.some(x => x <= now)) { this.seqAt = this.seqAt.filter(x => x > now); this.seqV = 1; }
+      this.seqV *= 0.86;
+      return this.seqV;
+    }
     const node = this.jacks.get(jack);
     if (!ctx || !node) return 0;
     let m = this.meters.get(jack);

@@ -9,7 +9,7 @@ import { Desk, type View } from '../home/desk';
 import { Rope } from '../home/cables';
 import { controls } from '../home/layout';
 import { LIGHTS, LIVE, LIVE_KEYS, glide } from '../home/palettes';
-import { STEPS, type Project } from '../home/model';
+import { DRUMS, KITS, STEPS, type Project } from '../home/model';
 import { blendAt } from '../shared/clock';
 import type { HomeLook } from '../home/last';
 
@@ -42,17 +42,17 @@ function frame(): void {
     acc -= sd;
     step = (step + 1) % STEPS;
     const pat = p.pats[p.cur];
-    for (let tr = 0; tr < 8; tr++) {
+    for (let tr = 0; tr < DRUMS; tr++) {
       const vel = pat.vel[tr][step];
       if (!vel || p.tracks[tr].mute) continue;
       v.padFlash[tr] = Math.max(v.padFlash[tr], 0.5 + vel / 6);
-      if (tr === 0) { desk.react('kick', vel / 3); kick = 1; }
+      if (tr <= 1) { desk.react('kick', vel / 3); kick = 1; }
     }
   }
   for (let i = 0; i < 16; i++) v.padFlash[i] = Math.max(0, v.padFlash[i] - dt * 3.2);
   v.t = t; v.dt = dt; v.playhead = step;
   v.pump = kick ? 0.6 : Math.max(0, v.pump - dt * 6);
-  v.gbScreen[3] = `${step + 1}/16`;
+  v.gbScreen[3] = `STEP ${step + 1}/16`;
   v.lit['gb.play'] = 1;
   for (const r of ropes) r.rope.step(Math.min(dt, 1 / 30), r.a, r.b, kick * 0.25, false);
   v.ropes = ropes.map(r => ({ rope: r.rope, col: r.col, level: 0.4 + 0.4 * (v!.pump), from: r.from, to: r.to }));
@@ -84,7 +84,7 @@ self.onmessage = (e: MessageEvent<ToHome>) => {
     const pad = (n: number) => String(n);
     v = {
       t: 0, dt: 0, p, knob, lit: {}, padFlash: new Array<number>(16).fill(0), playhead: -1, track: 0, mode: 0,
-      gbScreen: [`${'ABCD'[p.cur]} KICK`, `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`, 'STEP', '1/16'],
+      gbScreen: [`${'ABCD'[p.cur]} KICK`, `KIT ${KITS[p.kit]}`, `${p.bpm} BPM SW ${Math.round(p.swing * 100)}`, 'STEP 1/16'],
       synScreen: [p.name.toUpperCase().slice(0, 15), 'POLY'], meters: [0.4, 0.3, 0.2, 0.4], out: 0.3, pump: 0,
       keysDown: new Set(), pedalOn: Object.fromEntries(p.pedals.map(x => [x.kind, x.on])), loop: { state: 'empty', pos: 0, len: 0 },
       ropes: [], dragging: null, lampOn: look.lampOn, drawer: 0, drawerPedals: [],

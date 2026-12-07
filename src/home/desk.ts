@@ -17,7 +17,7 @@ import { BAYER, fbm, hash } from '../shared/noise';
 import type { RGB } from '../shared/colour';
 import { text, textW } from './font';
 import type { Light } from './palettes';
-import { PEDALS, TRACKS, type PedalKind, type Project } from './model';
+import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './model';
 import {
   WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
   MUG, NOTEBOOK, STICKY, PHONES, PENCILS, LIGHT, LAVA, CASSETTE, PHONE, VINYL, SNACKS, ZOOMS,
@@ -32,7 +32,12 @@ const P = (c: RGB) => pk(c[0], c[1], c[2]);
 const dk = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 const lt = (c: RGB, k: number): RGB => [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k];
 
-export const TRACK_COL: RGB[] = [[240, 120, 80], [240, 200, 90], [250, 150, 190], [140, 220, 200], [110, 190, 240], [180, 140, 240], [170, 220, 110], [240, 236, 200], [255, 170, 100]];
+/** Each track's colour (the pads light up in it): kicks red-orange, snares and claps yellow and pink, hats blue-green, toms green, hand percussion violet, cymbals pale; the synth amber. */
+export const TRACK_COL: RGB[] = [
+  [240, 120, 80], [240, 92, 70], [240, 200, 90], [230, 180, 110], [250, 150, 190], [140, 220, 200], [110, 190, 240], [150, 230, 170],
+  [170, 220, 110], [190, 226, 110], [212, 232, 120], [180, 140, 240], [230, 160, 240], [200, 170, 250], [240, 236, 200], [220, 226, 236], [255, 170, 100],
+];
+const SEQ_COL: RGB = [255, 170, 100];
 export const CABLE_COL: RGB[] = [[214, 64, 58], [236, 190, 60], [70, 130, 220], [80, 180, 90], [236, 130, 50], [160, 90, 200], [226, 222, 214]];
 
 const WOOD: RGB = [148, 98, 60];
@@ -347,7 +352,7 @@ export class Desk {
       if (c.kind === 'pad') { this.rect(c.x - 1, c.y - 1, c.w + 2, c.h + 2, [28, 28, 32]); this.rect(c.x, c.y, c.w, c.h, PAD); this.rect(c.x, c.y, c.w, 1, lt(PAD, 0.3)); this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(PAD, 0.75)); }
       if (c.kind === 'step') { this.rect(c.x, c.y, c.w, c.h, [210, 204, 194]); this.rect(c.x, c.y + c.h - 1, c.w, 1, [150, 144, 136]); }
       if (c.kind === 'button' && c.dev === 'gb') {
-        const col: RGB = c.id === 'gb.rec' ? [180, 60, 54] : c.id === 'gb.play' ? [70, 150, 90] : [96, 98, 106];
+        const col: RGB = c.id === 'gb.rec' ? [180, 60, 54] : c.id === 'gb.play' ? [70, 150, 90] : c.id === 'gb.syn' ? [176, 112, 56] : c.id.startsWith('gb.kit') ? [104, 106, 116] : [96, 98, 106];
         this.rect(c.x, c.y, c.w, c.h, col);
         this.rect(c.x, c.y, c.w, 1, lt(col, 0.25));
         this.rect(c.x, c.y + c.h - 1, c.w, 1, dk(col, 0.6));
@@ -356,10 +361,20 @@ export class Desk {
     // the printed names under the buttons
     const bx = GB.x + 96;
     ['PLAY', 'STOP', 'REC'].forEach((n, i) => this.label(bx + i * 24 + 10, GB.y + 72, n, INK, true));
+    this.label(bx + 81, GB.y + 72, 'SYN', SEQ_COL, true);
+    // the kit's arrows (top right), and SEQ by its jack
+    this.label(GB.x + 108, GB.y + 3, 'KIT', INK);
+    for (const [id, dir] of [['gb.kitprev', -1], ['gb.kitnext', 1]] as const) {
+      const c = this.ctls.find(x => x.id === id)!;
+      const mx = c.x + Math.floor(c.w / 2);
+      for (let k = 0; k < 3; k++) for (let j = -k; j <= k; j++) this.put(mx + dir * (1 - k), c.y + 4 + j, [250, 246, 236]);
+    }
+    this.label(GB.x + 183, GB.y + 41, 'SEQ', SEQ_COL, true);
+    this.label(GB.x + 156, GB.y + 3, 'MAIN', INK);
     'ABCD'.split('').forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 90, n, INK, true));
     ['STEP', 'VEL', 'PROB', 'RAT'].forEach((n, i) => this.label(bx + i * 22 + 9, GB.y + 107, n, INK, true));
     ['FILL', 'MUTE', 'SOLO', 'COPY', 'PASTE', 'CLEAR', 'GEN', 'CHAIN'].forEach((n, i) => this.label(bx + (i % 4) * 22 + 9, GB.y + 123 + Math.floor(i / 4) * 14, n, INK, true));
-    this.label(GB.x + GB.w - 26, GB.y + 3, 'HB-16', [240, 150, 80]);
+    this.label(GB.x + 148, GB.y + 158, 'HB-16', [240, 150, 80]);
     // a sticker on its corner
     this.disc(GB.x + 178, GB.y + 160, 5, (_x, _y, d) => d > 0.8 ? [250, 250, 250] : [250, 210, 70]);
     this.put(GB.x + 176, GB.y + 159, INK_DARK); this.put(GB.x + 180, GB.y + 159, INK_DARK);
@@ -422,7 +437,9 @@ export class Desk {
     }
   }
   private paintJack(c: Ctl): void {
-    this.disc(c.cx!, c.cy!, 3.6, (dx, dy, d) => d > 0.6 ? (dx + dy < 0 ? [210, 210, 216] : [130, 130, 138]) : [8, 8, 10]);
+    // (the SEQ jacks, which carry notes rather than sound, have amber rings)
+    const seq = c.id === 'gb.seq' || c.id === 'syn.seq';
+    this.disc(c.cx!, c.cy!, 3.6, (dx, dy, d) => d > 0.6 ? (seq ? (dx + dy < 0 ? lt(SEQ_COL, 0.2) : dk(SEQ_COL, 0.6)) : dx + dy < 0 ? [210, 210, 216] : [130, 130, 138]) : [8, 8, 10]);
   }
 
   /** The light: the room's, the studio light's broad pool, the lava lamp's glow, the shadows; stepped, then the still picture lit by it. */
@@ -434,6 +451,7 @@ export class Desk {
     const warm: RGB = [1.0, 0.86, 0.66];
     const lavaX = LAVA.x + LAVA.w / 2, lavaY = LAVA.y + LAVA.h / 2, lavaK = 0.15 + li.glow * 0.5;
     const cx = LIGHT.x + LIGHT.w / 2, half = LIGHT.w / 2 - 6, by = LIGHT.y + 6;
+    const roomLum = (li.amb[0] + li.amb[1] + li.amb[2] + (li.sun[0] + li.sun[1] + li.sun[2]) * 0.35) / 3;
     for (let y = 0; y < WH; y++) for (let x = 0; x < WW; x++) {
       const i = y * WW + x;
       const sh = this.shadow[i];
@@ -441,11 +459,14 @@ export class Desk {
       let r = li.amb[0] + li.sun[0] * 0.35, g = li.amb[1] + li.sun[1] * 0.35, b = li.amb[2] + li.sun[2] * 0.35;
       if (barK > 0) {
         const dy = Math.max(0, y - by);
-        const hw = half + dy * 0.55, soft = 26 + dy * 0.3;           // the cone's half-width here, and how soft its edge
+        const hw = half + dy * 0.55, soft = 30 + dy * 0.35;           // the cone's half-width here, and how soft its edge
         const out = Math.max(0, Math.abs(x - cx) - hw + soft * 0.5) / soft;
         const e = out >= 1 ? 0 : 1 - out * out * (3 - 2 * out);       // (smooth from lit to shade across the edge)
         const along = 1 - Math.min(1, dy / 900);                      // a little dimmer further from the bar
-        const f = barK * (0.12 + 0.88 * e) * along;
+        // outside the cone the room is darker too (the more the light outshines the room, the deeper the shade)
+        const dim = (0.62 * barK) / (barK + roomLum) * (1 - e);
+        r *= 1 - dim; g *= 1 - dim; b *= 1 - dim;
+        const f = barK * (0.03 + 0.97 * e) * along;
         r += warm[0] * f; g += warm[1] * f; b += warm[2] * f;
       }
       // the lava lamp's warm red pool round it
@@ -543,7 +564,8 @@ export class Desk {
     this.clutter(v);
     this.drawer(v);
     // ---- the cables, over everything on the desk ----
-    for (const r of v.ropes) this.cable(r.rope, CABLE_COL[r.col % CABLE_COL.length], r.level, v.t);
+    // (the SEQ cable is always amber, like its jacks)
+    for (const r of v.ropes) this.cable(r.rope, r.from === 'gb.seq' ? SEQ_COL : CABLE_COL[r.col % CABLE_COL.length], r.level, v.t);
     if (v.dragging) this.cable(v.dragging.rope, CABLE_COL[v.dragging.col % CABLE_COL.length], 0, v.t);
     // a jack picked up from the keyboard: a ring round it
     if (v.selected) {
@@ -594,9 +616,9 @@ export class Desk {
     // the pads: lit in their track's colour when hit; the chosen track's pad glows faintly
     for (let i = 0; i < 16; i++) {
       const c = this.ctls.find(x => x.id === `gb.pad${i}`)!;
-      const tr = i < 8 ? i : 8;
+      const tr = i;
       const f = v.padFlash[i];
-      const chosen = (i < 8 && v.track === i) || (i >= 8 && v.track === 8);
+      const chosen = v.track === i;
       if (f > 0.02 || chosen) {
         const col = TRACK_COL[tr];
         const k = Math.max(f, chosen ? 0.22 : 0);
@@ -606,8 +628,9 @@ export class Desk {
         }
         if (f > 0.3) this.glow(c.x + c.w / 2, c.y + c.h / 2, 16, col, f * 0.6);
       }
-      // a tiny number in the corner
-      this.ltext(c.x + 2, c.y + 2, String(i + 1), [120, 116, 110]);
+      // the drum's name on it
+      const name = TRACK_SHORT[TRACKS[i]];
+      this.ltext(c.x + c.w / 2, c.y + 7, name, f > 0.5 ? [70, 60, 56] : [104, 100, 96], true);
     }
     // the steps: their LEDs (the chosen track's hits; the playhead brightest)
     const pat = p.pats[p.cur];
@@ -633,6 +656,7 @@ export class Desk {
       const k = v.lit[c.id] ?? 0;
       if (k > 0.05) {
         const col: RGB = c.id === 'gb.rec' ? LED_RED : c.id === 'gb.play' ? LED_GREEN : AMBER;
+        if (c.id.startsWith('gb.kit')) { this.glow(c.x + c.w / 2, c.y + c.h / 2, 8, AMBER, k * 0.5); continue; }
         this.erect(c.x + 2, c.y + 2, c.w - 4, c.h - 4, dk(col, 0.4 + 0.6 * k));
         this.glow(c.x + c.w / 2, c.y + c.h / 2, 10, col, k * 0.5);
       }
