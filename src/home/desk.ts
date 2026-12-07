@@ -19,8 +19,8 @@ import { text, textW } from './font';
 import type { Light } from './palettes';
 import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './model';
 import {
-  WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, DRAWER, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
-  MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, SNACKS, ZOOMS, GBB,
+  WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, CABINET, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
+  MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, SNACKS, ZOOMS, GBB, STRIP, STRIP_BTNS, TRAY, trayPedal,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -90,6 +90,10 @@ export interface View {
   lampOn: boolean;
   drawer: number;                        // how far the drawer is open (0–1)
   drawerPedals: PedalKind[];
+  /** A pedal being dragged out of the drawer: where (art px), and the board slot under it (−1 none). */
+  pedalDrag: { kind: PedalKind; x: number; y: number; slot: number } | null;
+  /** The wall strip: what can be undone or redone, and RESET waiting for its second press. */
+  canUndo: boolean; canRedo: boolean; resetArmed: boolean; midiOn: boolean;
   phoneText: string[]; phoneFlash: number; metronome: boolean;
   muted: boolean; volume: number;
   tip: string[];
@@ -226,11 +230,25 @@ export class Desk {
     this.rect(lb.x, lb.y, lb.w, 1, [120, 122, 130]);
     this.rect(lb.x, lb.y + lb.h - 1, lb.w, 1, [36, 36, 42]);
     for (const bx of [lb.x + 3, lb.x + lb.w - 6]) this.rect(bx, lb.y + 3, 3, 5, [110, 112, 120]);   // its end caps
-    // the drawer's front and handle
-    const d = DRAWER;
-    this.rect(d.x, WH - 6, d.w, 6, dk(WOOD, 0.55));
-    this.rect(d.x + d.w / 2 - 14, WH - 4, 28, 2, METAL);
-    this.label(d.x + 6, WH - 5, '', INK);
+    // left of the light: the pedal drawer, a wooden cabinet on the wall (its handle in the middle)
+    const d = CABINET;
+    this.castShadow({ x: d.x, y: d.y, w: d.w, h: d.h }, 1, 3, 0.5);
+    this.rect(d.x, d.y, d.w, d.h, dk(WOOD, 0.8));
+    this.rect(d.x, d.y, d.w, 1, WOOD);
+    this.rect(d.x, d.y + d.h - 1, d.w, 1, dk(WOOD, 0.45));
+    this.rect(d.x + 42, d.y + 2, d.w - 44, d.h - 4, dk(WOOD, 0.66));   // the drawer's front (its name lit each frame)
+    this.rect(d.x + 82, d.y + 5, 16, 2, METAL);                        // its handle
+    this.rect(d.x + 82, d.y + 7, 16, 1, dk(METAL, 0.6));
+    // right of the light: the studio strip, the light's own grey; its buttons' names lit each frame
+    const sb = STRIP;
+    this.castShadow({ x: sb.x, y: sb.y, w: sb.w, h: sb.h }, 1, 3, 0.5);
+    this.rect(sb.x, sb.y, sb.w, sb.h, [70, 72, 80]);
+    this.rect(sb.x, sb.y, sb.w, 1, [120, 122, 130]);
+    this.rect(sb.x, sb.y + sb.h - 1, sb.w, 1, [36, 36, 42]);
+    for (const c of this.ctls) if (c.dev === 'wall') {
+      this.rect(c.x, c.y, c.w, c.h, c.id === 'wl.reset' ? [104, 64, 60] : [50, 52, 58]);
+      this.rect(c.x, c.y + c.h - 1, c.w, 1, [30, 30, 36]);
+    }
   }
 
   private paintClutter(): void {
@@ -389,7 +407,7 @@ export class Desk {
       this.rect(c.x, c.y, c.w, 1, [120, 116, 108]);
     }
     this.label(s.x + 103, s.y + 3, 'MONO', dk(SYN_BODY, 0.5), true);
-    this.label(s.x + 126, s.y + 3, 'SCALE', dk(SYN_BODY, 0.5), true);
+    this.label(s.x + 126, s.y + 3, 'LOCK', dk(SYN_BODY, 0.5), true);
     // (the octave buttons and the name sit at the right end)
     const r = s.x + s.w;
     this.label(r - 45, s.y + 3, 'OCT', dk(SYN_BODY, 0.5), true);
@@ -551,7 +569,6 @@ export class Desk {
       for (let r = 1; r <= 3.6; r += 0.5) this.lp(c.cx! + s * r + 0.5, c.cy! + co * r + 0.5, c.dev.startsWith('pd.') ? [250, 250, 250] : [236, 232, 220]);
     }
     this.clutter(v);
-    this.drawer(v);
     // ---- the cables, over everything on the desk ----
     // (the SEQ cable is always amber, like its jacks)
     for (const r of v.ropes) this.cable(r.rope, r.from === 'gb.seq' ? SEQ_COL : CABLE_COL[r.col % CABLE_COL.length], r.level, v.t);
@@ -561,7 +578,9 @@ export class Desk {
       const c = this.ctls.find(x => x.id === v.selected);
       if (c) for (let a = 0; a < 24; a++) { const t = (a / 24) * Math.PI * 2 + v.t * 3; this.ep(c.cx! + Math.cos(t) * 6, c.cy! + Math.sin(t) * 6, a % 3 ? [255, 230, 120] : [255, 255, 255]); }
     }
+    this.drawer(v);
     this.zoomButtons(v);
+    this.pedalDrag(v);
     // sparks (a cable that would loop back on itself)
     for (const s of v.sparks) for (let i = 0; i < 10; i++) {
       const a = i * 2.4 + s.x, r = s.age * 40 * (0.5 + hash(i, 1, s.y | 0));
@@ -853,30 +872,61 @@ export class Desk {
   }
 
   private drawer(v: View): void {
-    if (v.drawer < 0.01) return;
-    // the drawer slides out of the desk's front: a tray with the pedals not on the board
-    const h = Math.round(86 * v.drawer), y0 = WH - 6 - h;
-    const x0 = 150, w = 340;
-    for (let y = y0; y < WH - 6; y++) for (let x = x0; x < x0 + w; x++) {
-      const edge = x < x0 + 4 || x >= x0 + w - 4 || y < y0 + 4;
-      this.lp(x, y, edge ? [110, 70, 44] : [64, 42, 28]);
+    // the strip's buttons: their names lit (dim when there's nothing to undo or redo; RESET red while it waits)
+    const blink = Math.sin(v.t * 8) > 0;
+    for (const [id, name] of STRIP_BTNS) {
+      const c = this.ctls.find(x => x.id === id);
+      if (!c) continue;
+      const k = v.lit[id] ?? 0;
+      const off = (id === 'wl.undo' && !v.canUndo) || (id === 'wl.redo' && !v.canRedo);
+      let col: RGB = off ? [86, 84, 80] : [190, 184, 170];
+      if (id === 'wl.midi' && v.midiOn) col = LED_GREEN;
+      if (id === 'wl.reset') col = v.resetArmed ? (blink ? LED_RED : [120, 40, 36]) : [230, 170, 160];
+      if (k > 0.05) col = lt(AMBER, 0.3);
+      this.etext(c.x + Math.ceil(c.w / 2), c.y + 2, name, col, true);
+      if (k > 0.05 || (id === 'wl.reset' && v.resetArmed)) this.glow(c.x + c.w / 2, c.y + c.h / 2, 9, id === 'wl.reset' ? LED_RED : AMBER, 0.3 * Math.max(k, 0.6));
     }
+    // the drawer's name, lit (amber while it's out)
+    this.etext(CABINET.x + 61, CABINET.y + 4, 'PEDALS', v.drawer > 0.5 ? lt(AMBER, 0.3) : [190, 184, 170], true);
+    if (v.drawer < 0.01) return;
+    // the tray slides down out of the cabinet, over the speaker: the pedals not on the board
+    const T = TRAY, h = Math.round(T.h * v.drawer), y0 = T.y, shift = h - T.h;
+    for (let y = y0; y < y0 + h; y++) for (let x = T.x; x < T.x + T.w; x++) {
+      const edge = x < T.x + 2 || x >= T.x + T.w - 2 || y >= y0 + h - 3;
+      this.lp(x, y, edge ? lt(WOOD, 0.05) : dk(WOOD, 0.42));
+    }
+    for (let x = T.x; x < T.x + T.w; x++) this.lp(x, y0 + h, [20, 14, 10]);   // its shadow
     v.drawerPedals.forEach((kind, i) => {
-      const bx = x0 + 10 + i * 54, by = y0 + 10;
-      if (by > WH - 20) return;
-      this.miniPedal(kind, bx, by);
+      if (v.pedalDrag?.kind === kind) return;
+      const b = trayPedal(i);
+      this.miniPedal(kind, b.x, b.y + shift, y0);
     });
   }
-  /** A pedal in the drawer: the same body, drawn smaller (no knobs to turn). */
-  miniPedal(kind: PedalKind, x: number, y: number): void {
-    const col = hexRGB(PEDALS[kind].colour);
-    for (let j = 0; j < 66; j++) for (let i = 0; i < 44; i++) {
-      if ((i < 2 || i > 41) && (j < 2 || j > 63)) continue;
-      this.lp(x + i, y + j, j > 60 ? dk(col, 0.6) : i === 0 || j === 0 ? lt(col, 0.2) : col);
+  /** The pedal being dragged, held up under the pointer; and the pedal on the board it would take the place of. */
+  private pedalDrag(v: View): void {
+    const d = v.pedalDrag;
+    if (!d) return;
+    if (d.slot >= 0) {
+      const b = pedalBox(d.slot);
+      for (let x = b.x - 2; x < b.x + b.w + 2; x++) { this.ep(x, b.y - 2, AMBER); this.ep(x, b.y + b.h + 1, AMBER); }
+      for (let y = b.y - 2; y < b.y + b.h + 2; y++) { this.ep(b.x - 2, y, AMBER); this.ep(b.x + b.w + 1, y, AMBER); }
+      this.glow(b.x + b.w / 2, b.y + b.h / 2, 40, AMBER, 0.25);
     }
-    this.ltext(x + 22, y + 8, PEDALS[kind].label, dk(col, 0.35), true);
-    for (let k = 0; k < 3; k++) this.ldisc(x + 9 + k * 13, y + 22, 3.5, [26, 26, 28]);
-    this.ldisc(x + 22, y + 46, 6, [180, 182, 190]);
+    const x = Math.round(d.x - TRAY.pw / 2), y = Math.round(d.y - TRAY.ph / 2);
+    for (let j = 0; j < TRAY.ph; j++) for (let i = 0; i < TRAY.pw; i++) { const k = (y + j + 4) * WW + x + i + 4; if (x + i + 4 < WW && k >= 0 && k < this.px.length) this.px[k] = this.darker(this.px[k]); }
+    this.miniPedal(d.kind, x, y, 0);
+  }
+  /** A pedal in the drawer: the same body, drawn small (no knobs to turn); nothing above `top` (the cabinet hides it). */
+  miniPedal(kind: PedalKind, x: number, y: number, top: number): void {
+    const col = hexRGB(PEDALS[kind].colour), W = TRAY.pw, H = TRAY.ph;
+    const lp = (px: number, py: number, c: RGB) => { if (py >= top) this.lp(px, py, c); };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      if ((i < 1 || i > W - 2) && (j < 1 || j > H - 2)) continue;
+      lp(x + i, y + j, j > H - 4 ? dk(col, 0.6) : i === 0 || j === 0 ? lt(col, 0.2) : col);
+    }
+    if (y + 3 >= top) this.ltext(x + W / 2, y + 3, PEDALS[kind].label, dk(col, 0.35), true);
+    for (let k = 0; k < 3; k++) for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) if (i * i + j * j <= 5) lp(x + 7 + k * 8 + i, y + 16 + j, [26, 26, 28]);
+    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (i * i + j * j <= 17) lp(x + W / 2 + i, y + 31 + j, i + j < -2 ? [220, 222, 228] : [170, 172, 180]);
   }
 
   private cable(r: Rope, col: RGB, level: number, t: number): void {

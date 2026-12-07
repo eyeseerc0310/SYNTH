@@ -17,7 +17,7 @@ import {
   WAVES, FTYPES, LFO_TARGETS, ARP_MODES, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
-import { VIEWS, WW, WH, ZOOMS, pedalBox, type Ctl } from './layout';
+import { VIEWS, WW, WH, ZOOMS, pedalBox, trayPedal, type Ctl } from './layout';
 import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
@@ -42,7 +42,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const TIPS: string[][] = [
   ['PRESS', 'PLAY'], ['DRAG A', 'CABLE'], ['ESC =', 'ZOOM', 'OUT'], ['GEN =', 'A NEW', 'BEAT'], ['REC +', 'PADS'],
   ['+ ZOOMS', 'IN'], ['DBL-CLK', 'RESETS', 'A KNOB'], ['TAPE =', '4', 'TRACKS'], ['SHIFT', 'FINE', 'TUNE'], ['LIGHT', 'ON/OFF'],
-  ['< > =', 'DRUM', 'KITS'], ['SYNTH =', 'NOTE', 'PAGES'],
+  ['< > =', 'DRUM', 'KITS'], ['SYNTH =', 'NOTE', 'PAGES'], ['PEDALS', 'DRAWER', 'TOP LEFT'],
 ];
 const TIP_SAYS = [
   'Press Play (or Space) to hear the beat.', 'Drag from one jack to another to patch a cable. Click a cable to pull it out.',
@@ -51,6 +51,7 @@ const TIP_SAYS = [
   'Double-click a knob to set it back.', 'The cassette is a 4-track: START records the speakers onto an empty track (or plays them all), the arrows choose the track, hold STOP to erase it.',
   'Hold Shift while turning a knob for fine steps.', 'Click the light bar at the top to turn it off or on.',
   'The arrows by KIT on the groovebox change the drum kit.', 'Press SYNTH on the groovebox: the pads become 16 pages of synth notes. Play a key to choose the note, then press the steps. The amber SEQ cable must be patched.',
+  'The PEDALS drawer on the wall, top left, holds the spare pedals: open it and drag one onto a pedal on the board to swap them.',
 ];
 
 export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandle {
@@ -103,14 +104,16 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
 
   // ---------- undo ----------
   let undo: string[] = [JSON.stringify(p)], redo: string[] = [];
-  let undoT = 0;
+  let undoT = 0, undoPending = false;
   /** Something changed: the sound follows, it's saved, and (a moment later) it's one step to undo. */
   function commit(rebake = false): void {
     studio.sync();
     save();
     if (rebake) bake();
     clearTimeout(undoT);
+    undoPending = true;
     undoT = window.setTimeout(() => {
+      undoPending = false;
       const now = JSON.stringify(p);
       if (now === undo[undo.length - 1]) return;
       undo.push(now);
@@ -130,6 +133,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   }
   function doUndo(): void {
     clearTimeout(undoT);
+    undoPending = false;
     const now = JSON.stringify(p);
     if (now !== undo[undo.length - 1]) undo.push(now);
     if (undo.length < 2) { announce('Nothing to undo'); return; }
@@ -137,6 +141,23 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     restore(undo[undo.length - 1]);
     announce('Undone');
   }
+  /** RESET: a fresh project (the one before stays a step back in Undo). */
+  function resetProject(): void {
+    clearTimeout(undoT);
+    undoPending = false;
+    const was = JSON.stringify(p);
+    stopPlay();
+    p = newProject();
+    studio.setProject(p);
+    if (undo[undo.length - 1] !== was) undo.push(was);
+    undo.push(JSON.stringify(p));
+    redo = [];
+    synMode = false; track = 0; drumSel = 0; synPage = 0; studio.page = 0;
+    bake(); buildControls(); refreshAll(); save();
+    notify(['FRESH', 'START']);
+    announce('A fresh project. Undo brings the last one back.');
+  }
+  let resetArmed = 0;
   function doRedo(): void {
     const next = redo.pop();
     if (!next) { announce('Nothing to redo'); return; }
@@ -229,7 +250,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     view = to;
     place(true);
     hideTip();
-    const names: Record<string, string> = { desk: 'The whole desk', gb: 'The groovebox', syn: 'The synth: keys A to K play it', board: 'The pedals', mx: 'The mixer', spk: 'The speakers' };
+    const names: Record<string, string> = { desk: 'The whole desk', gb: 'The groovebox', syn: 'The synth: keys A to K play it', board: 'The pedals', mx: 'The mixer', spk: 'The speakers', drawer: 'The pedal drawer and the pedalboard' };
     announce(names[to] ?? to);
   }
   // world position of a pointer
@@ -265,6 +286,11 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         get: () => list.indexOf(S[k] as string) / (list.length - 1), set: v => { S[k] = list[Math.round(v * (list.length - 1))]; },
         text: v => (names ?? list.map(x => x.toUpperCase()))[Math.round(v * (list.length - 1))], def: 0, steps: list.length,
       });
+      if (k === 'key') return { get: () => p.root / 11, set: v => { p.root = Math.round(v * 11); }, text: v => `KEY ${NOTE_NAMES[Math.round(v * 11)]}`, def: 9 / 11, steps: 12 };
+      if (k === 'scale') {
+        const list: ScaleId[] = ['minor', 'major', 'dorian', 'penta'];
+        return { get: () => list.indexOf(p.scale) / 3, set: v => { p.scale = list[Math.round(v * 3)]; }, text: v => list[Math.round(v * 3)].toUpperCase(), def: 0, steps: 4 };
+      }
       if (k === 'w1' || k === 'w2') return listed(WAVES);
       if (k === 'ftype') return listed(FTYPES, ['LOW PASS', 'HIGH PASS', 'BAND PASS']);
       if (k === 'lfoTarget') return listed(LFO_TARGETS);
@@ -584,6 +610,18 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       case 'cl.light': s.lampOn = !s.lampOn; save(); bake(); announce(s.lampOn ? 'Light on' : 'Light off'); return;
       case 'zm.gb': case 'zm.syn': case 'zm.board': case 'zm.mx': { const to = id.slice(3) as ViewId; zoom(view === to ? 'desk' : to); return; }
       case 'tp.start': void tapeGo(); return;
+      case 'wl.undo': flash(id); doUndo(); return;
+      case 'wl.redo': flash(id); doRedo(); return;
+      case 'wl.wav': flash(id); saveTape(); return;
+      case 'wl.midi': flash(id); void midi(); return;
+      case 'wl.reset':
+        if (performance.now() > resetArmed) {
+          resetArmed = performance.now() + 3000;
+          notify(['RESET?', 'PRESS', 'AGAIN']);
+          announce('Press RESET again to start a fresh project (Undo brings this one back)');
+          return;
+        }
+        resetArmed = 0; resetProject(); return;
       case 'tp.prev': case 'tp.next': {
         const tp = studio.tape;
         if (tp.state !== 'stopped') { announce('Stop the tape to change track'); return; }
@@ -837,19 +875,56 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     announce(`${PEDALS[k].name} moved to slot ${to + 1}`);
   }
   const drawerPedals = () => PEDAL_KINDS.filter(k => !p.board.includes(k));
+  let drawerFrom: ViewId | null = null;
+  let pedalDrag: { kind: PedalKind; id: number; x0: number; y0: number; moved: boolean; x: number; y: number; slot: number } | null = null;
   function toggleDrawer(): void {
     drawerOpen = !drawerOpen;
+    // (from a device zoomed in, or on a small screen, the camera goes to the drawer and the pedals together)
+    if (drawerOpen && (view !== 'desk' || innerWidth < 900)) { drawerFrom = view; zoom('drawer'); }
+    else if (!drawerOpen && view === 'drawer') { zoom(drawerFrom && drawerFrom !== 'drawer' ? drawerFrom : 'desk'); drawerFrom = null; }
     buildControls();
-    announce(drawerOpen ? `The drawer: ${drawerPedals().map(k => PEDALS[k].name).join(', ')}. Choose one to swap it onto the board.` : 'Drawer closed');
+    announce(drawerOpen ? `The pedal drawer: ${drawerPedals().map(k => PEDALS[k].name).join(', ')}. Drag one onto a pedal on the board to swap it in.` : 'Drawer closed');
   }
+  /** The board's slot at a point (art px), or −1. */
+  const slotAt = (x: number, y: number) => {
+    for (let i = 0; i < 5; i++) { const b = pedalBox(i); if (x >= b.x - 4 && x < b.x + b.w + 4 && y >= b.y - 6 && y < b.y + b.h + 6) return i; }
+    return -1;
+  };
   function buildDrawer(): void {
     drawerPedals().forEach((kind, i) => {
       const b = document.createElement('button');
+      const box = trayPedal(i);
       b.type = 'button';
       b.className = 'hb-c drawer-pedal';
-      Object.assign(b.style, { left: `${160 + i * 54}px`, top: `${WH - 6 - 86 + 10}px`, width: '44px', height: '66px' });
-      b.setAttribute('aria-label', `${PEDALS[kind].name}: swap it onto the board in place of the ${PEDALS[p.board[lastSlot]].name}`);
-      b.addEventListener('click', () => swapIn(kind, lastSlot));
+      Object.assign(b.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+      b.setAttribute('aria-label', `${PEDALS[kind].name}: drag it onto a pedal on the board (Enter swaps it in for the ${PEDALS[p.board[lastSlot]].name})`);
+      // drag it out of the drawer and drop it on a pedal on the board: they swap
+      b.addEventListener('pointerdown', e => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        try { b.setPointerCapture(e.pointerId); } catch { /* gone */ }
+        const w = toWorld(e);
+        pedalDrag = { kind, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, x: w.x, y: w.y, slot: -1 };
+      });
+      b.addEventListener('pointermove', e => {
+        const d = pedalDrag;
+        if (!d || d.id !== e.pointerId) return;
+        if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > 5) d.moved = true;
+        const w = toWorld(e);
+        d.x = w.x; d.y = w.y; d.slot = d.moved ? slotAt(w.x, w.y) : -1;
+      });
+      const end = (e: PointerEvent, drop: boolean) => {
+        const d = pedalDrag;
+        if (!d || d.id !== e.pointerId) return;
+        pedalDrag = null;
+        if (!d.moved) { announce(`${PEDALS[kind].name}: drag it onto a pedal on the board to swap it in`); return; }
+        if (drop && d.slot >= 0) swapIn(kind, d.slot);
+        else announce('Drop it on a pedal on the board to swap them');
+      };
+      b.addEventListener('pointerup', e => end(e, true));
+      b.addEventListener('pointercancel', e => end(e, false));
+      // (from the keyboard: Enter swaps it in for the pedal last chosen)
+      b.addEventListener('click', e => { if (e.detail === 0) swapIn(kind, lastSlot); });
       layer.appendChild(b);
     });
   }
@@ -1102,11 +1177,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   add(gp, choice('Style', GEN_STYLES.map(x => ({ value: x.id, text: x.name })), () => s.style, v => { s.style = v; save(); }));
   add(gp, slider({ label: 'Wildness', ends: ['plain', 'wild'], get: () => s.wild, set: v => { s.wild = v; save(); } }));
   actions(gp, [
-    ['New beat', 'Write a new beat in this style into the pattern playing (GEN)', () => genNow()],
     ['+ tempo', 'Set the tempo and swing for this style', () => { const st = GEN_STYLES.find(x => x.id === s.style)!; p.bpm = st.bpm; p.swing = st.swing; commit(); refreshAll(); announce(`${st.bpm} BPM`); }],
     ['Clear', 'Clear the whole pattern playing', () => { p.pats[p.cur] = emptyPattern(); commit(); refreshAria(); announce(`Pattern ${PAT_NAME[p.cur]} cleared`); }],
   ]);
-  add(gp, slider({ label: 'Swing', get: () => Math.round(p.swing * 100), set: v => { p.swing = v / 100; commit(); } }));
   // the song: a row of up to eight patterns, each tap cycles A–D, then off
   const songRow = document.createElement('div');
   songRow.className = 'o-row hb-song';
@@ -1132,10 +1205,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     b.hidden = i > p.chain.length;
     b.setAttribute('aria-label', i < p.chain.length ? `Song slot ${i + 1}: pattern ${PAT_NAME[p.chain[i]]} (press to change)` : 'Add a pattern to the song');
   }));
-  add(gp, choice('Song', [{ value: 0, text: 'Loop' }, { value: 1, text: 'Song' }], () => (p.chainOn ? 1 : 0), v => { p.chainOn = v === 1; commit(); }));
-  add(gp, choice('Key', NOTE_NAMES.map((n, i) => ({ value: i, text: n })).filter((_, i) => [0, 2, 4, 5, 7, 9, 11].includes(i)), () => p.root, v => { p.root = v; commit(); }));
-  add(gp, choice('Scale', (['minor', 'major', 'dorian', 'penta'] as ScaleId[]).map(v => ({ value: v, text: v === 'penta' ? 'Penta' : v[0].toUpperCase() + v.slice(1) })), () => p.scale, v => { p.scale = v; commit(); }));
-  add(gp, choice('Kit', KITS.map((k, i) => ({ value: i, text: k[0] + k.slice(1).toLowerCase() })), () => p.kit, v => { p.kit = v; commit(); }));
   hint(gp, 'DRUMS: each of the 16 pads is a drum, and the arrows by KIT change the kit. SYNTH: the pads become 16 pages of synth notes (the drums play on). Choose a page with a pad, play a key on the synth to choose the note, then press the steps to place it; pages with notes stay lit. The amber SEQ cable from the groovebox to the synth must be patched. REC writes what you play. STEP, VEL, PROB and RAT choose what the step buttons set.');
 
   // SYNTH: presets, and saving your own
@@ -1174,42 +1243,14 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       try { localStorage.setItem(SYNTHS_KEY, JSON.stringify(u)); } catch { /* */ }
       presetName = name; refreshUser(); refreshPanel(); announce(`Saved ${name}`);
     }],
-    ['MIDI', 'Play the synth from a MIDI keyboard', () => void midi()],
     ['Panic', 'All notes off', () => { studio.allOff(); keysDown.clear(); announce('All notes off'); }],
   ]);
-  add(sp, slider({ label: 'Level', get: () => Math.round(p.synth.level * 100), set: v => { p.synth.level = v / 100; commit(); } }));
-  add(sp, slider({ label: 'Cutoff', get: () => Math.round(p.synth.cut * 100), set: v => { p.synth.cut = v / 100; commit(); } }));
-  add(sp, slider({ label: 'Filter sustain', get: () => Math.round(p.synth.fs * 100), set: v => { p.synth.fs = v / 100; commit(); } }));
-  add(sp, slider({ label: 'Filter release', get: () => Math.round(p.synth.fr * 100), set: v => { p.synth.fr = v / 100; commit(); } }));
   const midiNote = hint(sp, 'Zoom in on the synth and the A–K row plays it (W, E, T, Y, U for the black keys; Z and X change octave).');
   refreshers.push(() => { midiNote.textContent = `${midiOn ? 'MIDI is on. ' : ''}Zoom in on the synth and the A–K row plays it (W, E, T, Y, U for the black keys; Z and X change octave).`; });
 
-  // PEDALS: which five are on the board, in order
+  // PEDALS: the cables (the pedals themselves, their order and the drawer are all on the desk)
   const bp = page.panes.board;
-  const boardRows = document.createElement('div');
-  boardRows.className = 'hb-board';
-  bp.appendChild(boardRows);
-  const refreshBoard = () => {
-    boardRows.textContent = '';
-    p.board.forEach((kind, slot) => {
-      const row = document.createElement('div');
-      row.className = 'o-row hb-slot';
-      const name = document.createElement('span');
-      name.className = 'o-label';
-      name.textContent = `${slot + 1}. ${PEDALS[kind].name}`;
-      const mk = (t: string, label: string, fn: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'px-btn'; b.textContent = t; b.setAttribute('aria-label', label); b.addEventListener('click', fn); return b; };
-      const pd = p.pedals.find(x => x.kind === kind)!;
-      row.append(name,
-        mk(kind === 'loop' ? 'REC' : pd.on ? 'ON' : 'OFF', `${PEDALS[kind].name}: ${kind === 'loop' ? 'record' : pd.on ? 'on (press for off)' : 'off (press for on)'}`, () => { stomp(kind); refreshBoard(); }),
-        mk('◀', `Move ${PEDALS[kind].name} left`, () => { if (slot > 0) { movePedal(slot, slot - 1); refreshBoard(); } }),
-        mk('▶', `Move ${PEDALS[kind].name} right`, () => { if (slot < 4) { movePedal(slot, slot + 1); refreshBoard(); } }),
-        mk('SWAP', `Swap ${PEDALS[kind].name} for the next pedal in the drawer`, () => { swapIn(drawerPedals()[0], slot); refreshBoard(); }));
-      boardRows.appendChild(row);
-    });
-  };
-  refreshers.push(refreshBoard);
   actions(bp, [
-    ['Drawer', 'Open the drawer of pedals', () => toggleDrawer()],
     ['Re-patch', 'Put the starting cables back', () => { p.cables = newProject().cables; commit(); refreshAria(); announce('The starting patch is back'); }],
     ['Unplug all', 'Pull every cable out', () => { p.cables = []; commit(); refreshAria(); announce('Every cable pulled out: no sound reaches the speakers'); }],
   ]);
@@ -1218,8 +1259,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   // DESK: the light, the lamp, your projects, the tape
   const dp = page.panes.desk;
   add(dp, choice('Light', [...LIGHTS.map((l, i) => ({ value: i, text: l.name === 'Golden' ? 'Gold' : l.name === 'Morning' ? 'Morn' : l.name })), { value: LIVE, text: 'Live' }], () => s.light, v => { s.light = v; liveT = -1e9; save(); bake(); }));
-  add(dp, choice('Light', [{ value: 1, text: 'On' }, { value: 0, text: 'Off' }], () => (s.lampOn ? 1 : 0), v => { s.lampOn = v === 1; save(); bake(); }));
-  add(dp, choice('Click', [{ value: 0, text: 'Off' }, { value: 1, text: 'On' }], () => (s.metronome ? 1 : 0), v => { s.metronome = v === 1; studio.metronome = s.metronome; save(); }));
   const nameRow = document.createElement('div');
   nameRow.className = 'o-row hb-name';
   nameRow.innerHTML = '<label class="o-label" for="hb-name">Project</label><input id="hb-name" class="hb-input" maxlength="40" autocomplete="off">';
@@ -1230,12 +1269,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   actions(dp, [
     ['Save', 'Save this project in the notebook', () => saveProject()],
     ['Share', 'Copy a link to this project', () => void share()],
-    ['Tape', 'Save the cassette’s four tracks as one WAV (or, when it’s empty, a few bars of what the speakers play)', () => saveTape()],
-  ]);
-  actions(dp, [
-    ['New', 'A fresh project (the beat you start with)', () => { stopPlay(); p = newProject(); studio.setProject(p); undo = [JSON.stringify(p)]; redo = []; bake(); buildControls(); refreshAll(); save(); announce('A new project'); }],
-    ['Undo', 'Undo (Ctrl+Z)', () => doUndo()],
-    ['Redo', 'Redo (Ctrl+Shift+Z)', () => doRedo()],
   ]);
   const list = document.createElement('div');
   list.className = 'hb-projects';
@@ -1337,6 +1370,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');
   const view0: View = {
     t: 0, dt: 0, p, knob: {}, lit, padFlash, playhead: -1, track: 0, mode: 0, gbScreen: [], synScreen: [], meters: [0, 0, 0, 0], out: 0, pump: 0,
+    pedalDrag: null, canUndo: false, canRedo: false, resetArmed: false, midiOn: false,
     synMode: false, page: 0, pagesUsed: new Array<boolean>(16).fill(false), tapeTrack: 0, tapeState: 'stopped', tapeHas: [false, false, false, false], tapePos: -1,
     keysDown, pedalOn: {}, loop: { state: 'empty', pos: 0, len: 0 }, ropes: [], dragging: null, lampOn: true, drawer: 0, drawerPedals: [],
     phoneText: [], phoneFlash: 0, metronome: false, muted: false, volume: 0.75, tip: [], tape: -1, playing: false, recording: false,
@@ -1433,6 +1467,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     // the clutter
     drawerK += ((drawerOpen ? 1 : 0) - drawerK) * Math.min(1, dt * 8);
     v.drawer = drawerK; v.drawerPedals = drawerPedals();
+    v.pedalDrag = pedalDrag && pedalDrag.moved ? { kind: pedalDrag.kind, x: pedalDrag.x, y: pedalDrag.y, slot: pedalDrag.slot } : null;
+    v.canUndo = undo.length > 1 || undoPending; v.canRedo = redo.length > 0;
+    v.resetArmed = performance.now() < resetArmed; v.midiOn = midiOn;
     v.lampOn = s.lampOn; v.metronome = s.metronome; v.muted = s.muted; v.volume = s.volume / 100;
     v.tape = tape; v.playing = st.playing; v.recording = st.recording; v.view = view;
     v.tip = TIPS[tipI];
