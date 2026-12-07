@@ -165,6 +165,17 @@ export function newProject(): Project {
   return p;
 }
 
+/** A blank slate (RESET): no beats, no notes, no cables, every pedal off, every knob where it starts. */
+export function blankProject(): Project {
+  const p = newProject();
+  p.pats = [0, 1, 2, 3].map(() => emptyPattern());
+  p.chain = [0];
+  p.swing = 0;
+  p.cables = [];
+  for (const pd of p.pedals) pd.on = false;
+  return p;
+}
+
 // ---------- checking what comes in (saved, or from a link) ----------
 const num = (v: unknown, d: number, lo = 0, hi = 1) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const int = (v: unknown, d: number, lo: number, hi: number) => Math.round(num(v, d, lo, hi));
