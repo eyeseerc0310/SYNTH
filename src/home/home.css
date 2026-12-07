@@ -38,6 +38,21 @@ body.home.paused .place-canvas { filter: none; }
   white-space: nowrap;
 }
 .hb-tip.on { opacity: 1; }
+/* the cables: a clip under the pointer can be moved; a cable can be taken hold of */
+.on-pin, .on-pin * { cursor: move !important; }
+.on-cable canvas, .on-cable .hb-ctls { cursor: grab; }
+/* a cable's right-click menu */
+.hb-menu {
+  position: fixed; z-index: 31; display: none;
+  padding: 3px; background: rgba(20, 16, 14, .94); box-shadow: 0 0 0 2px rgba(255, 240, 210, .5);
+}
+.hb-menu.on { display: block; }
+.hb-menu button {
+  display: block; padding: 6px 10px 5px; border: 0; background: none; color: #fff4dc;
+  font: 16px/1 var(--o-px); letter-spacing: 1px; cursor: pointer;
+}
+.hb-menu button:hover, .hb-menu button:focus-visible { background: rgba(255, 200, 120, .25); outline: none; }
+.hb-menu button:disabled { color: rgba(255, 244, 220, .4); cursor: default; background: none; }
 body.quiet .hb-tip { opacity: 0; }
 
 /* the camera's buttons: in the top bar */

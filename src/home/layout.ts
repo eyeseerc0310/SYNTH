@@ -5,7 +5,7 @@
 // invisible control over each one, so mouse, touch, keyboard and screen
 // reader all reach the same things.
 
-import { GROUPS, PEDALS, TRACKS, TRACK_NAME, type PedalKind } from './model';
+import { PEDALS, TRACKS, TRACK_NAME, type PedalKind } from './model';
 
 export const WW = 640, WH = 360;
 
@@ -51,8 +51,8 @@ export const DEVICES = [GB, SYN, BOARD, MX, SPK_L, SPK_R];
 /** The boxes the camera zooms to. */
 export const VIEWS: Record<string, Box> = {
   desk: { x: 0, y: 0, w: WW, h: WH },
-  gb: { x: GB.x - 6, y: GB.y - 11, w: GB.w + 14, h: GB.h + 17 },
-  syn: { x: SYN.x - 6, y: SYN.y - 15, w: SYN.w + 14, h: SYN.h + 21 },
+  gb: { x: GB.x - 6, y: GB.y - 20, w: GB.w + 14, h: GB.h + 26 },
+  syn: { x: SYN.x - 6, y: SYN.y - 20, w: SYN.w + 14, h: SYN.h + 26 },
   board: { x: BOARD.x - 6, y: BOARD.y - 10, w: BOARD.w + 14, h: BOARD.h + 16 },
   mx: { x: MX.x - 8, y: MX.y - 10, w: MX.w + 16, h: MX.h + 16 },
   spk: { x: 0, y: 10, w: 112, h: 120 },
@@ -68,7 +68,8 @@ export const ZOOMS: { view: 'gb' | 'syn' | 'board' | 'mx'; name: string; x: numb
 
 // ---------- the clutter (what you can touch) ----------
 export const MUG: Box = { x: 592, y: 316, w: 40, h: 38 };
-export const PLANT: Box = { x: 576, y: 122, w: 44, h: 52 };
+/** The plant: its pot's middle is at (x + 30, y + 36); its leaves fill the box (clear of the speaker above, the lava lamp left and the cassette below). */
+export const PLANT: Box = { x: 570, y: 120, w: 66, h: 66 };
 export const STICKY: Box = { x: 584, y: 256, w: 50, h: 52 };
 export const LAVA: Box = { x: 546, y: 126, w: 18, h: 52 };
 export const CASSETTE: Box = { x: 544, y: 190, w: 90, h: 50 };
@@ -91,6 +92,22 @@ export const GB_FUNCS = ['fill', 'mute', 'solo', 'clear', 'copy', 'paste', 'gen'
 export const GB_FUNC_LABEL = ['FILL', 'MUTE', 'SOLO', 'CLEAR', 'COPY', 'PASTE', 'GEN', 'SONG'];
 /** The groovebox's buttons (on the right, names printed on them): where each row is. */
 export const GBB = { x: 96, w: 90, play: 56, mode: 69, pat: 88, edit: 107, f1: 120, f2: 131 };
+
+/** The panels along the groovebox's and the synth's backs that hold their jacks (each jack's name printed above it, clear of the cables hanging from it). */
+export const GB_REAR: Box = { x: GB.x + 8, y: GB.y - 15, w: 170, h: 16 };
+export const SYN_REAR: Box = { x: SYN.x + 12, y: SYN.y - 15, w: 58, h: 16 };
+/** The groovebox's jacks: id, the name printed under it, what it's called (read out, and the tooltip's start). */
+export const GB_JACKS: [string, string, string][] = [
+  ['gb.o0', 'KICK', 'KICK out: Kick, Boom (patched, they leave MAIN)'],
+  ['gb.o1', 'SNR', 'SNR out: Snare, Rimshot, Clap (patched, they leave MAIN)'],
+  ['gb.o2', 'HAT', 'HAT out: Closed hat, Open hat, Shaker, Crash, Ride (patched, they leave MAIN)'],
+  ['gb.o3', 'PERC', 'PERC out: Low, Mid and High tom, Conga, Cowbell, Clave (patched, they leave MAIN)'],
+  ['gb.main', 'MAIN', 'Groovebox main out'], ['gb.seq', 'SEQ', 'Groovebox SEQ out (its synth track, to the synth)'],
+];
+/** Where along the panel each jack's middle is (the four group outs together, a gap, MAIN and SEQ). */
+export const GB_JACK_X = [14, 36, 58, 80, 126, 152];
+export const SYN_JACKS: [string, string, string, 'in' | 'out'][] = [['syn.seq', 'SEQ', 'Synth SEQ in (from the groovebox)', 'in'], ['syn.out', 'OUT', 'Synth out', 'out']];
+export const SYN_JACK_X = [14, 42];
 
 /** Where the groovebox's parts are. */
 export const GBL = {
@@ -118,12 +135,9 @@ export const pedalBox = (slot: number): Box => ({ x: BOARD.x + 10 + slot * 56, y
 
 export function controls(board: readonly PedalKind[]): Ctl[] {
   const out: Ctl[] = [];
-  // the groovebox
+  // the groovebox: its jacks in a row on the panel along its back (the four group outs, MAIN, SEQ)
   const g = GB;
-  // the group outs (kick, snare, hats, perc), then MAIN
-  GROUPS.forEach((n, i) => out.push(jack(`gb.o${i}`, 'gb', `${n[0] + n.slice(1).toLowerCase()} drums out`, g.x + 12 + i * 11, g.y + 4, 'out')));
-  out.push(jack('gb.main', 'gb', 'Groovebox main out', g.x + 177, g.y + 4, 'out'));
-  out.push(jack('gb.seq', 'gb', 'Groovebox SEQ out (its synth track, to the synth)', g.x + 183, g.y + 50, 'out'));
+  GB_JACKS.forEach(([id, , label], i) => out.push(jack(id, 'gb', label, GB_REAR.x + GB_JACK_X[i], GB_REAR.y + 11, 'out')));
   // the kit: arrows on the top right (left of MAIN, so its cable hangs clear of them)
   out.push(button('gb.kitprev', 'gb', 'Previous drum kit', g.x + 122, g.y + 1, 13, 9));
   out.push(button('gb.kitnext', 'gb', 'Next drum kit', g.x + 137, g.y + 1, 13, 9));
@@ -144,8 +158,7 @@ export function controls(board: readonly PedalKind[]): Ctl[] {
   GB_FUNCS.forEach((id, i) => out.push(button(`gb.${id}`, 'gb', GB_FUNC_LABEL[i], bx + (i % 4) * 23, g.y + (i < 4 ? GBB.f1 : GBB.f2), 21, 9)));
   // the synth
   const s = SYN;
-  out.push(jack('syn.out', 'syn', 'Synth out', s.x + s.w - 10, s.y + 4, 'out'));
-  out.push(jack('syn.seq', 'syn', 'Synth SEQ in (from the groovebox)', s.x + 3, s.y + 44, 'in'));
+  SYN_JACKS.forEach(([id, , label, dir], i) => out.push(jack(id, 'syn', label, SYN_REAR.x + SYN_JACK_X[i], SYN_REAR.y + 11, dir)));
   out.push(button('syn.prev', 'syn', 'Previous preset', s.x + 78, s.y + 9, 9, 8));
   out.push(button('syn.next', 'syn', 'Next preset', s.x + 78, s.y + 18, 9, 8));
   out.push(button('syn.mono', 'syn', 'MONO', s.x + 94, s.y + 12, 18, 9));

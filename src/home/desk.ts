@@ -19,8 +19,9 @@ import { text, textW } from './font';
 import type { Light } from './palettes';
 import { PEDALS, TRACKS, TRACK_SHORT, type PedalKind, type Project } from './model';
 import {
-  WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, CABINET, GBL, SYNL, WHITE, isBlack, pedalBox, controls,
+  WW, WH, GB, SYN, BOARD, MX, SPK_L, SPK_R, CABINET, GBL, SYNL, isBlack, pedalBox, controls,
   MUG, PLANT, STICKY, LIGHT, LAVA, CASSETTE, PHONE, SNACKS, ZOOMS, GBB, STRIP, STRIP_BTNS, TRAY, trayPedal,
+  GB_REAR, SYN_REAR, GB_JACKS, GB_JACK_X, SYN_JACKS, SYN_JACK_X,
   type Box, type Ctl, type Device,
 } from './layout';
 import type { Rope } from './cables';
@@ -47,6 +48,28 @@ const GB_FACE: Record<string, string> = {
 const gbFace = (id: string): RGB => id === 'gb.rec' ? [150, 52, 48] : id === 'gb.play' ? [60, 126, 78] : id === 'gb.synth' ? [150, 100, 52] : id.startsWith('gb.kit') ? [104, 106, 116] : [84, 86, 94];
 export const CABLE_COL: RGB[] = [[214, 64, 58], [236, 190, 60], [70, 130, 220], [80, 180, 90], [236, 130, 50], [160, 90, 200], [226, 222, 214]];
 
+/** How brightly a pad with notes on it glows when it isn't playing. */
+const DIM = 0.3;
+/** The plant's leaves: all round the pot, a few sizes and greens; those pointing towards you (down) longer, hanging over its rim (drawn last, in front). */
+const LEAVES = (() => {
+  const out: { a: number; len: number; w: number; lift: number; droop: number; sgn: number; dark: RGB; mid: RGB; lit: RGB; rib: RGB; tip: RGB }[] = [];
+  const greens: [RGB, RGB, RGB][] = [[[52, 108, 56], [74, 142, 68], [96, 168, 80]], [[46, 98, 60], [64, 128, 72], [88, 156, 86]], [[60, 116, 50], [86, 152, 64], [112, 178, 82]]];
+  // (most up and out over the back and sides of the pot, its front rim left showing; three hang over it)
+  const n = 17, up = 14;
+  for (let i = 0; i < n; i++) {
+    const a = i < up ? Math.PI - 0.55 + (i / (up - 1)) * (Math.PI + 1.1) + (hash(i, 3, 1) - 0.5) * 0.25 : [1.05, 1.75, 2.35][i - up];
+    const hang = i >= up;
+    const [dark, mid, lit] = greens[i % 3];
+    out.push({
+      a, len: (hang ? 19 : 17) + hash(i, 7, 2) * 7, w: 3 + hash(i, 5, 3) * 1.2,
+      lift: hang ? 0 : 3 + hash(i, 1, 4) * 2, droop: hang ? 8 + hash(i, 2, 5) * 3 : 1.5,
+      sgn: i % 2 ? 1 : -1, dark, mid, lit, rib: lt(lit, 0.25), tip: lt(lit, 0.12),
+    });
+  }
+  // (the far ones first, so the near ones hang in front)
+  return out.sort((p, q) => Math.sin(p.a) - Math.sin(q.a));
+})();
+
 const WOOD: RGB = [148, 98, 60];
 const GB_BODY: RGB = [54, 56, 63];
 const SYN_BODY: RGB = [224, 214, 192];
@@ -69,7 +92,9 @@ export interface View {
   p: Project;
   knob: Record<string, number>;
   lit: Record<string, number>;           // buttons' lights (0–1)
-  padFlash: number[];                    // 0–1 each
+  padFlash: number[];                    // each drum's flash as it plays (0–1, fading back)
+  padsUsed: boolean[];                   // which drums have hits in the pattern (their pads glow dimly)
+  pageFlash: number[];                   // each synth page's flash as it plays (0–1, fading back)
   playhead: number;                      // the step playing (−1 stopped)
   track: number;                         // the track chosen
   synMode: boolean;                      // the groovebox in SYNTH (the pads are the synth's pages)
@@ -82,7 +107,8 @@ export interface View {
   meters: number[];                      // the mixer's three channels and the master (0–1)
   out: number;                           // what's reaching the speakers (0–1)
   pump: number;                          // the speaker cones (0–1, on the kick)
-  keysDown: Set<number>;                 // keys held (semitones from the keyboard's lowest C)
+  keysDown: Set<number>;                 // keys pressed (semitones from the keyboard's lowest C)
+  keysHeld: Set<number>;                 // keys HOLD is holding (and not pressed just now)
   pedalOn: Partial<Record<PedalKind, boolean>>;
   loop: LoopState;
   ropes: { rope: Rope; col: number; level: number; from: string; to: string }[];
@@ -102,6 +128,7 @@ export interface View {
   sparks: { x: number; y: number; age: number }[];
   calm: boolean;
   selected: string | null;               // a jack picked up from the keyboard
+  hoverPin: { x: number; y: number } | null;   // a cable's clip under the pointer (it can be moved)
   view: string;                          // what the camera's on ('desk', or a device: its zoom button turns to zoom out)
 }
 
@@ -142,6 +169,9 @@ export class Desk {
     this.paintSpeaker(SPK_R, false);
     this.paintBoard(p.board);
     this.paintMixer();
+    // (the jacks' panels along the backs, under the fronts of the groovebox and the synth)
+    this.paintRear(GB_REAR, GB_BODY, GB_JACKS, GB_JACK_X, INK, SEQ_COL);
+    this.paintRear(SYN_REAR, [66, 58, 52], SYN_JACKS, SYN_JACK_X, SYN_BODY, SEQ_COL);
     this.paintGroovebox();
     this.paintSynth();
     for (const c of this.ctls) {
@@ -253,10 +283,10 @@ export class Desk {
 
   private paintClutter(): void {
     // the plant's pot (its leaves move: drawn each frame)
-    const px = PLANT.x + 22, py = PLANT.y + 38;
-    this.castDisc(px + 3, py + 4, 12);
-    this.disc(px, py, 12, (dx, dy, d) => d > 0.85 ? [150, 78, 52] : dx + dy < -6 ? [214, 122, 82] : [188, 102, 66]);
-    this.disc(px, py, 9, [70, 50, 36]);
+    const px = PLANT.x + 30, py = PLANT.y + 38;
+    this.castDisc(px + 3, py + 4, 14);
+    this.disc(px, py, 14, (dx, dy, d) => d > 0.87 ? [150, 78, 52] : dx + dy < -7 ? [214, 122, 82] : [188, 102, 66]);
+    this.disc(px, py, 11, (dx, dy) => hash(Math.floor(dx + 20), Math.floor(dy + 20), 9) > 0.8 ? [92, 66, 46] : [70, 50, 36]);
     // the pad of sticky notes: the sheets under the top one showing at its edge (its words are drawn each frame)
     const st = STICKY;
     this.castShadow(st, 2, 3, 0.4);
@@ -376,13 +406,17 @@ export class Desk {
       const mx = c.x + Math.floor(c.w / 2);
       for (let k = 0; k < 3; k++) for (let j = -k; j <= k; j++) this.put(mx + dir * (1 - k), c.y + 4 + j, [250, 246, 236]);
     }
-    this.label(GB.x + 183, GB.y + 41, 'SEQ', SEQ_COL, true);
-    this.label(GB.x + 156, GB.y + 3, 'MAIN', INK);
     this.label(GB.x + 148, GB.y + 158, 'HB-16', [240, 150, 80]);
     // a sticker on its corner
     this.disc(GB.x + 178, GB.y + 160, 5, (_x, _y, d) => d > 0.8 ? [250, 250, 250] : [250, 210, 70]);
     this.put(GB.x + 176, GB.y + 159, INK_DARK); this.put(GB.x + 180, GB.y + 159, INK_DARK);
     for (let i = -2; i <= 2; i++) this.put(GB.x + 178 + i, GB.y + 162 + (Math.abs(i) === 2 ? -1 : 0), INK_DARK);
+  }
+
+  /** A panel along a device's back holding its jacks, each jack's name printed above it. */
+  private paintRear(r: Box, col: RGB, jacks: readonly (readonly [string, string, ...unknown[]])[], xs: number[], ink: RGB, seqInk: RGB): void {
+    this.body({ ...r, front: 0 }, dk(col, 0.92), col, 2);
+    jacks.forEach(([id, name], i) => this.label(r.x + xs[i], r.y + 2, name, id.endsWith('.seq') ? seqInk : ink, true));
   }
 
   private paintSynth(): void {
@@ -575,6 +609,14 @@ export class Desk {
     // (the SEQ cable is always amber, like its jacks)
     for (const r of v.ropes) this.cable(r.rope, r.from === 'gb.seq' ? SEQ_COL : CABLE_COL[r.col % CABLE_COL.length], r.level, v.t);
     if (v.dragging) this.cable(v.dragging.rope, CABLE_COL[v.dragging.col % CABLE_COL.length], 0, v.t);
+    // the clips holding cables to the desk (over all of them), the one under the pointer ringed
+    for (const r of v.ropes) for (const q of r.rope.pins) this.clip(q.x, q.y);
+    if (v.dragging) for (const q of v.dragging.rope.pins) this.clip(q.x, q.y);
+    if (v.hoverPin) {
+      const { x, y } = v.hoverPin;
+      for (let i = -5; i <= 5; i++) for (const [a, b] of [[i, -4], [i, 4]]) if ((i + 5) % 2 === 0) this.ep(x + a, y + b, [255, 230, 120]);
+      for (let j = -3; j <= 3; j++) for (const a of [-6, 6]) if ((j + 3) % 2 === 0) this.ep(x + a, y + j, [255, 230, 120]);
+    }
     // a jack picked up from the keyboard: a ring round it
     if (v.selected) {
       const c = this.ctls.find(x => x.id === v.selected);
@@ -623,30 +665,31 @@ export class Desk {
 
   private groovebox(v: View): void {
     const p = v.p;
-    // the pads: lit in their track's colour when hit; the chosen track's pad glows faintly
+    // the pads, the same in DRUMS and SYNTH: dark with nothing on them in this pattern, a dim glow with notes on
+    // them, lit full the moment they play (fading back to the glow); the one chosen has a ring round it
     for (let i = 0; i < 16; i++) {
       const c = this.ctls.find(x => x.id === `gb.pad${i}`)!;
-      const tr = i;
-      const f = v.padFlash[i];
-      // (in SYNTH, the pads are the synth's pages: the ones with notes lit, the one chosen brightest)
+      const f = v.synMode ? v.pageFlash[i] : v.padFlash[i];
+      const used = v.synMode ? v.pagesUsed[i] : v.padsUsed[i];
       const chosen = v.synMode ? v.page === i : v.track === i;
-      const used = v.synMode && v.pagesUsed[i];
-      // (a page's light is a solid face: dim amber with notes on it, bright amber chosen)
-      if (v.synMode && (chosen || used)) this.erect(c.x, c.y + 1, c.w, c.h - 2, chosen ? SEQ_COL : dk(SEQ_COL, 0.42));
-      if (f > 0.02 || (!v.synMode && chosen)) {
-        const col = v.synMode ? lt(SEQ_COL, 0.4) : TRACK_COL[tr];
-        const k = Math.max(f, chosen ? 0.22 : 0);
+      const col = v.synMode ? SEQ_COL : TRACK_COL[i];
+      const k = Math.max(f, used ? DIM : 0);
+      if (k > 0.02) {
         for (let y = c.y + 1; y < c.y + c.h - 1; y++) for (let x = c.x; x < c.x + c.w; x++) {
           const th = BAYER[((y & 3) << 2) | (x & 3)];
           if (th < k * 1.4) this.ep(x, y, k > 0.6 ? lt(col, (k - 0.6) * 0.8) : dk(col, 0.6 + k * 0.5));
         }
         if (f > 0.3) this.glow(c.x + c.w / 2, c.y + c.h / 2, 16, col, f * 0.6);
       }
-      // the drum's name on it
+      if (chosen) {
+        const ring: RGB = [250, 246, 236];
+        for (let x = c.x - 1; x <= c.x + c.w; x++) { this.ep(x, c.y - 1, ring); this.ep(x, c.y + c.h, ring); }
+        for (let y = c.y; y < c.y + c.h; y++) { this.ep(c.x - 1, y, ring); this.ep(c.x + c.w, y, ring); }
+      }
+      // its name (the drum's, or the page's number)
       const name = v.synMode ? String(i + 1) : TRACK_SHORT[TRACKS[i]];
-      const ink: RGB = v.synMode && chosen ? [60, 36, 20] : v.synMode && used ? [30, 20, 14] : f > 0.5 ? [70, 60, 56] : [104, 100, 96];
-      if (v.synMode && (chosen || used)) this.etext(c.x + c.w / 2, c.y + 7, name, ink, true);
-      else this.ltext(c.x + c.w / 2, c.y + 7, name, ink, true);
+      if (k > 0.5) this.etext(c.x + c.w / 2, c.y + 7, name, [60, 50, 44], true);
+      else this.ltext(c.x + c.w / 2, c.y + 7, name, [104, 100, 96], true);
     }
     // the steps: their LEDs (the chosen track's hits; the playhead brightest)
     const pat = p.pats[p.cur];
@@ -697,28 +740,47 @@ export class Desk {
       const k = v.lit[c.id] ?? 0;
       if (k > 0.05) this.erect(c.x + 2, c.y + 2, c.w - 4, 2, dk(AMBER, 0.4 + 0.6 * k));
     }
-    // keys held down: darker, pressed in
-    const k = SYNL.keys;
-    for (const n of v.keysDown) {
-      const c = this.ctls.find(x => x.id === `syn.key${n}`);
-      if (!c) continue;
-      const black = isBlack(n);
-      for (let y = c.y + 1; y < c.y + c.h - (black ? 2 : 1); y++) for (let x = c.x + (black ? 1 : 0); x < c.x + c.w - (black ? 1 : 1); x++) {
-        if (!black) {
-          // (only the part of a white key not under a black one)
-          const local = x - k.x;
-          const wi = Math.floor(local / k.white), n0 = WHITE[wi % 7] + 12 * Math.floor(wi / 7);
-          void n0;
-        }
-        this.lp(x, y, black ? [60, 56, 54] : [206, 196, 176]);
+    // the keys: pressed (darker, pushed in) or held by HOLD (a warm face and a lit dot). White keys first, then
+    // every black key over them whole, so a white key never covers the black keys beside it.
+    const keys = this.keyCtls();
+    let whites = false;
+    for (const set of [v.keysHeld, v.keysDown]) for (const n of set) {
+      const c = keys[n];
+      if (!c || isBlack(n)) continue;
+      whites = true;
+      if (set === v.keysDown) {
+        this.lrect(c.x, c.y, c.w - 1, c.h, [206, 196, 176]);
+        this.lrect(c.x, c.y + c.h - 2, c.w - 1, 2, [178, 170, 154]);
+      } else {
+        this.lrect(c.x, c.y, c.w - 1, c.h, [248, 230, 190]);
+        this.lrect(c.x, c.y + c.h - 3, c.w - 1, 3, [218, 196, 150]);
+        this.erect(c.x + 3, c.y + c.h - 9, 3, 2, AMBER);
       }
     }
-    // the black keys go back over the white ones held
-    for (const c of this.ctls) if (c.kind === 'key' && c.w < 10 && !v.keysDown.has(Number(c.id.slice(7)))) {
-      this.lrect(c.x, c.y, c.w, c.h, [26, 24, 24]);
-      this.lrect(c.x + 1, c.y + c.h - 4, c.w - 2, 3, [60, 56, 54]);
+    for (const c of keys) {
+      if (!c || c.w >= 10) continue;
+      const n = c.n!, down = v.keysDown.has(n), held = !down && v.keysHeld.has(n);
+      if (!whites && !down && !held) continue;
+      if (down) {
+        this.lrect(c.x, c.y, c.w, c.h, [44, 40, 40]);
+        this.lrect(c.x + 1, c.y + c.h - 2, c.w - 2, 1, [72, 68, 66]);
+      } else {
+        this.lrect(c.x, c.y, c.w, c.h, [26, 24, 24]);
+        this.lrect(c.x + 1, c.y + c.h - 4, c.w - 2, 3, [60, 56, 54]);
+        if (held) this.erect(c.x + 2, c.y + c.h - 10, 2, 3, AMBER);
+      }
     }
   }
+
+  /** The keys' controls, by key (0 = the lowest C), with `n` set. */
+  private keyCtls(): (Ctl & { n?: number })[] {
+    if (this.keyCache && this.keyCache.src === this.ctls) return this.keyCache.keys;
+    const keys: (Ctl & { n?: number })[] = [];
+    for (const c of this.ctls) if (c.kind === 'key') { const n = Number(c.id.slice(7)); keys[n] = { ...c, n }; }
+    this.keyCache = { src: this.ctls, keys };
+    return keys;
+  }
+  private keyCache: { src: Ctl[]; keys: (Ctl & { n?: number })[] } | null = null;
 
   private pedals(v: View): void {
     v.p.board.forEach((kind, i) => {
@@ -792,16 +854,21 @@ export class Desk {
       const x = s.x + Math.sin(s.age * 4 + s.y) * 2, y = s.y - s.age * 14;
       if (s.age / 1.6 < BAYER[((Math.floor(y) & 3) << 2) | (Math.floor(x) & 3)] + 0.2) { this.lp(x, y, [236, 236, 240]); this.lp(x + 1, y, [220, 220, 226]); }
     }
-    // the plant: leaves out from its pot, bouncing with the bass
+    // the plant: leaves out from its pot all round (the ones towards you hanging over its rim), bouncing with the bass
     const sway = this.plant + (v.calm ? 0 : Math.sin(t * 1.3) * 0.04);
-    for (let i = 0; i < 7; i++) {
-      const a0 = (i / 7) * Math.PI * 2 + 0.3, len = 14 + (i % 3) * 3;
-      for (let k = 2; k < len; k++) {
-        const u = k / len;
-        const a = a0 + sway * u * (i % 2 ? 1 : -1) * 1.5;
-        const x = PLANT.x + 22 + Math.cos(a) * k, y = PLANT.y + 36 + Math.sin(a) * k * 0.8 - Math.sin(Math.PI * u) * 3;
-        const w = Math.sin(Math.PI * u) * 3;
-        for (let q = -w; q <= w; q++) this.lp(x - Math.sin(a) * q, y + Math.cos(a) * q * 0.8, q > w - 1 ? [60, 120, 60] : u > 0.8 ? [110, 180, 90] : [80, 150, 72]);
+    const ox = PLANT.x + 30, oy = PLANT.y + 33;
+    for (const lf of LEAVES) {
+      for (let k = 2; k < lf.len; k += 0.5) {
+        const u = k / lf.len;
+        const a = lf.a + sway * u * lf.sgn * 1.5;
+        const x = ox + Math.cos(a) * k, y = oy + Math.sin(a) * k * 0.8 - Math.sin(Math.PI * u) * lf.lift + lf.droop * u * u * (1 + sway * lf.sgn * 0.8);
+        const w = Math.sin(Math.PI * Math.min(1, u * 1.12)) * lf.w;
+        const nx = -Math.sin(a), ny = Math.cos(a) * 0.8;
+        for (let q = -w; q <= w; q += 0.5) {
+          const edge = q > w - 1 || q < -w + 0.5;
+          const col: RGB = edge ? lf.dark : Math.abs(q) < 0.5 && u < 0.85 ? lf.rib : u > 0.82 ? lf.tip : q < 0 ? lf.lit : lf.mid;
+          this.lp(x + nx * q, y + ny * q, col);
+        }
       }
     }
     // the lava lamp: the wax rises faster the louder it is
@@ -903,6 +970,32 @@ export class Desk {
       const b = trayPedal(i);
       this.miniPedal(kind, b.x, b.y + shift, y0);
     });
+    this.drawerLight(v.drawer, y0, h);
+  }
+  /** A little strip light at the top of the drawer: as it opens, a warm light falls off from it over the pedals. */
+  private drawerLight(open: number, y0: number, h: number): void {
+    const T = TRAY, e = Math.max(0, Math.min(1, (open - 0.15) / 0.85)), k = e * e * (3 - 2 * e);
+    const cx = T.x + T.w / 2, ly = y0 + 1, half = 26;
+    if (k > 0.01) {
+      for (let y = y0; y < y0 + h - 1; y++) for (let x = T.x + 2; x < T.x + T.w - 2; x++) {
+        const dx = Math.max(0, Math.abs(x + 0.5 - cx) - half * 0.6) / (T.w * 0.8), dy = (y - ly) / (T.h * 1.3);
+        const d = Math.hypot(dx, dy);
+        if (d >= 1) continue;
+        // (stepped, with a dither between the steps, like the room's light)
+        const f = Math.floor(k * (1 - d) * (1 - d * 0.6) * 6 + BAYER[((y & 3) << 2) | (x & 3)]) / 6;
+        if (f <= 0) continue;
+        const i = y * WW + x, c = this.px[i];
+        this.px[i] = pk((c & 255) * (1 + f * 1.5) + 64 * f, ((c >> 8) & 255) * (1 + f * 1.2) + 40 * f, ((c >> 16) & 255) * (1 + f * 0.6) + 12 * f);
+      }
+    }
+    // the strip itself, under the cabinet's lip: a warm tube when lit, grey when not
+    for (let x = cx - half; x < cx + half; x++) {
+      const end = x === cx - half || x === cx + half - 1;
+      if (k > 0.05) this.ep(x, ly, end ? [120, 100, 80] : lt([255, 214, 150], 0.5 * k));
+      else this.lp(x, ly, [120, 116, 110]);
+      this.lp(x, ly + 1, [40, 32, 26]);
+    }
+    if (k > 0.05) this.glow(cx, ly + 3, 30, [255, 190, 120], 0.5 * k);
   }
   /** The pedal being dragged, held up under the pointer; and the pedal on the board it would take the place of. */
   private pedalDrag(v: View): void {
@@ -959,6 +1052,23 @@ export class Desk {
         this.glow(p.x, p.y, 6, col, level * 0.8);
       }
     }
+  }
+  /** A cable clip: a little dark plastic saddle over the cable, screwed to the desk (lit from the top left). */
+  private clip(cx: number, cy: number): void {
+    const x0 = Math.round(cx) - 3, y0 = Math.round(cy) - 3;
+    // its shadow, down and to the right
+    for (let j = 1; j < 8; j++) for (let i = 1; i < 8; i++) {
+      if (j < 7 && i < 7) continue;
+      const k = (y0 + j) * WW + x0 + i;
+      if (x0 + i < WW && k >= 0 && k < this.px.length) this.px[k] = this.darker(this.px[k]);
+    }
+    for (let j = 0; j < 7; j++) for (let i = 0; i < 7; i++) {
+      if ((i === 0 || i === 6) && (j === 0 || j === 6)) continue;   // (rounded)
+      const c: RGB = j === 0 || i === 0 ? [120, 122, 132] : j === 6 || i === 6 ? [26, 26, 30] : [58, 58, 66];
+      this.lp(x0 + i, y0 + j, c);
+    }
+    // the screw in its middle
+    this.lp(x0 + 3, y0 + 3, [190, 190, 198]); this.lp(x0 + 2, y0 + 3, [96, 96, 104]); this.lp(x0 + 3, y0 + 2, [96, 96, 104]);
   }
   private darker(v: number): number { return pk((v & 255) * 0.72, ((v >> 8) & 255) * 0.72, ((v >> 16) & 255) * 0.72); }
 

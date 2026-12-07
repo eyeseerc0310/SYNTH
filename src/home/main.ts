@@ -15,9 +15,9 @@ import { Rope } from './cables';
 import {
   DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
   WAVES, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
-  type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
+  type Cable, type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
-import { VIEWS, WW, WH, ZOOMS, pedalBox, trayPedal, type Ctl } from './layout';
+import { VIEWS, WW, WH, ZOOMS, SYNL, pedalBox, trayPedal, type Ctl } from './layout';
 import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
@@ -211,7 +211,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   let mode = 0;            // step, velocity, chance, ratchet
   let fill = false;
   let clip: Pattern | null = null;
+  /** Each pad's flash as its drum (or, in SYNTH, its page) plays: 1 the moment it sounds, fading back. */
   const padFlash = new Array<number>(16).fill(0);
+  const pageFlash = new Array<number>(16).fill(0);
   const lit: Record<string, number> = {};
   const flash = (id: string, k = 1) => { lit[id] = Math.max(lit[id] ?? 0, k); };
   let lastNote = 57;
@@ -475,7 +477,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const keysDown = new Set<number>();
   function wireButton(el: HTMLElement, c: Ctl): void {
     el.setAttribute('aria-label', c.label);
-    if (c.kind === 'pad' || c.kind === 'key') {
+    if (c.kind === 'key') { wireKey(el, c); return; }
+    if (c.kind === 'pad') {
       // pads and keys sound the moment they're pressed (not on release)
       el.addEventListener('pointerdown', e => {
         if (e.button > 0) return;
@@ -489,8 +492,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       const up = (e: PointerEvent) => release(e.pointerId);
       el.addEventListener('pointerup', up);
       el.addEventListener('pointercancel', up);
-      // sliding along the keys plays each one you cross
-      el.addEventListener('pointerenter', e => { if (e.buttons && heldKeys.has(e.pointerId) && c.kind === 'key') { release(e.pointerId); press(c, 0.8, e.pointerId); } });
       el.addEventListener('keydown', e => {
         if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); press(c, 0.85, -1); }
       });
@@ -527,6 +528,76 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     el.addEventListener('click', () => press(c, 1, -1));
   }
 
+  // ---------- the synth's keys ----------
+  // A press takes the pointer (pointer capture): from then on it's where the pointer is that decides the key,
+  // so sliding along the keys plays each one as you reach it (the one before let go, unless HOLD keeps it), and
+  // letting go anywhere (off the keys, out of the window) lets go of the note. In the top part of the keys a
+  // black key wins over the white key under it; lower down there are only white keys.
+  const slides = new Map<number, { k: number; x: number; y: number }>();   // pointer → the key it's on (−1 off the keys), where it was
+  /** The key at a point (art px), or −1. */
+  function keyAt(x: number, y: number): number {
+    const kb = SYNL.keys;
+    if (y < kb.y || y >= kb.y + kb.h) return -1;
+    let white = -1;
+    for (const c of ctls) {
+      if (c.kind !== 'key' || x < c.x || x >= c.x + c.w || y < c.y || y >= c.y + c.h) continue;
+      if (c.w < kb.white) return Number(c.id.slice(7));
+      white = Number(c.id.slice(7));
+    }
+    return white;
+  }
+  function keyDown(k: number, pointer: number, slide: boolean): void {
+    ensureStarted();
+    let n = p.octave + k;
+    if (p.lock) n = snap(n, p.root, p.scale);
+    playNote(n, slide ? 0.8 : 0.85, pointer, k, slide);
+  }
+  function endSlide(pointer: number): void {
+    if (!slides.has(pointer)) return;
+    slides.delete(pointer);
+    release(pointer);
+  }
+  function wireKey(el: HTMLElement, c: Ctl): void {
+    el.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch { /* fine */ }
+      const w = toWorld(e);
+      let k = keyAt(w.x, w.y);
+      if (k < 0) k = Number(c.id.slice(7));
+      endSlide(e.pointerId);
+      slides.set(e.pointerId, { k, x: w.x, y: w.y });
+      keyDown(k, e.pointerId, false);
+    });
+    el.addEventListener('pointermove', e => {
+      const sl = slides.get(e.pointerId);
+      if (!sl) return;
+      // (every point it passed through, so a fast slide doesn't skip keys)
+      const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      for (const ev of evs.length ? evs : [e]) {
+        const w = toWorld(ev);
+        const steps = Math.min(60, Math.ceil(Math.hypot(w.x - sl.x, w.y - sl.y) / 2));
+        for (let i = 1; i <= steps; i++) {
+          const k = keyAt(sl.x + ((w.x - sl.x) * i) / steps, sl.y + ((w.y - sl.y) * i) / steps);
+          if (k === sl.k) continue;
+          release(e.pointerId);
+          sl.k = k;
+          if (k >= 0) keyDown(k, e.pointerId, true);
+        }
+        sl.x = w.x; sl.y = w.y;
+      }
+    });
+    const end = (e: PointerEvent) => endSlide(e.pointerId);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('lostpointercapture', end);
+    el.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); press(c, 0.85, -1); }
+    });
+    el.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); release(-1); } });
+  }
+  window.addEventListener('blur', () => { for (const id of [...slides.keys()]) endSlide(id); });
+
   /** A pad, key or button pressed. */
   function press(c: Ctl, vel: number, pointer: number): void {
     const id = c.id;
@@ -536,7 +607,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       if (synMode) {
         // in SYNTH a pad is a page: choosing it (no sound) is all it does
         synPage = i; studio.page = i; track = DRUMS + i;
-        padFlash[i] = 1;
         refreshAria();
         notify(['PAGE', String(i + 1)]);
         const used = p.pats[p.cur].vel[track].filter(Boolean).length;
@@ -545,7 +615,6 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       }
       // every pad is a drum: it plays, and its track is the one the steps edit
       track = i; drumSel = i;
-      padFlash[i] = 1;
       const at = studio.pad(i, vel);
       if (fill) studio.fills.set(i, vel);
       heldKeys.set(pointer, -1 - i);
@@ -675,8 +744,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const keyOf = new Map<number, number>();
   /** Notes HOLD is holding, and the key each was pressed on (they stay lit). */
   const latchKeys = new Map<number, number>();
-  function playNote(n: number, vel: number, pointer: number, key?: number): void {
-    const at = studio.keyOn(n, vel);
+  function playNote(n: number, vel: number, pointer: number, key?: number, slide = false): void {
+    const at = studio.keyOn(n, vel, slide);
     lastNote = n;     // (the note the steps place, in SYNTH)
     if (key !== undefined) { if (studio.isLatched(n)) latchKeys.set(n, key); else latchKeys.delete(n); }
     heldKeys.set(pointer, n);
@@ -768,11 +837,11 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const ropes = new Map<string, Rope>();
   let colourNext = p.cables.length;
   const jackXY = (id: string) => { const c = ctls.find(x => x.id === id); return c ? { x: c.cx!, y: c.cy! } : null; };
-  let dragging: { rope: Rope; col: number; fixed: string; end: { x: number; y: number }; old: { from: string; to: string; col: number } | null; moved: boolean } | null = null;
+  let dragging: { rope: Rope; col: number; fixed: string; end: { x: number; y: number }; old: Cable | null; moved: boolean } | null = null;
   let picked: string | null = null;   // a jack picked up by keyboard or a tap: the next jack chosen gets the cable
   const sparks: { x: number; y: number; age: number }[] = [];
 
-  function connect(a: string, b: string, col?: number): boolean {
+  function connect(a: string, b: string, col?: number, pins?: { x: number; y: number }[]): boolean {
     let from = a, to = b;
     if (isIn(a) && isOut(b)) { from = b; to = a; }
     if (!isOut(from) || !isIn(to)) { announce('A cable goes from an output to an input'); return false; }
@@ -781,7 +850,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     const others = p.cables.filter(c => c.to !== to);
     if (wouldLoop(from, to, others)) { spark(to); announce('That would feed back into itself: blocked'); return false; }
     const replaced = p.cables.length !== others.length;
-    p.cables = [...others, { from, to, col: col ?? colourNext++ % 7 }];
+    p.cables = [...others, { from, to, col: col ?? colourNext++ % 7, ...(pins?.length ? { pins: pins.map(q => ({ ...q })) } : {}) }];
     commit();
     refreshAria();
     const name = (j: string) => ctls.find(x => x.id === j)?.label ?? j;
@@ -837,7 +906,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
           pick(c.id);
           return;
         }
-        if (target && target !== d.fixed && connect(d.fixed, target, d.col)) {
+        if (target && target !== d.fixed && connect(d.fixed, target, d.col, d.old?.pins)) {
           // (the rope carries on from where it was dropped)
           const a = isOut(d.fixed) ? d.fixed : target, b = isOut(d.fixed) ? target : d.fixed;
           if (isOut(d.fixed)) ropes.set(`${a}>${b}`, d.rope);
@@ -852,6 +921,10 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       else if (e.key === 'Escape' && picked) { e.stopPropagation(); picked = null; announce('Cable put down'); }
     });
     el.addEventListener('click', e => { if (e.detail === 0) pick(c.id); });
+    // (what it is, on hover: for the groovebox's group outs, which drums come out of it)
+    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) showTip(el, c.label); });
+    el.addEventListener('pointerleave', () => hideTip(el));
+    el.addEventListener('pointerdown', () => hideTip(el));
   }
   function pick(j: string): void {
     if (picked && picked !== j) {
@@ -961,19 +1034,148 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
 
   // ---------- the canvas itself: zoom to a device, pull a cable, pan ----------
   let pan: { id: number; x: number; y: number; moved: boolean } | null = null;
-  stage.addEventListener('pointerdown', e => {
-    if (e.target !== canvas || e.button > 0) return;
+
+  // ---------- the cables' clips ----------
+  // Drag a cable (anywhere but its plugs) and a clip goes on where you took it: the cable then hangs from jack to
+  // clip to clip to jack. Drag a clip to move it; double-click or hold it to take it off; right-click a cable to
+  // reset it (no clips: hanging freely). The clips are over everything (they can be grabbed wherever they are);
+  // the cables themselves only take clicks where nothing else is under them, so they never get in the way of a
+  // knob or a key. A plug is the jack's: dragging it unplugs or replugs as ever.
+  const PIN_R = 4;   // (art px: how near a clip a press grabs it)
+  // (the bare desk: the picture, or the layer of controls over it where there's no control)
+  const bare = (e: Event) => e.target === canvas || e.target === layer;
+  let hoverPin: { x: number; y: number } | null = null;
+  let grab: { id: number; key: string; f: number; x0: number; y0: number; i: number; moved: boolean; timer: number } | null = null;
+  const cableOf = (key: string): Cable | undefined => p.cables.find(c => `${c.from}>${c.to}` === key);
+  function pinUnder(x: number, y: number): { key: string; i: number; x: number; y: number } | null {
+    if (ctls.some(c => c.kind === 'jack' && Math.hypot(c.cx! - x, c.cy! - y) <= 4.5)) return null;   // (a plug)
+    for (const [key, r] of ropes) { const i = r.pinAt(x, y, PIN_R); if (i >= 0) return { key, i, ...r.pins[i] }; }
+    return null;
+  }
+  function cableUnder(x: number, y: number, near = 2.5): { key: string; f: number } | null {
+    let best: { key: string; f: number } | null = null, bd = near;
+    for (const [key, r] of ropes) { const n = r.nearest(x, y); if (n.d < bd) { bd = n.d; best = { key, f: n.f }; } }
+    return best;
+  }
+  function removePin(key: string, i: number): void {
+    const c = cableOf(key), r = ropes.get(key);
+    if (!c?.pins || !r || i >= r.pins.length) return;
+    r.removePin(i);
+    c.pins.splice(i, 1);
+    if (!c.pins.length) delete c.pins;
+    hoverPin = null;
+    commit();
+    announce('Clip taken off');
+  }
+  function resetCable(key: string): void {
+    const c = cableOf(key), r = ropes.get(key);
+    if (!c || !r) return;
+    const had = r.pins.length;
+    while (r.pins.length) r.removePin(r.pins.length - 1);
+    delete c.pins;
+    if (had) commit();
+    announce(had ? 'Cable reset: hanging freely' : 'This cable hangs freely already');
+  }
+  function startGrab(e: PointerEvent, key: string, f: number, i: number): void {
     const w = toWorld(e);
-    // a cable under the pointer: pull it out
-    for (const [key, r] of ropes) {
-      if (r.dist(w.x, w.y) < 2.5) {
-        const [from, to] = key.split('>');
-        p.cables = p.cables.filter(c => !(c.from === from && c.to === to));
-        commit(); refreshAria();
-        announce('Cable pulled out');
-        return;
+    grab = { id: e.pointerId, key, f, x0: w.x, y0: w.y, i, moved: false, timer: 0 };
+    try { stage.setPointerCapture(e.pointerId); } catch { /* fine */ }
+    // holding a clip still takes it off (the way to on a touch screen)
+    if (i >= 0) grab.timer = window.setTimeout(() => { if (grab && !grab.moved && grab.i >= 0) { const g = grab; grab = null; removePin(g.key, g.i); } }, 600);
+  }
+  // (the clips first, before the controls under them)
+  stage.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    const w = toWorld(e), pin = pinUnder(w.x, w.y);
+    if (!pin) return;
+    e.preventDefault(); e.stopPropagation();
+    startGrab(e, pin.key, -1, pin.i);
+  }, true);
+  stage.addEventListener('dblclick', e => {
+    const w = toWorld(e), pin = pinUnder(w.x, w.y);
+    if (!pin) return;
+    e.preventDefault(); e.stopPropagation();
+    if (grab) { clearTimeout(grab.timer); grab = null; }
+    removePin(pin.key, pin.i);
+  }, true);
+  stage.addEventListener('pointermove', e => {
+    if (grab && e.pointerId === grab.id) {
+      const w = toWorld(e);
+      const x = clamp(w.x, 0, WW - 1), y = clamp(w.y, 0, WH - 1);
+      if (!grab.moved && Math.hypot(x - grab.x0, y - grab.y0) * cam.s < 5) return;
+      const c = cableOf(grab.key), r = ropes.get(grab.key);
+      if (!c || !r) { grab = null; return; }
+      if (!grab.moved) {
+        grab.moved = true;
+        clearTimeout(grab.timer);
+        // a cable taken hold of: a new clip where it was taken
+        if (grab.i < 0) {
+          if (r.pins.length >= 8) { announce('Eight clips at most on a cable'); grab = null; return; }
+          grab.i = r.insertPin(grab.f, { x: grab.x0, y: grab.y0 });
+          c.pins = r.pins.map(q => ({ ...q }));
+        }
       }
+      r.pins[grab.i].x = x; r.pins[grab.i].y = y;
+      c.pins![grab.i] = { x, y };
+      hoverPin = { x, y };
+      return;
     }
+    // (with a mouse: the clip under it is ringed, and the pointer shows what a press would do)
+    if (e.pointerType !== 'mouse' || e.buttons) return;
+    const w = toWorld(e), pin = pinUnder(w.x, w.y);
+    hoverPin = pin ? { x: pin.x, y: pin.y } : null;
+    stage.classList.toggle('on-pin', !!pin);
+    stage.classList.toggle('on-cable', !pin && bare(e) && !!cableUnder(w.x, w.y));
+  });
+  const endGrab = (e: PointerEvent) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const g = grab;
+    grab = null;
+    clearTimeout(g.timer);
+    if (g.moved) { commit(); announce('Cable clipped'); return; }
+    // a click on a cable, not a drag: it's pulled out (as ever)
+    if (g.i < 0 && e.type === 'pointerup') {
+      const [from, to] = g.key.split('>');
+      p.cables = p.cables.filter(c => !(c.from === from && c.to === to));
+      commit(); refreshAria();
+      announce('Cable pulled out');
+    }
+  };
+  stage.addEventListener('pointerup', endGrab);
+  stage.addEventListener('pointercancel', endGrab);
+  // right-click a cable: a little menu to reset it
+  const menu = document.createElement('div');
+  menu.className = 'hb-menu';
+  menu.setAttribute('role', 'menu');
+  const resetBtn = document.createElement('button');
+  resetBtn.textContent = 'RESET CABLE';
+  resetBtn.setAttribute('role', 'menuitem');
+  menu.append(resetBtn);
+  document.body.append(menu);
+  let menuFor = '';
+  const closeMenu = () => { menu.classList.remove('on'); menuFor = ''; };
+  resetBtn.addEventListener('click', () => { const k = menuFor; closeMenu(); if (k) resetCable(k); });
+  stage.addEventListener('contextmenu', e => {
+    const w = toWorld(e);
+    const pin = pinUnder(w.x, w.y);
+    const hit = pin ? { key: pin.key } : bare(e) ? cableUnder(w.x, w.y, 3.5) : null;
+    if (!hit) return;
+    e.preventDefault();
+    menuFor = hit.key;
+    resetBtn.disabled = !cableOf(hit.key)?.pins?.length;
+    menu.style.left = `${e.clientX}px`; menu.style.top = `${e.clientY}px`;
+    menu.classList.add('on');
+    resetBtn.focus({ preventScroll: true });
+  });
+  window.addEventListener('pointerdown', e => { if (menuFor && !menu.contains(e.target as Node)) closeMenu(); }, true);
+  window.addEventListener('keydown', e => { if (menuFor && e.key === 'Escape') { e.stopPropagation(); closeMenu(); } }, true);
+
+  stage.addEventListener('pointerdown', e => {
+    if (!bare(e) || e.button > 0) return;
+    const w = toWorld(e);
+    // a cable under the pointer: take hold of it (a drag clips it; a click pulls it out)
+    const cab = cableUnder(w.x, w.y);
+    if (cab) { startGrab(e, cab.key, cab.f, -1); return; }
     pan = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
   });
   window.addEventListener('pointermove', e => {
@@ -1016,6 +1218,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       let n = p.octave + i;
       if (p.lock) n = snap(n, p.root, p.scale);
       const at = studio.keyOn(n, 0.85);
+      if (studio.isLatched(n)) latchKeys.set(n, i); else latchKeys.delete(n);
       typed.set(k, n);
       keysDown.add(i);
       lastNote = n;
@@ -1390,7 +1593,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   // ---------- the frame ----------
   const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');
   const view0: View = {
-    t: 0, dt: 0, p, knob: {}, lit, padFlash, playhead: -1, track: 0, mode: 0, gbScreen: [], synScreen: [], meters: [0, 0, 0, 0], out: 0, pump: 0,
+    t: 0, dt: 0, p, knob: {}, lit, padFlash, pageFlash, padsUsed: new Array<boolean>(16).fill(false), keysHeld: new Set<number>(), hoverPin: null, playhead: -1, track: 0, mode: 0, gbScreen: [], synScreen: [], meters: [0, 0, 0, 0], out: 0, pump: 0,
     pedalDrag: null, canUndo: false, canRedo: false, resetArmed: false, midiOn: false,
     synMode: false, page: 0, pagesUsed: new Array<boolean>(16).fill(false), tapeTrack: 0, tapeState: 'stopped', tapeHas: [false, false, false, false], tapePos: -1,
     keysDown, pedalOn: {}, loop: { state: 'empty', pos: 0, len: 0 }, ropes: [], dragging: null, lampOn: true, drawer: 0, drawerPedals: [],
@@ -1406,6 +1609,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     // the light follows the clock (re-lit every few seconds when it has moved)
     bakeT -= dt;
     if (bakeT <= 0) { bakeT = 3; const li = lightNow(); if (sigOf(li) !== bakedSig) bake(); }
+    // (the pads' flashes back down to the dim glow in about 150 ms; the hits heard just now light them full, below)
+    for (let i = 0; i < 16; i++) { padFlash[i] = Math.max(0, padFlash[i] - dt * 5); pageFlash[i] = Math.max(0, pageFlash[i] - dt * 5); }
     // what the sound did just now
     if (studio.ctx) {
       const now = studio.heard();
@@ -1413,17 +1618,16 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       for (const e of pending) {
         if (e.k === 'step') playhead = e.s;
         else if (e.k === 'hit') {
-          if (!synMode) padFlash[e.tr] = Math.max(padFlash[e.tr], 0.5 + 0.5 * e.vel);
+          if (e.tr < 16) padFlash[e.tr] = 1;
           if (e.tr <= 1) { kickPush = 1.2; pump = 1; desk.react('kick', e.vel); }
         } else if (e.k === 'note') {
           synPulse = 1;
-          if (synMode && e.pg !== undefined) padFlash[e.pg] = Math.max(padFlash[e.pg], 0.4 + 0.4 * e.vel);
+          if (e.pg !== undefined) pageFlash[e.pg] = 1;
           if (e.n < 52) desk.react('bass', e.vel);
         } else if (e.k === 'bar') { refreshAria(); }
       }
     }
     if (!studio.playing) playhead = -1;
-    for (let i = 0; i < 16; i++) padFlash[i] = Math.max(0, padFlash[i] - dt * 3.2);
     synPulse = Math.max(0, synPulse - dt * 4);
     for (const k of Object.keys(lit)) lit[k] = Math.max(0, lit[k] - dt * 3);
     pump = Math.max(0, pump - dt * 6);
@@ -1449,10 +1653,13 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     // knobs and faders where they are
     for (const c of ctls) if (c.kind === 'knob' || c.kind === 'fader') v.knob[c.id] = knobDef(c.id)?.get() ?? 0;
     v.playhead = playhead; v.track = track; v.mode = mode;
-    // (the keys HOLD is holding look pressed)
+    // (the keys pressed, and the ones HOLD is holding)
     for (const n of latchKeys.keys()) if (!studio.isLatched(n)) latchKeys.delete(n);
-    v.keysDown = latchKeys.size ? new Set([...keysDown, ...latchKeys.values()]) : keysDown;
+    v.keysDown = keysDown;
+    v.keysHeld = new Set([...latchKeys.values()].filter(k => !keysDown.has(k)));
     v.synMode = synMode; v.page = synPage; v.pagesUsed = pagesUsed(p.pats[p.cur]);
+    v.padsUsed = p.pats[p.cur].vel.slice(0, DRUMS).map(r => r.some(Boolean));
+    v.pageFlash = pageFlash; v.hoverPin = hoverPin;
     v.tapeTrack = st.tape.track; v.tapeState = st.tape.state; v.tapeHas = st.tape.takes.map(Boolean); v.tapePos = st.tapePos();
     const out = st.ctx ? st.out().rms : 0;
     v.out = out;
@@ -1476,7 +1683,10 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       const a = jackXY(c.from), b = jackXY(c.to);
       if (!a || !b) continue;
       let r = ropes.get(key);
-      if (!r) { r = new Rope(a, b); ropes.set(key, r); }
+      const pins = c.pins ?? [];
+      if (!r) { r = new Rope(a, b, 1.02, pins); ropes.set(key, r); }
+      else if (r.pins.length !== pins.length) r.layout(a, b, pins);   // (undone, redone, loaded)
+      else pins.forEach((q, i) => { r!.pins[i].x = q.x; r!.pins[i].y = q.y; });
       r.step(Math.min(dt, 1 / 30), a, b, kickPush * 0.25, v.calm);
     }
     for (const k of ropes.keys()) if (!want.has(k)) ropes.delete(k);
@@ -1576,7 +1786,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       shell.leave();
     },
   };
-  Object.assign(window, { home: { studio, desk, get p() { return p; }, press: (id: string) => { const c = ctls.find(x => x.id === id); if (c) press(c, 1, -1); }, zoom, connect, get view() { return view; }, get cost() { return cost; }, frame, doUndo, doRedo } });
+  Object.assign(window, { home: { studio, desk, get p() { return p; }, press: (id: string) => { const c = ctls.find(x => x.id === id); if (c) press(c, 1, -1); }, zoom, connect, get view() { return view; }, get look() { return view0; }, get cost() { return cost; }, frame, doUndo, doRedo } });
   void STEPS; void TRACK_COL;
   return handle;
 }

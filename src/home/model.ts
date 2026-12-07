@@ -88,7 +88,8 @@ export const PEDALS: Record<PedalKind, PedalInfo> = {
 export interface PedalSet { kind: PedalKind; on: boolean; k: number[] }
 
 /** A patch cable: from an output jack to an input jack (ids: see engine.ts). */
-export interface Cable { from: string; to: string; col: number }
+/** A patch cable; `pins` are where it's clipped to the desk along the way (art px, from its out end), if anywhere. */
+export interface Cable { from: string; to: string; col: number; pins?: { x: number; y: number }[] }
 
 export interface MixerSet { groove: number; synth: number; aux: number; master: number; mute: [boolean, boolean, boolean] }
 
@@ -244,7 +245,15 @@ export function checkProject(x: unknown): Project {
     const seen = new Set<string>();
     p.cables = (o.cables as Record<string, unknown>[])
       .filter(c => c && typeof c.from === 'string' && typeof c.to === 'string')
-      .map(c => ({ from: old && /^gb\.t[0-7]$/.test(c.from as string) ? V1_OUT[Number((c.from as string)[4])] : (c.from as string), to: c.to as string, col: int(c.col, 0, 0, 6) }))
+      .map(c => {
+        const cable: Cable = { from: old && /^gb\.t[0-7]$/.test(c.from as string) ? V1_OUT[Number((c.from as string)[4])] : (c.from as string), to: c.to as string, col: int(c.col, 0, 0, 6) };
+        // (its clips on the desk: kept if they're on it, eight at most)
+        const pins = Array.isArray(c.pins) ? (c.pins as Record<string, unknown>[])
+          .filter(q => q && Number.isFinite(q.x) && Number.isFinite(q.y))
+          .map(q => ({ x: Math.max(0, Math.min(639, Number(q.x))), y: Math.max(0, Math.min(359, Number(q.y))) })).slice(0, 8) : [];
+        if (pins.length) cable.pins = pins;
+        return cable;
+      })
       .filter(c => JACK.test(c.from) && JACK.test(c.to) && (c.from === 'gb.seq') === (c.to === 'syn.seq') && !seen.has(c.to) && !!seen.add(c.to))
       .slice(0, 40);
     // (before, the synth track always played the synth: now it's the SEQ cable that does)

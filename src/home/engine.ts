@@ -461,18 +461,23 @@ export class Studio {
   private patStepAt(k: number): number { return this.patStep + (k - this.step); }
 
   /** A key on the synth goes down (or the arpeggiator takes it). */
-  keyOn(n: number, vel = 0.85): number | null {
+  keyOn(n: number, vel = 0.85, slide = false): number | null {
     if (!this.ctx) return null;
+    let drop: number[] = [];
     if (this.hold) {
-      // (held already: this press lets it go)
-      if (this.latched.has(n)) { this.latched.delete(n); this.keyOff(n); return null; }
+      // (held already: a press lets it go; sliding onto it leaves it held)
+      if (this.latched.has(n)) { if (slide) return null; this.latched.delete(n); this.keyOff(n); return null; }
+      // (MONO holds one note: the new one takes the place of the one held, gliding from it)
+      if (this.p.synth.mono) { drop = [...this.latched]; this.latched.clear(); }
       this.latched.add(n);
     }
     if (this.p.synth.arp !== 'off') {
       if (!this.arpHeld.includes(n)) this.arpHeld.push(n);
+      for (const m of drop) this.keyOff(m);
       return null;
     }
     this.synth.noteOn(n, soon(this.ctx), vel);
+    for (const m of drop) this.keyOff(m);
     this.events.push({ t: this.ctx.currentTime, k: 'note', n, vel, dur: 0.3 });
     return this.recordAt(DRUMS + this.page, vel, n);
   }
