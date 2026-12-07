@@ -19,21 +19,29 @@ const lerp = (a: number, b: number, x: number) => a + (b - a) * x;
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const gain = (ctx: Ctx, v = 0) => { const g = ctx.createGain(); g.gain.value = v; return g; };
 const filt = (ctx: Ctx, type: BiquadFilterType, f: number, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = Math.min(20000, f); b.Q.value = q; return b; };
-/** How long a hit's sources run, in its decays: by then its envelope is down past −70 dB, so stopping them is silent. */
-const TAIL = 1.6;
+/** How long a hit's sources run, in its decays (+80 ms): its envelope has eased to exactly 0 by then (see `ending`), so stopping them is silent. */
+const TAIL = 1;
+/** The end of a decay: at `T` the envelope (down to `v`, −43 dB) eases to exactly 0 over 20 ms, so the sources can stop there without a click. */
+const END = Float32Array.from({ length: 16 }, (_, i) => 0.5 + 0.5 * Math.cos((Math.PI * i) / 15));
+function ending(g: GainNode, T: number, v: number): void { g.gain.setValueCurveAtTime(END.map(x => x * v), T, 0.02); }
 /** A smooth rise (half a cosine), for the low drums: their attack turns over into the decay without a corner. */
 const RISE = Float32Array.from({ length: 32 }, (_, i) => 0.5 - 0.5 * Math.cos((Math.PI * i) / 31));
 function envSmooth(g: GainNode, t: number, peak: number, dec: number, att: number): void {
   g.gain.setValueCurveAtTime(RISE.map(x => x * peak), t, att);
   g.gain.setTargetAtTime(0, t + att, dec / 5);
+  ending(g, t + att + dec, peak * Math.exp(-5));
 }
 function env(g: GainNode, t: number, peak: number, dec: number, att = 0.001): void {
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(peak, t + att);
   g.gain.setTargetAtTime(0, t + att, dec / 5);
+  ending(g, t + att + dec, peak * Math.exp(-5));
 }
+/** The sources the hit being made starts (so it can be cut short when the next hit fades it out). */
+let made: AudioScheduledSourceNode[] = [];
 function noise(ctx: Ctx, bank: Bank, t: number, dur: number, buf: AudioBuffer = bank.noise): AudioBufferSourceNode {
   const s = ctx.createBufferSource();
+  made.push(s);
   s.buffer = buf;
   s.loop = true;
   s.start(t, Math.random() * Math.max(0.01, buf.duration - 0.1));
@@ -42,6 +50,7 @@ function noise(ctx: Ctx, bank: Bank, t: number, dur: number, buf: AudioBuffer = 
 }
 function osc(ctx: Ctx, type: OscillatorType, f: number, t: number): OscillatorNode {
   const o = ctx.createOscillator();
+  made.push(o);
   o.type = type;
   o.frequency.setValueAtTime(f, t);
   return o;
@@ -57,7 +66,6 @@ function driven(ctx: Ctx, out: AudioNode, _bank: Bank, k: number): AudioNode {
   // (the input is a quarter, as the curve spans ±4: tanh of the signal × (1 + 4k))
   const pre = gain(ctx, (1 + 4 * k) / 4), sh = ctx.createWaveShaper(), post = gain(ctx, DRIVE_MAKEUP / (1 + 2.2 * k));
   sh.curve = DRIVE;
-  sh.oversample = '2x';
   pre.connect(sh).connect(post).connect(out);
   return pre;
 }
@@ -131,6 +139,7 @@ const clap: Voice = (ctx, out, t, v, k, bank, s) => {
   }
   g.gain.setValueAtTime(v * 0.6, t + 0.034);
   g.gain.setTargetAtTime(0, t + 0.035, dec / 5);
+  ending(g, t + 0.035 + dec, v * 0.6 * Math.exp(-5));
   noise(ctx, bank, t, TAIL * dec + 0.08).connect(bp).connect(g).connect(out);
 };
 
@@ -195,6 +204,7 @@ const bell: Voice = (ctx, out, t, v, k, _bank, s) => {
   g.gain.linearRampToValueAtTime(v * 0.36, t + 0.001);
   g.gain.setTargetAtTime(v * 0.12, t + 0.001, 0.012);
   g.gain.setTargetAtTime(0, t + 0.03, dec / 5);
+  ending(g, t + 0.03 + dec, v * 0.14 * Math.exp(-5));
   for (const f of [540, 800]) { const o = osc(ctx, 'square', f * p, t); o.connect(bp); o.start(t); o.stop(t + TAIL * dec + 0.08); }
   bp.connect(g).connect(out);
 };
@@ -268,8 +278,15 @@ const KIT_SETS: Kit[] = [
 /** The kit's low-pass on the whole groovebox (Hz; 0 = open). */
 export const kitDirt = (kit: number): number => KIT_SETS[kit]?.dirt ?? 0;
 
-/** Hit drum `tr` (0–15) on `out` at `t`, as kit `kit` plays it. Returns the hit's own gain (at 1), so the next hit can fade it out. */
-export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: number, v: number, k: Knobs, bank: Bank, id: Track): GainNode {
+/** A hit: its own gain (at 1), and its sources, so the next hit can fade it out and stop them. */
+export interface Hit { g: GainNode; src: AudioScheduledSourceNode[] }
+/** Fade a hit out from `t` (a 12 ms smooth curve, no click), and stop its sources just after: a hit faded out costs nothing more. */
+export function fadeHit(h: Hit, t: number): void {
+  try { h.g.gain.setValueCurveAtTime(FADE, t, 0.012); } catch { h.g.gain.setTargetAtTime(0, t, 0.004); }
+  for (const s of h.src) { try { s.stop(t + 0.016); } catch { /* not started */ } }
+}
+/** Hit drum `tr` (0–15) on `out` at `t`, as kit `kit` plays it. */
+export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: number, v: number, k: Knobs, bank: Bank, id: Track): Hit {
   const kit = KIT_SETS[kitI] ?? KIT_SETS[0];
   const o = kit.v[id] ?? {};
   const s: Shape = {
@@ -280,8 +297,11 @@ export function drumHit(ctx: Ctx, out: AudioNode, tr: number, kitI: number, t: n
   };
   const vca = gain(ctx, 1);
   vca.connect(out);
+  made = [];
   VOICES[tr](ctx, vca, t, v, k, bank, s);
-  return vca;
+  const src = made;
+  made = [];
+  return { g: vca, src };
 }
 /** A smooth fade from 1 to 0 (a raised cosine): a hit faded out this way ends without a click. */
 export const FADE = Float32Array.from({ length: 64 }, (_, i) => 0.5 + 0.5 * Math.cos((Math.PI * i) / 63));

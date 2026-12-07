@@ -26,7 +26,7 @@
 // moment it's heard.
 
 import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type PedalKind, PEDAL_KINDS } from './model';
-import { FADE, drumHit, kitDirt } from './drums';
+import { drumHit, fadeHit, kitDirt, type Hit } from './drums';
 import { Synth } from './synth';
 import { makePedal, type Pedal } from './pedals';
 import { loadWorklets, wav } from './worklet';
@@ -100,7 +100,9 @@ export class Studio {
   timer = 0;
   private events: HomeEvent[] = [];
   /** Each drum's last hit (its gain, and when it started), so the next one can fade it out. */
-  private lastHit: ({ g: GainNode; t: number } | null)[] = [];
+  private lastHit: ({ h: Hit; t: number } | null)[] = [];
+  /** The hits queued ahead of the clock (Stop silences those not yet heard). */
+  private queuedHits: { h: Hit; t: number }[] = [];
   private fadeK = 1;
   vol = 0.8;
   muted = false;
@@ -313,7 +315,7 @@ export class Studio {
       for (let i = 0; i < skip; i++) this.advance();
       this.nextT += skip * sd;
     }
-    const ahead = document.hidden ? 1.6 : 0.1;
+    const ahead = document.hidden ? 1.6 : 0.2;   // 200 ms: a stall of the page (a busy frame, a GC) shorter than that never reaches the sound
     while (this.nextT < now + ahead) {
       this.schedule(this.nextT);
       this.nextT += this.stepDur;
@@ -380,13 +382,17 @@ export class Studio {
       const h = this.lastHit[i];
       if (!h || h.t >= t) return;
       this.lastHit[i] = null;
-      try { h.g.gain.setValueCurveAtTime(FADE, t, 0.012); } catch { h.g.gain.setTargetAtTime(0, t, 0.004); }
+      fadeHit(h.h, t);
     };
     if (!RINGS.has(tr)) fade(tr);
     if (tr === CHH) fade(OHH);
-    const g = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set, this.bank, TRACKS[tr]);
+    const h = drumHit(ctx, this.trackOut[tr], tr, this.p.kit, t, vel, set, this.bank, TRACKS[tr]);
     const prev = this.lastHit[tr];
-    if (!prev || t >= prev.t) this.lastHit[tr] = { g, t };
+    if (!prev || t >= prev.t) this.lastHit[tr] = { h, t };
+    if (t > ctx.currentTime + 0.01) {
+      if (this.queuedHits.length > 48) this.queuedHits = this.queuedHits.filter(q => q.t > ctx.currentTime);
+      this.queuedHits.push({ h, t });
+    }
     this.events.push({ t, k: 'hit', tr, vel });
   }
   private synthNote(n: number, t: number, vel: number, dur: number, pg?: number): void {
@@ -497,6 +503,19 @@ export class Studio {
     this.queued = null;
     this.skip.clear();
     this.allOff();   // (the synth too: the notes HOLD held, the arp's)
+    // what the conductor had already queued, up to 200 ms ahead, doesn't sound after Stop
+    if (this.ctx) {
+      const now = this.ctx.currentTime + 0.01;
+      for (const q of this.queuedHits) {
+        if (q.t <= now) continue;
+        q.h.g.disconnect();
+        for (const src of q.h.src) { try { src.stop(now); } catch { /* not started */ } }
+      }
+      this.queuedHits = [];
+      this.lastHit = this.lastHit.map(x => (x && x.t > now ? null : x));
+      this.synth?.cancelFrom(now);
+      this.events = this.events.filter(e => e.t <= now);   // (nor shows in the picture)
+    }
   }
   /** Switch pattern: at once when stopped, at the next bar line while playing. */
   choose(i: number): void {

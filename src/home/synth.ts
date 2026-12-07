@@ -186,6 +186,11 @@ export class Synth {
     this.held.clear();
   }
 
+  /** Silence every note queued to start after `t` (the sequencer's, on Stop). */
+  cancelFrom(t: number): void {
+    for (const v of this.voices) if (v.on > t) this.kill(v, t);
+  }
+
   private kill(v: Voice, t: number): void {
     v.amp.gain.cancelScheduledValues(t);
     v.amp.gain.setTargetAtTime(0, t, 0.004);
