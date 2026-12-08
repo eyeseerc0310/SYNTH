@@ -5,8 +5,9 @@
 //   1. the water: for every pixel, the waves bend the light (we look at the
 //      sand slightly off to one side — refraction), add moving caustic lines,
 //      and pick one of 9 palette colours with ordered dithering
-//   2. the sea floor: shells, starfish, seagrass, coral, seaweed, kelp, crabs
-//      (creatures.ts), and the shadows of whatever swims above
+//   2. the sea floor: shells, starfish, seagrass, coral, seaweed, kelp, crabs,
+//      the Shells layer's shells and giant clam (creatures.ts), and the
+//      shadows of whatever swims above
 //   3. the water's life: turtles, three schools of fish, jellyfish, bubbles
 //   4. the surface: foam lines, rings from rain and bowls, sparkles
 //
@@ -541,17 +542,18 @@ export class Scene implements Surface {
         if (e.vel > 0.8) this.bubble(at.x + (r() - 0.5) * 3, at.y + (r() - 0.5) * 3);
         break;
       }
-      case 'chime':
-        if (e.idx === 1) { // a singing bowl: a wide, slow ring of light; the jellyfish glow
-          this.rings.push({ x, y: H * (0.3 + r() * 0.4), life: 0, max: 3.2, r: 20, a: 0.35, glow: true });
+      case 'chime': // the Shells layer
+        if (e.idx === 1) { // a singing bowl: the giant clam opens and glows, a wide, slow ring of light spreads from it; the jellyfish glow
+          const at = this.life.bowl(e.vel) ?? { x, y: H * (0.3 + r() * 0.4) };
+          this.rings.push({ x: at.x, y: at.y, life: 0, max: 3.2, r: 20, a: 0.35, glow: true });
           for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + 0.5);
-        } else { // a bell (a burst) or a wind chime (a few points); fish dart away from a bell
-          const y = H * (0.2 + r() * 0.6);
+        } else { // a shell glints: a bell (a burst of light from it; fish dart away) or the wind (a few points, from shell to shell)
+          const at = this.life.ring(x, e.vel, e.idx === 2, f.t) ?? { x, y: H * (0.2 + r() * 0.6) };
           const n = e.idx === 2 ? 2 + Math.floor(e.vel * 4) : 10 + e.vel * 14;
-          if (e.idx === 0) { this.scares.push({ x, y, s: e.vel }); for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + e.vel); }
+          if (e.idx === 0) { this.scares.push({ x: at.x, y: at.y, s: e.vel }); for (const j of this.jellies) j.flash = Math.min(1.5, j.flash + e.vel); }
           for (let i = 0; i < n; i++) {
             const a = r() * Math.PI * 2, d = 2 + r() * (e.idx === 2 ? 5 : 10 * e.vel);
-            this.sparks.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, life: 0, max: 0.5 + r() * 0.9, b: 0.6 + e.vel * 0.6 });
+            this.sparks.push({ x: at.x + Math.cos(a) * d, y: at.y + Math.sin(a) * d, life: 0, max: 0.5 + r() * 0.9, b: 0.6 + e.vel * 0.6 });
           }
         }
         break;
@@ -698,6 +700,7 @@ export class Scene implements Surface {
     this.life.drawSwimmers(this, lf);
     this.creatures(f);
     this.surface(f);
+    this.life.drawGlints(this, lf);
   }
 
   /** The per-pixel pass: refraction, caustics, light, dithered palette colour, what lies on the sand, foam. */

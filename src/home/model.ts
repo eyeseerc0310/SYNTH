@@ -32,7 +32,7 @@ export const GROUPS = ['KICK', 'SNARE', 'HATS', 'PERC'];
 export const GROUP_OF = [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 2, 2];
 
 /** The drum kits: the same sixteen voices, tuned and shaped (see drums.ts). */
-export const KITS = ['808', '909', 'DUSTY', 'ROOM', 'ELECTRO', 'TRAP'] as const;
+export const KITS = ['808', '909', 'DUSTY', 'ROOM', 'ELECTRO', 'TRAP', 'HOUSE', 'TECHNO', 'DISCO', 'DNB', 'DUB', 'JAZZ', 'PERC', 'CHIP', 'CRUSH'] as const;
 
 export const STEPS = 16;
 export const PATTERNS = 4;
