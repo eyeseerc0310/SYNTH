@@ -1,5 +1,6 @@
 // creatures.ts — the life on the sea floor and in the water: coral, plants,
-// three schools of fish, a sea turtle, crabs, starfish and shells.
+// three schools of fish, a sea turtle, crabs, starfish and shells, and the
+// Shells layer's shells and giant clam (they glint and glow as they ring).
 //
 // GROWING. Each thing has a place in a queue (its "order"). As its layer turns
 // up, more of the queue comes to life, and each one grows over several
@@ -63,6 +64,10 @@ interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; se
 interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
+/** A shell of the Shells layer, out on the open sand: it glints when it rings. */
+interface Shell extends Anchor { kind: number; col: number; flip: boolean; order: number; vis: number; glint: number }
+/** The Shells layer's giant clam: it rests a little open; when it rings (the singing bowl) it opens wide and glows. */
+interface Clam extends Anchor { order: number; vis: number; open: number; hold: number; glow: number }
 
 const TAU = Math.PI * 2;
 /** Offsets and sizes given in scene units (fractions of about 240 pixels) are this many pixels. */
@@ -80,6 +85,10 @@ export class Life {
   turtles: Turtle[] = [];
   crabs: Crab[] = [];
   details: Detail[] = [];
+  shells: Shell[] = [];
+  clam: Clam | null = null;
+  /** The wind's run along the shells: when its last note was, on which shell, which way it's going. */
+  private run: { t: number; at: Shell | null; dir: number } = { t: -9, at: null, dir: 1 };
   private r: () => number;
   private rocks: Rock[] = [];
   private rockSp: Sprite[] = [];
@@ -146,6 +155,37 @@ export class Life {
       ...Array.from({ length: 4 }, () => ({ kind: 'star' as const, rot: r(), order: r(), vis: 0, u: 0.06 + r() * 0.88, v: 0.08 + r() * 0.84, ox: 0, oy: 0, x: 0, y: 0 })),
       ...Array.from({ length: 9 }, () => ({ kind: 'shell' as const, rot: r(), order: r(), vis: 0, u: r(), v: r(), ox: 0, oy: 0, x: 0, y: 0 })),
     ];
+    this.layoutShells(rocks);
+  }
+
+  /**
+   * The Shells layer: a giant clam out on the open sand, and seven shells,
+   * clear of the rocks, the coral and each other. (Its own random numbers,
+   * so the rest of the sea is as it was.)
+   */
+  private layoutShells(rocks: Rock[]): void {
+    const r = rng(900);
+    // (distances in screen widths: a height is about 0.56 of one; coral reaches about 2.5 rock-widths from a reef rock)
+    const coral = this.coral.map(c => ({ u: c.u + c.ox, v: c.v + c.oy / 0.56 }));
+    const clear = (u: number, v: number, m: number) =>
+      rocks.every((rk, i) => Math.hypot(u - rk.u, (v - rk.v) * 0.56) > rk.r * (i < REEF ? 2.6 : 1.6) + m) &&
+      coral.every(c => Math.hypot(u - c.u, (v - c.v) * 0.56) > 0.03 + m);
+    this.clam = null;
+    for (let k = 0; k < 60 && !this.clam; k++) {
+      const u = 0.14 + r() * 0.72, v = 0.2 + r() * 0.6;
+      if (clear(u, v, 0.045)) this.clam = { u, v, ox: 0, oy: 0, x: 0, y: 0, order: 0.12, vis: 0, open: 0.35, hold: 0, glow: 0 };
+    }
+    const cl = this.clam;
+    this.shells = [];
+    for (let i = 0; i < 7; i++) {
+      let u = 0, v = 0;
+      for (let k = 0; k < 60; k++) {
+        u = 0.07 + r() * 0.86; v = 0.12 + r() * 0.76;
+        const far = (x: number, y: number, m: number) => Math.hypot(u - x, (v - y) * 0.56) > m;
+        if (clear(u, v, 0.02) && (!cl || far(cl.u, cl.v, 0.08)) && this.shells.every(s => far(s.u, s.v, 0.07))) break;
+      }
+      this.shells.push({ u, v, ox: 0, oy: 0, x: 0, y: 0, kind: i % SHELL_SP.length, col: Math.floor(r() * 4), flip: r() < 0.5, order: (i + 0.2 + r() * 0.6) / 7, vis: 0, glint: 0 });
+    }
   }
 
   /**
@@ -158,6 +198,8 @@ export class Life {
     this.coral.forEach(place);
     this.plants.forEach(place);
     this.details.forEach(place);
+    this.shells.forEach(place);
+    if (this.clam) place(this.clam);
     this.coral.forEach((c, i) => {
       const k = sizeAt(s.depthAt(c.x, c.y));
       if (k !== c.k) { c.k = k; c.sp = coralSprite(c.kind, rng(500 + i), k); }
@@ -173,6 +215,42 @@ export class Life {
   }
 
   // ---------- reacting ----------
+
+  /**
+   * A shell rings, at screen x: the shell nearest it glints (now and then the
+   * next nearest, so it isn't always the same one). `run`: a note of the wind
+   * through them, which steps along from shell to shell, turning back at the
+   * last. Where the shell is, or null when none is showing.
+   */
+  ring(x: number, vel: number, run: boolean, t: number): { x: number; y: number } | null {
+    const seen = this.shells.filter(s => s.vis > 0.5);
+    if (!seen.length) return null;
+    let s: Shell;
+    const prev = this.run.at;
+    if (run && prev && t - this.run.t < 0.9 && seen.includes(prev)) {
+      const by = seen.slice().sort((a, b) => a.x - b.x), at = by.indexOf(prev);
+      if (at + this.run.dir < 0 || at + this.run.dir >= by.length) this.run.dir *= -1;
+      s = by[Math.max(0, Math.min(by.length - 1, at + this.run.dir))];
+    } else {
+      const by = seen.slice().sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x));
+      s = by[by.length > 1 && Math.random() < 0.35 ? 1 : 0];
+      // (a run heads the way there are more shells to go)
+      const right = seen.filter(o => o.x > s.x).length;
+      this.run.dir = right * 2 >= seen.length - 1 ? 1 : -1;
+    }
+    s.glint = Math.max(s.glint, run ? 0.35 + 0.5 * vel : 0.6 + 0.4 * vel);
+    this.run.t = t; this.run.at = s;
+    return { x: s.x, y: s.y };
+  }
+
+  /** The singing bowl: the giant clam opens wide and glows. Where it is, or null when it isn't showing. */
+  bowl(vel: number): { x: number; y: number } | null {
+    const c = this.clam;
+    if (!c || c.vis < 0.5) return null;
+    c.hold = 2.6;
+    c.glow = Math.max(c.glow, 0.5 + 0.5 * vel);
+    return { x: c.x, y: c.y };
+  }
 
   /** A school turns (and plays its notes): it heads somewhere new, a fish flashes. */
   pluck(school: number, vel: number, t: number, W: number, H: number): void {
@@ -279,6 +357,16 @@ export class Life {
     for (const p of this.plants) p.g = approach(p.g, clamp01((f.amt.plants * 1.15 - p.order) / 0.15), 0.16, 0.25);
     const life = Math.max(f.amt.coral, f.amt.plants);
     for (const d of this.details) d.vis = ease(d.vis, life * 1.2 > d.order + 0.1 ? 1 : 0, 2);
+    // the Shells layer: shells come (and go) with it; a glint fades fast; the clam closes back to resting slowly
+    const sh = f.amt.chimes;
+    for (const s of this.shells) { s.vis = ease(s.vis, sh * 1.15 > s.order + 0.05 ? 1 : 0, 1.2); s.glint *= Math.exp(-dt / 0.35); }
+    if (this.clam) {
+      const c = this.clam;
+      c.vis = ease(c.vis, sh * 1.15 > c.order + 0.05 ? 1 : 0, 1.2);
+      c.hold = Math.max(0, c.hold - dt);
+      c.open = approach(c.open, c.hold > 0 ? 1 : 0.35, 1.8, 0.3);
+      c.glow *= Math.exp(-dt / 1.6);
+    }
 
     // fish: each school wants a number of fish; newcomers swim in from the edge
     for (const sc of this.schools) {
@@ -485,10 +573,85 @@ export class Life {
     this.drawPlants(s, f, 'weed'); // seaweed among the coral, under it
     const cols = rockTones(pal), edge = 1 - pal.bio; // in daylight, a darker edge against the bright sand
     this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, 1, edge));
+    this.drawShells(s, pal);
     this.drawCoral(s, f);
+    this.drawClam(s, pal);
     // the rocks on top: the coral grows up around them
     this.rocks.forEach((rk, i) => drawSprite(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, cols));
     for (const c of this.crabs) if (c.vis >= 0.03) drawCrab(s, c.x, c.y, pal.crab, c.walk > 0 ? Math.sin(c.ph) : 0, c.vis);
+  }
+
+  /** The Shells layer's shells, each a few pixels with a short shadow, brightening as they glint. */
+  private drawShells(s: Surface, pal: Palette): void {
+    for (const sh of this.shells) {
+      if (sh.vis < 0.03) continue;
+      const sp = SHELL_SP[sh.kind], a = sh.vis, w = sp[0].length, h = sp.length;
+      const base = shellColour(pal, sh.col), g = Math.min(0.85, sh.glint);
+      const cols: Record<string, RGB> = {
+        a: mixRGB(shade(base, 0.35), pal.glint, g), b: mixRGB(shade(base, -0.08), pal.glint, g * 0.8),
+        c: mixRGB(shade(base, -0.3), pal.glint, g * 0.6), o: mixRGB(shade(base, -0.45), pal.glint, g * 0.3),
+      };
+      const x0 = Math.round(sh.x - w / 2), y0 = Math.round(sh.y - h / 2);
+      const at = (cx: number) => (sh.flip ? w - 1 - cx : cx);
+      for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) if (sp[cy][cx] !== '.') s.darken(x0 + at(cx) + 1, y0 + cy + 1, 1 - 0.22 * a);
+      for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
+        const ch = sp[cy][cx];
+        if (ch !== '.') s.blend(x0 + at(cx), y0 + cy, cols[ch], a);
+      }
+    }
+  }
+
+  /**
+   * The giant clam from above: two ribbed halves meeting in a zigzag, and
+   * between them its mantle (blue, spotted), a thin line at rest, a wide band
+   * when it opens to ring.
+   */
+  private drawClam(s: Surface, pal: Palette): void {
+    const c = this.clam;
+    if (!c || c.vis < 0.03) return;
+    const a = c.vis, A = 7.5, B = 4.5, cx = Math.round(c.x), cy = Math.round(c.y);
+    const shell = mixRGB(pal.rock[0], pal.ramp[8], 0.3), lit = shade(shell, 0.25), mid = shade(shell, -0.1), dark = shade(shell, -0.45);
+    const mantle = mixRGB(pal.tang[0], pal.glow, 0.2 + 0.4 * c.glow), spot = mixRGB(pal.glow, pal.tang[1], 0.3);
+    const inside = (dx: number, dy: number) => (dx / A) ** 2 + (dy / B) ** 2 <= 1;
+    for (let dy = -5; dy <= 5; dy++) for (let dx = -8; dx <= 8; dx++) if (inside(dx, dy)) s.darken(cx + dx + 1, cy + dy + 1, 1 - 0.25 * a);
+    for (let dy = -5; dy <= 5; dy++) for (let dx = -8; dx <= 8; dx++) {
+      if (!inside(dx, dy)) continue;
+      // the opening narrows to the ends; the lips interlock (a zigzag along it)
+      const m = c.open * 1.7 * Math.sqrt(Math.max(0, 1 - (dx / A) ** 2)), z = ((dx + 8) >> 1) & 1 ? 0.5 : -0.5, d = Math.abs(dy - z);
+      const edge = !(inside(dx - 1, dy) && inside(dx + 1, dy) && inside(dx, dy - 1) && inside(dx, dy + 1));
+      let col: RGB;
+      if (edge) col = dark;                                                           // the rim
+      else if (d < m) col = (dx * 3 + dy * 5) % 5 === 0 ? spot : mantle;              // the mantle
+      else if (d < m + 1) col = dark;                                                 // the lips
+      else if ((dx + 8) % 3 === 0) col = mid;                                         // the ribs
+      else col = dy < z ? lit : shade(shell, 0.05);                                   // (lit on the upper half)
+      s.blend(cx + dx, cy + dy, col, a);
+    }
+  }
+
+  /**
+   * Over the water: a shell's glint (a twinkle, bigger the harder it rang),
+   * and the clam's glow when it rings (softly at night all the time).
+   */
+  drawGlints(s: Surface, f: LifeFrame): void {
+    const pal = f.pal, gc = mixRGB(pal.glint, pal.glow, pal.bio);
+    for (const sh of this.shells) {
+      const g = sh.glint * sh.vis;
+      if (g < 0.05) continue;
+      const x = Math.round(sh.x), y = Math.round(sh.y) - 1;
+      s.add(x, y, gc, g);
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) s.add(x + dx, y + dy, gc, g * 0.6);
+      if (g > 0.45) for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) s.add(x + dx, y + dy, gc, (g - 0.45) * 0.8);
+    }
+    const c = this.clam;
+    if (!c) return;
+    const g = c.vis * (c.glow + pal.bio * 0.2 * c.open);
+    if (g < 0.03) return;
+    const cx = Math.round(c.x), cy = Math.round(c.y), R = 11;
+    for (let dy = -7; dy <= 7; dy++) for (let dx = -R; dx <= R; dx++) {
+      const d = Math.hypot(dx, dy * 1.6) / R;
+      if (d < 1) s.add(cx + dx, cy + dy, pal.glow, g * 0.45 * (1 - d) ** 2);
+    }
   }
 
   /** Where the reef is (rocks and coral, grown or not) in pixels at this size, and how far around it reaches. */
@@ -692,6 +855,19 @@ const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN 
 
 /** How big a turtle is drawn (its shape is laid out at 1). */
 const TURTLE = 1.1;
+
+/** The shells from above, a few pixels each ('a' lit, 'b' the shell, 'c' in shade, 'o' the outline): a scallop (its ribs fanning from the hinge), a conch, a spiral, a cockle. */
+const SHELL_SP = [
+  ['.ooooo.', 'oababao', 'oababao', '.oabao.', '..obo..', '.ooooo.'],
+  ['.....oo', '....oao', '..ooabo', '.oaabbo', 'oabbbo.', 'obcbo..', '.ooo...'],
+  ['.oooo..', 'oaaaao.', 'oaoooao', 'oaocbao', 'oaobbo.', '.oaao..', '..oo...'],
+  ['..ooo..', '.oabao.', 'oababao', 'oababao', '.oabao.', '.oocoo.', '..ooo..'],
+];
+/** A shell's colour: cream, or the pale sand touched with one of the coral's pinks, oranges or lilacs. */
+function shellColour(pal: Palette, k: number): RGB {
+  const sand = pal.ramp[8];
+  return k === 0 ? sand : mixRGB(sand, pal.coral[[4, 1, 2][k - 1]], 0.42);
+}
 
 function mixRGB(a: RGB, b: RGB, k: number): RGB {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];

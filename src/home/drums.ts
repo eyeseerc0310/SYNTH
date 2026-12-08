@@ -19,7 +19,8 @@
 // Each track's Pitch, Decay and Tone knobs (0–1, the middle is its usual
 // sound) shape it, its Level is the track's fader, and velocity counts as
 // much as the voice's `VEL_SENS` says. The kit tunes, lengthens, brightens
-// and drives the same voices differently (808, 909, DUSTY, ROOM, ELECTRO, TRAP).
+// and drives the same voices differently (808, 909, DUSTY, ROOM, ELECTRO,
+// TRAP, HOUSE, TECHNO, DISCO, DNB, DUB, JAZZ, PERC, CHIP, CRUSH).
 
 import { TRACKS, type Track } from './model';
 
@@ -340,6 +341,24 @@ const KIT_SETS: Kit[] = [
   { pitch: 3, dec: 0.6, tone: 0.25, drive: 0.5, wave: 'square', dirt: 0, v: { kick: { p: -1, d: 0.9 }, boom: { d: 0.6 }, clap: { d: 0.7 } } },
   // TRAP: a very long, low boom, crisp short hats, a tight clap
   { pitch: -1, dec: 1, tone: 0.1, drive: 0.15, wave: 'sine', dirt: 0, v: { boom: { p: -3, d: 1.8 }, kick: { d: 0.7 }, chh: { d: 0.6, t: 0.2 }, clap: { d: 0.8, t: 0.15 }, snare: { p: 3, d: 0.7 } } },
+  // HOUSE: a round, longer kick, a big clap, a bright open hat
+  { pitch: 0, dec: 1, tone: 0.05, drive: 0.2, wave: 'sine', dirt: 0, v: { kick: { p: -1, d: 1.1, t: 0.05 }, clap: { d: 1.3, t: 0.1 }, ohh: { d: 0.75, t: 0.15 }, chh: { t: 0.1 }, snare: { d: 0.8 }, ride: { d: 1.2 } } },
+  // TECHNO: low and driven, a long kick, hard metallic hats, a dark clap
+  { pitch: -2, dec: 1.05, tone: -0.05, drive: 0.65, wave: 'triangle', dirt: 0, v: { kick: { p: -1, d: 1.25, t: -0.1 }, boom: { p: -2, d: 1.3 }, chh: { d: 0.8, t: 0.25 }, ohh: { d: 0.9, t: 0.2 }, clap: { d: 1.1, t: -0.1 }, rim: { t: 0.2 }, ride: { d: 1.3, t: 0.2 } } },
+  // DISCO: bright and open, a short kick, long open hats, toms that sweep down
+  { pitch: 1, dec: 1, tone: 0.1, drive: 0.05, wave: 'triangle', dirt: 0, v: { kick: { d: 0.75, t: 0.05 }, snare: { p: 1, d: 1.1 }, ohh: { d: 1.25, t: 0.1 }, clap: { d: 1.2 }, tomL: { p: 3, d: 1.5 }, tomM: { p: 3, d: 1.5 }, tomH: { p: 3, d: 1.4 }, bell: { d: 1.3 } } },
+  // DNB: fast and tight, a high cracking snare, a short punchy kick, crisp hats
+  { pitch: 2, dec: 0.7, tone: 0.2, drive: 0.2, wave: 'sine', dirt: 0, v: { kick: { p: 1, d: 0.65, t: 0.25 }, snare: { p: 5, d: 0.85, t: 0.25 }, rim: { p: 3 }, chh: { d: 0.5, t: 0.3 }, ride: { d: 0.9, t: 0.15 } } },
+  // DUB: deep, dark and long, a ringing rim and snare, low toms (the kit's sound is low-passed)
+  { pitch: -3, dec: 1.4, tone: -0.25, drive: 0.15, wave: 'sine', dirt: 3200, v: { kick: { p: -1, d: 1.2 }, snare: { d: 1.5, t: 0.1 }, rim: { d: 1.6, t: 0.2 }, chh: { d: 1.1 }, tomL: { p: -4, d: 1.3 }, tomM: { p: -3, d: 1.3 }, tomH: { p: -2, d: 1.3 } } },
+  // JAZZ: soft and played: a small kick, a long brushy snare, a long ride, small toms tuned high
+  { pitch: 1, dec: 1.05, tone: -0.2, drive: 0, wave: 'sine', dirt: 7000, v: { kick: { p: 3, d: 0.55, t: -0.3 }, boom: { d: 0.6 }, snare: { p: 2, d: 1.4, t: -0.15 }, rim: { t: -0.1 }, chh: { d: 1.1, t: -0.1 }, ohh: { d: 1.2 }, ride: { d: 1.6, t: 0.05 }, crash: { d: 1.2 }, tomL: { p: 5 }, tomM: { p: 5 }, tomH: { p: 5 } } },
+  // PERC: hand drums: the toms as bongos, a slappy conga, long clave, bell and shaker, a low thump for a kick
+  { pitch: 2, dec: 0.85, tone: 0.1, drive: 0, wave: 'sine', dirt: 0, v: { kick: { p: -3, d: 0.7, t: -0.2 }, rim: { p: 2 }, shaker: { d: 1.4 }, tomL: { p: 8, d: 0.55 }, tomM: { p: 8, d: 0.55 }, tomH: { p: 9, d: 0.5 }, conga: { p: 1, d: 1.3, t: 0.25 }, bell: { d: 1.25, t: 0.1 }, clave: { d: 1.4 } } },
+  // CHIP: like an old games machine: very short, high, square and driven hard
+  { pitch: 5, dec: 0.45, tone: 0.3, drive: 0.8, wave: 'square', dirt: 0, v: { kick: { p: -5, d: 1.2 }, boom: { p: -3, d: 0.6 }, chh: { d: 0.7 }, crash: { d: 0.6 }, ride: { d: 0.6 } } },
+  // CRUSH: everything driven as hard as it goes, bright and loud
+  { pitch: -1, dec: 0.95, tone: 0.3, drive: 1, wave: 'square', dirt: 0, v: { kick: { d: 1.1 }, snare: { d: 1.15, t: 0.1 }, clap: { d: 1.1 }, chh: { d: 0.8 } } },
 ];
 
 /** The kit's low-pass on the whole groovebox (Hz; 0 = open). */

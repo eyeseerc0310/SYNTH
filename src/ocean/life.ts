@@ -6,7 +6,7 @@
 //
 //   0      just sand and rocks (and the quietest lapping water)
 //   20–50  plants sprout, fish arrive, the chords come in, foam lines
-//   50–80  coral (and its melody), jellyfish, chimes, a whale far off
+//   50–80  coral (and its melody), jellyfish, shells (chimes), a whale far off
 //   80–100 storm: big swells, rain and thunder
 
 import { smooth } from './tide';
@@ -16,7 +16,7 @@ export type Layer = (typeof LAYERS)[number];
 export type Mix = Record<Layer, number>;
 
 export const LAYER_NAMES: Record<Layer, string> = {
-  waves: 'Waves', music: 'Current', chimes: 'Chimes', fish: 'Fish', turtle: 'Turtles',
+  waves: 'Waves', music: 'Current', chimes: 'Shells', fish: 'Fish', turtle: 'Turtles',
   coral: 'Coral', plants: 'Plants', jelly: 'Jellies', whale: 'Whales', rain: 'Rain',
 };
 
