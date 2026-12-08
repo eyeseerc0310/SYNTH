@@ -811,7 +811,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   }
   const noteName = (n: number) => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
 
-  // synth presets: the six, and yours
+  // synth presets: the fifteen, and yours
   const userSynths = (): Record<string, SynthSet> => {
     try { const o = JSON.parse(localStorage.getItem(SYNTHS_KEY) ?? '{}'); return typeof o === 'object' && o ? o : {}; } catch { return {}; }
   };
