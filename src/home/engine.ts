@@ -42,8 +42,8 @@ export type HomeEvent =
 
 const VEL = [0, 0.45, 0.72, 1];
 // ---------- the mix: headroom on each bus, then the master ----------
-/** The drums' bus and the synth's (peaks around −6 dB with everything playing). */
-const DRUM_BUS = 0.5, SYNTH_BUS = 0.6;
+/** The drums' bus and the synth's (peaks around −6 dB with everything playing; the synth sits a few dB under the drums). */
+const DRUM_BUS = 0.5, SYNTH_BUS = 1.5;
 /** What goes into the master's clipper (after the compressor): the level heard. */
 const MASTER_TRIM = 1.12;
 /** The master's soft clipper over ±4: straight up to 0.8, then easing into 0.98 (so nothing ever reaches 1.0). */
