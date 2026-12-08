@@ -3,6 +3,8 @@
 // data (it's saved, shared as a link and undone), checked on the way in, and
 // the generator that writes a beat in a style.
 
+import { INSTS, type Inst } from './samples';
+
 export const DRUM_IDS = [
   'kick', 'boom', 'snare', 'rim', 'clap', 'chh', 'ohh', 'shaker',
   'tomL', 'tomM', 'tomH', 'conga', 'bell', 'clave', 'crash', 'ride',
@@ -44,6 +46,9 @@ export interface TrackSet { vol: number; pitch: number; decay: number; tone: num
 
 export type Wave = 'saw' | 'square' | 'tri' | 'sine';
 export const WAVES: Wave[] = ['saw', 'square', 'tri', 'sine'];
+/** What WAVE 1 can be: a wave, or one of the sampled sounds. */
+export type Src = Wave | Inst;
+export const SRCS: Src[] = [...WAVES, ...INSTS];
 export type FType = 'lp' | 'hp' | 'bp';
 export const FTYPES: FType[] = ['lp', 'hp', 'bp'];
 export type LfoTarget = 'pitch' | 'filter' | 'amp';
@@ -58,7 +63,7 @@ export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A',
 
 /** The synth: every knob 0–1 unless said. */
 export interface SynthSet {
-  w1: Wave; w2: Wave; det: number; mix: number; sub: number; noise: number;
+  w1: Src; w2: Wave; det: number; mix: number; sub: number; noise: number;
   ftype: FType; cut: number; res: number; env: number;            // env: 0.5 = none, below closes, above opens
   fa: number; fd: number; fs: number; fr: number;                 // the filter's envelope
   a: number; d: number; s: number; r: number;                     // the amp's envelope
@@ -144,8 +149,25 @@ export const SYNTH_PRESETS: Record<string, SynthSet> = {
   Vox: { w1: 'saw', w2: 'saw', det: 0.2, mix: 0.5, sub: 0.25, noise: 0.15, ftype: 'bp', cut: 0.5, res: 0.25, env: 0.55, fa: 0.6, fd: 0.6, fs: 0.5, fr: 0.5, a: 0.6, d: 0.6, s: 0.9, r: 0.5, lfoRate: 0.55, lfoDepth: 0.25, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 1},
   // a mallet: a wooden knock, quickly dying away, like a marimba
   Mallet: { w1: 'sine', w2: 'tri', det: 0, mix: 0.3, sub: 0, noise: 0.12, ftype: 'lp', cut: 0.55, res: 0.1, env: 0.7, fa: 0, fd: 0.15, fs: 0, fr: 0.1, a: 0, d: 0.55, s: 0, r: 0.35, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.8},
+  // the sampled sounds (WAVE 1 a recording, the filter open, the envelope leaving the recording's own shape alone)
+  Choir: { w1: 'choir', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.3, d: 0.5, s: 1, r: 0.6, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.42 },
+  Ooh: { w1: 'ooh', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.45, d: 0.5, s: 1, r: 0.62, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.29 },
+  Strings: { w1: 'strings', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.45, d: 0.5, s: 1, r: 0.6, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.45 },
+  Piano: { w1: 'piano', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.38, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
+  'E.Piano': { w1: 'epiano', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.4, lfoRate: 0.62, lfoDepth: 0.3, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
+  Vibes: { w1: 'vibes', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.62, lfoRate: 0.79, lfoDepth: 0.55, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
+  Marimba: { w1: 'marimba', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.45, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.8 },
+  'Music Box': { w1: 'musicbox', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 1, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.66, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.66 },
+  Kalimba: { w1: 'kalimba', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.55, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
+  'Steel Drum': { w1: 'steel', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.55, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.64 },
+  Harp: { w1: 'harp', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.68, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.68 },
+  Guitar: { w1: 'guitar', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.48, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.55 },
+  Harpsichord: { w1: 'harpsi', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 1, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.35, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.4 },
+  Accordion: { w1: 'accordion', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.3, d: 0.5, s: 1, r: 0.38, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.5 },
+  'Pan Flute': { w1: 'panflute', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.35, d: 0.5, s: 1, r: 0.5, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.44 },
 };
 export const PRESET_ORDER = ['Pad', 'Pluck', 'Bass', 'Lead', 'Keys', 'Bell', 'Organ', 'Brass', 'Acid', 'Wobble', 'Arp', 'Flute', 'Chip', 'Vox', 'Mallet'];
+export const SAMPLED_ORDER = ['Choir', 'Ooh', 'Strings', 'Piano', 'E.Piano', 'Vibes', 'Marimba', 'Music Box', 'Kalimba', 'Steel Drum', 'Harp', 'Guitar', 'Harpsichord', 'Accordion', 'Pan Flute'];
 
 export const TRACK_DEFAULT: TrackSet = { vol: 0.75, pitch: 0.5, decay: 0.5, tone: 0.5, mute: false, solo: false };
 const TRACK_VOL = [0.85, 0.7, 0.72, 0.6, 0.66, 0.55, 0.5, 0.5, 0.62, 0.62, 0.6, 0.6, 0.5, 0.55, 0.45, 0.45, ...new Array<number>(PAGES).fill(0.75)];
@@ -291,7 +313,7 @@ export function checkSynth(x: unknown, d: SynthSet): SynthSet {
   const o = x as Record<string, unknown>;
   const s = { ...d };
   for (const k of ['det', 'mix', 'sub', 'noise', 'cut', 'res', 'env', 'fa', 'fd', 'fs', 'fr', 'a', 'd', 's', 'r', 'lfoRate', 'lfoDepth', 'glide', 'level'] as const) s[k] = num(o[k], d[k]);
-  s.w1 = one(o.w1, WAVES, d.w1); s.w2 = one(o.w2, WAVES, d.w2);
+  s.w1 = one(o.w1, SRCS, d.w1); s.w2 = one(o.w2, WAVES, d.w2);
   s.ftype = one(o.ftype, FTYPES, d.ftype);
   s.lfoTarget = one(o.lfoTarget, LFO_TARGETS, d.lfoTarget);
   s.mono = typeof o.mono === 'boolean' ? o.mono : d.mono;
