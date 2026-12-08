@@ -11,14 +11,22 @@
 // starts). Mono legato glides the held voice's pitch instead of starting
 // another. The sources stop only once the voice is at 0.
 //
+// WAVE 1 can also be one of the sampled sounds (samples.ts): oscillator 1 is
+// then that recording, played back at the note's speed (and the rest of the
+// synth — the mix with oscillator 2, the filter, the envelopes, the LFO —
+// works on it just the same).
+//
 // Notes come from the keys (mouse, touch, the computer's keyboard, MIDI),
 // from the groovebox's synth track, or from the arpeggiator, which plays
 // the held notes on the groovebox's own grid (see engine.ts).
 
 import type { SynthSet } from './model';
 import { notBefore, soon } from './soon';
+import { Bank, isInst, type Zone } from './samples';
 
 const MAX = 8;
+/** A recording's level against an oscillator's (they're made at an RMS of 0.2; a saw is 0.58). */
+const SMP = 1.6;
 const hz = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 const WAVE: Record<string, OscillatorType> = { saw: 'sawtooth', square: 'square', tri: 'triangle', sine: 'sine' };
 const FT: Record<string, BiquadFilterType> = { lp: 'lowpass', hp: 'highpass', bp: 'bandpass' };
@@ -26,13 +34,21 @@ const FT: Record<string, BiquadFilterType> = { lp: 'lowpass', hp: 'highpass', bp
 /** Knob (0–1) to seconds, for envelope times. */
 const secs = (k: number, lo = 0.002, hi = 4) => lo * Math.pow(hi / lo, k);
 
+/** What sets a source's pitch, and what a frequency (Hz) is multiplied by for it: an oscillator's frequency
+ * (×1), or a recording's playback rate (×1/its own pitch). */
+function pitchOf(v: { zone: Zone | null; o1: AudioScheduledSourceNode }, o: OscillatorNode | AudioBufferSourceNode): [AudioParam, number] {
+  return o === v.o1 && v.zone ? [(o as AudioBufferSourceNode).playbackRate, 1 / v.zone.f0] : [(o as OscillatorNode).frequency, 1];
+}
+
 interface Voice {
   note: number;
   on: number;    // when it started
   off: number;   // when its key is let go (Infinity while held)
   end: number;   // when it's silent (Infinity until it's let go or choked)
   peak: number;  // its envelope's peak (for working out where the filter's envelope is)
-  o1: OscillatorNode; o2: OscillatorNode; sub: OscillatorNode; nz: AudioBufferSourceNode;
+  o1: OscillatorNode | AudioBufferSourceNode;   // (a recording, when WAVE 1 is a sampled sound)
+  zone: Zone | null;                            // that recording
+  o2: OscillatorNode; sub: OscillatorNode; nz: AudioBufferSourceNode;
   g1: GainNode; g2: GainNode; gs: GainNode; gn: GainNode;
   f: BiquadFilterNode;
   amp: GainNode;     // the envelope: attack, decay to sustain (set once, at the start, never touched again)
@@ -56,9 +72,12 @@ export class Synth {
   private lastNote = -1;
   /** For the picture: the notes sounding now. */
   readonly held = new Set<number>();
+  /** The sampled sounds' recordings. */
+  private bank: Bank;
 
   constructor(private ctx: BaseAudioContext, noise: AudioBuffer, s: SynthSet) {
     this.noiseBuf = noise;
+    this.bank = new Bank(ctx);
     this.out = ctx.createGain();
     this.lfoAmp = ctx.createGain();
     this.lfoAmp.connect(this.out);
@@ -77,6 +96,7 @@ export class Synth {
 
   set(s: SynthSet): void {
     this.s = { ...s };
+    if (isInst(s.w1)) this.bank.prepare(s.w1);
     const t = this.ctx.currentTime;
     this.out.gain.setTargetAtTime(0.32 * s.level, t, 0.03);
     this.lfo.frequency.setTargetAtTime(0.1 * Math.pow(120, s.lfoRate), t, 0.05);
@@ -92,12 +112,14 @@ export class Synth {
   private shape(v: Voice, t: number): void {
     const s = this.s;
     const tc = 0.03;
-    v.o1.type = WAVE[s.w1];
+    // (a voice keeps what it started as: a recording stays one, an oscillator takes the new wave)
+    if (!v.zone && WAVE[s.w1]) (v.o1 as OscillatorNode).type = WAVE[s.w1];
     v.o2.type = WAVE[s.w2];
     v.o2.detune.setTargetAtTime(s.det * s.det * 1200 * 0.6 + 7, t, tc);   // from a slight chorus up to a seventh or so (for bells)
-    v.o1.detune.setTargetAtTime(-7 * (1 - s.det), t, tc);
-    v.g1.gain.setTargetAtTime(0.5 * (1 - s.mix) + 0.1, t, tc);
-    v.g2.gain.setTargetAtTime(0.5 * s.mix + 0.1, t, tc);
+    v.o1.detune.setTargetAtTime(v.zone ? 0 : -7 * (1 - s.det), t, tc);
+    // (with a recording, MIX goes from it alone to oscillator 2 alone; with two oscillators, neither quite goes)
+    v.g1.gain.setTargetAtTime(v.zone ? SMP * (1 - s.mix) : 0.5 * (1 - s.mix) + 0.1, t, tc);
+    v.g2.gain.setTargetAtTime(v.zone ? 0.6 * s.mix : 0.5 * s.mix + 0.1, t, tc);
     v.gs.gain.setTargetAtTime(0.5 * s.sub, t, tc);
     v.gn.gain.setTargetAtTime(0.35 * s.noise * s.noise, t, tc);
     v.f.type = FT[s.ftype];
@@ -139,22 +161,31 @@ export class Synth {
   private voice(note: number, t: number, vel: number, from: number): void {
     const s = this.s, ctx = this.ctx;
     const g = (val = 0) => { const n = ctx.createGain(); n.gain.value = val; return n; };
-    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), sub = ctx.createOscillator();
+    const zone = isInst(s.w1) ? this.bank.zone(s.w1, note) : null;
+    let o1: OscillatorNode | AudioBufferSourceNode;
+    if (zone) {
+      const b = ctx.createBufferSource();
+      b.buffer = zone.buf;
+      if (zone.loop) { b.loop = true; b.loopStart = zone.loopStart; b.loopEnd = zone.loopEnd; }
+      o1 = b;
+    } else o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator(), sub = ctx.createOscillator();
     sub.type = 'square';
     const nz = ctx.createBufferSource();
     nz.buffer = this.noiseBuf; nz.loop = true;
     const f = ctx.createBiquadFilter();
     const peak = 0.25 + 0.75 * vel;
     const v: Voice = {
-      note, on: t, off: Infinity, end: Infinity, peak, o1, o2, sub, nz, g1: g(), g2: g(), gs: g(), gn: g(), f,
+      note, on: t, off: Infinity, end: Infinity, peak, o1, zone, o2, sub, nz, g1: g(), g2: g(), gs: g(), gn: g(), f,
       amp: g(0), rel: g(1), choke: g(1), fRel: null, done: false,
     };
-    for (const [o, n] of [[o1, note], [o2, note], [sub, note - 12]] as [OscillatorNode, number][]) {
+    for (const [o, n] of [[o1, note], [o2, note], [sub, note - 12]] as [OscillatorNode | AudioBufferSourceNode, number][]) {
       // (its own value too: a voice started part-way through one of the browser's 128-sample blocks can play that first
       // stretch at the param's own value, not the automation's — for an oscillator, 440 Hz)
-      o.frequency.value = hz(from + n - note);
-      o.frequency.setValueAtTime(hz(from + n - note), t);
-      if (from !== note) o.frequency.setTargetAtTime(hz(n), t, 0.005 + s.glide * s.glide * 0.35);
+      const [P, k] = pitchOf(v, o);
+      P.value = hz(from + n - note) * k;
+      P.setValueAtTime(hz(from + n - note) * k, t);
+      if (from !== note) P.setTargetAtTime(hz(n) * k, t, 0.005 + s.glide * s.glide * 0.35);
     }
     o1.connect(v.g1).connect(f); o2.connect(v.g2).connect(f); sub.connect(v.gs).connect(f); nz.connect(v.gn).connect(f);
     f.connect(v.amp).connect(v.rel).connect(v.choke).connect(this.lfoAmp);
@@ -186,10 +217,11 @@ export class Synth {
   /** Mono legato: the voice slides to `note` from `t` (or jumps, with no glide). */
   private glide(v: Voice, note: number, t: number): void {
     const g = this.s.glide, tc = 0.005 + g * g * 0.35;
-    for (const [o, n] of [[v.o1, note], [v.o2, note], [v.sub, note - 12]] as [OscillatorNode, number][]) {
-      o.frequency.cancelScheduledValues(t);
-      if (g > 0.01) o.frequency.setTargetAtTime(hz(n), t, tc);
-      else o.frequency.setValueAtTime(hz(n), t);
+    for (const [o, n] of [[v.o1, note], [v.o2, note], [v.sub, note - 12]] as [OscillatorNode | AudioBufferSourceNode, number][]) {
+      const [P, k] = pitchOf(v, o);
+      P.cancelScheduledValues(t);
+      if (g > 0.01) P.setTargetAtTime(hz(n) * k, t, tc);
+      else P.setValueAtTime(hz(n) * k, t);
     }
   }
 
@@ -266,7 +298,8 @@ export class Synth {
   }
   /** Once it has stopped, the voice lets go of its nodes. */
   private cleanup(v: Voice): void {
-    v.o1.onended = () => {
+    // (on the sub's end: a recording that plays once can end on its own, before the voice is let go)
+    v.sub.onended = () => {
       v.done = true;
       this.voices = this.voices.filter(x => x !== v);
       for (const n of [v.g1, v.g2, v.gs, v.gn, v.f, v.amp, v.rel, v.choke, v.o1, v.o2, v.sub, v.nz]) n.disconnect();

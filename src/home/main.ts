@@ -13,11 +13,12 @@ import { Studio, isIn, isOut, isSeq, seqOn, wouldLoop, type HomeEvent } from './
 import { Desk, TRACK_COL, type View } from './desk';
 import { Rope } from './cables';
 import {
-  DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
-  WAVES, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
+  DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, SAMPLED_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
+  WAVES, SRCS, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type Cable, type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
 import { VIEWS, WW, WH, ZOOMS, SYNL, isBlack, pedalBox, trayPedal, type Ctl } from './layout';
+import { INSTS, INST_NAME } from './samples';
 import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
@@ -300,7 +301,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         const list: ScaleId[] = ['minor', 'major', 'dorian', 'penta'];
         return { get: () => list.indexOf(p.scale) / 3, set: v => { p.scale = list[Math.round(v * 3)]; }, text: v => list[Math.round(v * 3)].toUpperCase(), def: 0, steps: 4 };
       }
-      if (k === 'w1' || k === 'w2') return listed(WAVES);
+      if (k === 'w1') return listed(SRCS, [...WAVES.map(w => w.toUpperCase()), ...INSTS.map(i => INST_NAME[i])]);
+      if (k === 'w2') return listed(WAVES);
       if (k === 'ftype') return listed(FTYPES, ['LOW PASS', 'HIGH PASS', 'BAND PASS']);
       if (k === 'lfoTarget') return listed(LFO_TARGETS);
       if (k === 'arp') return listed(ARP_MODES);
@@ -816,7 +818,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     try { const o = JSON.parse(localStorage.getItem(SYNTHS_KEY) ?? '{}'); return typeof o === 'object' && o ? o : {}; } catch { return {}; }
   };
   let presetName = 'Keys';
-  function presetList(): string[] { return [...PRESET_ORDER, ...Object.keys(userSynths())]; }
+  function presetList(): string[] { return [...PRESET_ORDER, ...SAMPLED_ORDER, ...Object.keys(userSynths())]; }
   function loadPreset(name: string): void {
     const u = userSynths();
     const src = SYNTH_PRESETS[name] ?? u[name];
@@ -1443,10 +1445,19 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   const presetRow = document.createElement('div');
   presetRow.className = 'o-presets';
   sp.appendChild(presetRow);
-  const presetTiles = PRESET_ORDER.map(name => {
-    const { b } = tile(name, 40, 24, false, pix(['..X..', '.XXX.', 'XXXXX', '.XXX.', '..X..']));
+  // (then the sampled sounds, under their own heading, a note for their picture)
+  const sampledHead = document.createElement('div');
+  sampledHead.className = 'hb-presets-head';
+  sampledHead.innerHTML = '<span class="o-label">Sampled</span>';
+  const sampledRow = document.createElement('div');
+  sampledRow.className = 'o-presets';
+  sp.append(sampledHead, sampledRow);
+  const presetTiles = [...PRESET_ORDER, ...SAMPLED_ORDER].map(name => {
+    const sampled = SAMPLED_ORDER.includes(name);
+    const { b } = tile(name, 40, 24, false, pix(sampled ? ['..XX.', '..X.X', '..X..', 'XXX..', 'XXX..'] : ['..X..', '.XXX.', 'XXXXX', '.XXX.', '..X..']));
+    b.classList.toggle('long', name.split(' ').some(w => w.length > 8));
     b.addEventListener('click', () => loadPreset(name));
-    presetRow.appendChild(b);
+    (sampled ? sampledRow : presetRow).appendChild(b);
     return [name, b] as const;
   });
   refreshers.push(() => presetTiles.forEach(([n, b]) => b.classList.toggle('on', n === presetName)));

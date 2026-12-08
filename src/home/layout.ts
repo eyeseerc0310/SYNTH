@@ -6,6 +6,7 @@
 // reader all reach the same things.
 
 import { PEDALS, TRACKS, TRACK_NAME, type PedalKind } from './model';
+import { INSTS } from './samples';
 
 export const WW = 640, WH = 360;
 
@@ -122,7 +123,7 @@ export const GBL = {
 };
 
 export const SYN_KNOBS: [string, string, number?][][] = [
-  [['w1', 'WAVE 1', 4], ['w2', 'WAVE 2', 4], ['det', 'DETUNE'], ['mix', 'MIX'], ['sub', 'SUB'], ['noise', 'NOISE'], ['ftype', 'FILTER', 3]],
+  [['w1', 'WAVE 1', 4 + INSTS.length], ['w2', 'WAVE 2', 4], ['det', 'DETUNE'], ['mix', 'MIX'], ['sub', 'SUB'], ['noise', 'NOISE'], ['ftype', 'FILTER', 3]],
   [['cut', 'CUTOFF'], ['res', 'RESO'], ['env', 'ENV'], ['fa', 'F.ATK'], ['fd', 'F.DEC'], ['fs', 'F.SUS'], ['fr', 'F.REL']],
   [['a', 'ATTACK'], ['d', 'DECAY'], ['s', 'SUSTN'], ['r', 'RELEAS'], ['glide', 'GLIDE'], ['level', 'LEVEL'], ['key', 'KEY', 12]],
   [['lfoRate', 'LFO'], ['lfoDepth', 'DEPTH'], ['lfoTarget', 'TO', 3], ['arp', 'ARP', 4], ['arpRate', 'A.RATE', 4], ['arpOct', 'A.OCT', 3], ['scale', 'SCALE', 4]],
