@@ -17,7 +17,7 @@ import {
   WAVES, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type Cable, type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
-import { VIEWS, WW, WH, ZOOMS, SYNL, pedalBox, trayPedal, type Ctl } from './layout';
+import { VIEWS, WW, WH, ZOOMS, SYNL, isBlack, pedalBox, trayPedal, type Ctl } from './layout';
 import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
@@ -34,7 +34,7 @@ const HOME_HTML = placeHTML({
   canvasLabel: 'A pixel-art desk seen from above: a groovebox, a synth, effect pedals, a mixer and speakers, patch cables between them, a mug, a plant and a glowing lava lamp, lit by a light bar on the wall',
   title: 'HOMEBASE',
   tagline: 'A little studio on a cluttered desk. Program beats, play the synth, patch it all through pedals.',
-  keys: 'A–K synth (zoomed in) &nbsp;·&nbsp; 1–4 patterns &nbsp;·&nbsp; Ctrl+Z undo',
+  keys: 'ASDF… / 1234… synth (zoomed in) &nbsp;·&nbsp; 1–4 patterns &nbsp;·&nbsp; Ctrl+Z undo',
 });
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -1198,7 +1198,14 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   stage.addEventListener('dblclick', e => { if (e.target === canvas) zoom('desk'); });
 
   // ---------- keys ----------
-  const QWERTY = 'awsedftgyhujkolp;';
+  // white keys from the lowest up, then black keys from the lowest up
+  // (the last two black keys sit just past the keyboard's top C)
+  const WHITE_KEYS = 'asdfghjkl;zxcvbnm,.', BLACK_KEYS = '1234567890qwertyuiop[]';
+  const QWERTY = new Map<string, number>();     // computer key -> semitones from the keyboard's lowest C
+  for (let n = 0, w = 0, b = 0; w < WHITE_KEYS.length || b < BLACK_KEYS.length; n++) {
+    if (isBlack(n)) { if (b < BLACK_KEYS.length) QWERTY.set(BLACK_KEYS[b++], n); }
+    else if (w < WHITE_KEYS.length) QWERTY.set(WHITE_KEYS[w++], n);
+  }
   const typed = new Map<string, number>();
   window.addEventListener('keydown', e => {
     if (!shell.active) return;
@@ -1208,9 +1215,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // the synth's keys: the A–K row while the synth is in view (F and H then play too)
+    // the synth's keys while the synth is in view (the letters and digits then all play)
     const k = e.key.toLowerCase();
-    const i = QWERTY.indexOf(k);
+    const i = QWERTY.get(k) ?? -1;
     if (view === 'syn' && i >= 0 && !tgt?.closest?.('[role="slider"]')) {
       e.preventDefault(); e.stopImmediatePropagation();
       if (e.repeat || typed.has(k)) return;
@@ -1225,7 +1232,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       if (at !== null) { commit(); refreshAria(); }
       return;
     }
-    if (view === 'syn' && (k === 'z' || k === 'x')) { e.preventDefault(); e.stopImmediatePropagation(); p.octave = clamp(p.octave + (k === 'x' ? 12 : -12), 24, 60); save(); announce(`Octave ${p.octave / 12 - 1}`); return; }
+    if (view === 'syn' && (k === '-' || k === '=')) { e.preventDefault(); e.stopImmediatePropagation(); p.octave = clamp(p.octave + (k === '=' ? 12 : -12), 24, 60); save(); announce(`Octave ${p.octave / 12 - 1}`); return; }
     if (e.key === 'Escape' && view !== 'desk' && !$('panel').contains(document.activeElement)) { zoom('desk'); }
   }, true);
   window.addEventListener('keyup', e => {
@@ -1233,7 +1240,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     const n = typed.get(k);
     if (n === undefined) return;
     typed.delete(k);
-    keysDown.delete(QWERTY.indexOf(k));
+    keysDown.delete(QWERTY.get(k) ?? -1);
     studio.keyOff(n);
   }, true);
   function onKey(e: KeyboardEvent): boolean {
@@ -1469,8 +1476,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     }],
     ['Panic', 'All notes off', () => { studio.allOff(); keysDown.clear(); announce('All notes off'); }],
   ]);
-  const midiNote = hint(sp, 'Zoom in on the synth and the A–K row plays it (W, E, T, Y, U for the black keys; Z and X change octave).');
-  refreshers.push(() => { midiNote.textContent = `${midiOn ? 'MIDI is on. ' : ''}Zoom in on the synth and the A–K row plays it (W, E, T, Y, U for the black keys; Z and X change octave).`; });
+  const midiNote = hint(sp, 'Zoom in on the synth and your keyboard plays it: A S D F G H J K L ; Z X C V B N M , . are the white keys, 1 2 3 4 5 6 7 8 9 0 Q W E R T Y U I O P [ ] the black keys (− and = change octave).');
+  refreshers.push(() => { midiNote.textContent = `${midiOn ? 'MIDI is on. ' : ''}Zoom in on the synth and your keyboard plays it: A S D F G H J K L ; Z X C V B N M , . are the white keys, 1 2 3 4 5 6 7 8 9 0 Q W E R T Y U I O P [ ] the black keys (− and = change octave).`; });
 
   // PEDALS: the cables (the pedals themselves, their order and the drawer are all on the desk)
   const bp = page.panes.board;
