@@ -139,6 +139,8 @@ export class Studio {
   /** HOLD: a key pressed stays down (pressed again, it lets go); and the notes it's holding. */
   hold = false;
   private latched = new Set<number>();
+  /** The keys down right now, oldest first (MONO goes back to the last of them when the one playing is let go). */
+  private down: number[] = [];
   private arpMode = 'off';
   isLatched(n: number): boolean { return this.latched.has(n); }
   /** HOLD on or off (off lets go of every note it was holding). */
@@ -147,7 +149,7 @@ export class Studio {
     if (on) return;
     const ns = [...this.latched];
     this.latched.clear();
-    for (const n of ns) this.keyOff(n);
+    for (const n of ns) this.letGo(n);
   }
   private arpI = 0;
   private arpLast = -1;
@@ -451,30 +453,45 @@ export class Studio {
   /** A key on the synth goes down (or the arpeggiator takes it). */
   keyOn(n: number, vel = 0.85, slide = false): number | null {
     if (!this.ctx) return null;
+    this.down = this.down.filter(x => x !== n); this.down.push(n);
     let drop: number[] = [];
     if (this.hold) {
       // (held already: a press lets it go; sliding onto it leaves it held)
-      if (this.latched.has(n)) { if (slide) return null; this.latched.delete(n); this.keyOff(n); return null; }
+      if (this.latched.has(n)) { if (slide) return null; this.latched.delete(n); this.letGo(n); return null; }
       // (MONO holds one note: the new one takes the place of the one held, gliding from it)
       if (this.p.synth.mono) { drop = [...this.latched]; this.latched.clear(); }
       this.latched.add(n);
     }
     if (this.p.synth.arp !== 'off') {
       if (!this.arpHeld.includes(n)) this.arpHeld.push(n);
-      for (const m of drop) this.keyOff(m);
+      for (const m of drop) this.letGo(m);
       return null;
     }
     this.synth.noteOn(n, soon(this.ctx), vel);
-    for (const m of drop) this.keyOff(m);
+    for (const m of drop) this.letGo(m);
     this.events.push({ t: this.ctx.currentTime, k: 'note', n, vel, dur: 0.3 });
     return this.recordAt(DRUMS + this.page, vel, n);
   }
+  /** A key on the synth comes up. */
   keyOff(n: number): void {
+    if (!this.ctx) return;
+    const i = this.down.lastIndexOf(n), last = i >= 0 && i === this.down.length - 1;
+    if (i >= 0) this.down.splice(i, 1);
+    // MONO: letting go of the note playing while other keys are still down goes back to the last of them (legato)
+    const s = this.p.synth, back = this.down[this.down.length - 1];
+    if (last && back !== undefined && s.mono && s.arp === 'off' && !this.hold && this.synth.held.has(n)) {
+      this.synth.noteOn(back, soon(this.ctx));
+      return;
+    }
+    this.letGo(n);
+  }
+  /** A note lets go (unless HOLD is holding it). */
+  private letGo(n: number): void {
     if (!this.ctx || this.latched.has(n)) return;   // (HOLD keeps it)
     this.arpHeld = this.arpHeld.filter(x => x !== n);
     this.synth.noteOff(n, soon(this.ctx));
   }
-  allOff(): void { this.arpHeld = []; this.latched.clear(); this.synth?.allOff(); }
+  allOff(): void { this.arpHeld = []; this.latched.clear(); this.down = []; this.synth?.allOff(); }
 
   /** The arpeggiator: the held notes, in turn, on the grid. */
   private arpTick(t0: number, sd: number): void {
