@@ -7,8 +7,8 @@
 import { unlockAudio } from '../shared/audio';
 
 const MUTE_KEY = 'ecosynth.muted';
-/** How loud it all is (a quarter of what it once was). */
-const LOUD = 0.125;
+/** How loud it all is (an eighth of what it once was). */
+const LOUD = 0.0625;
 
 export class SkySound {
   muted = false;
