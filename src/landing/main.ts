@@ -278,16 +278,43 @@ const tasteCtx = (): AudioContext | null => {
   return c && sound.started && !sound.muted && mode === 'sky' ? c : null;
 };
 const dests = new Map<string, Dest>();
+/**
+ * POINTING AT A CARD. A card is pointed at while the mouse (or a pen) is
+ * over it: it lifts, its picture quickens, its taste grows in. That's kept
+ * by where the pointer last moved, not by the browser saying it left: an
+ * iPad hides its pointer after a moment's stillness and then calls that
+ * leaving, though nothing has moved. So a card stays pointed at till the
+ * pointer is seen somewhere else, or (on a computer) leaves the window.
+ */
+interface Pointable { card: HTMLElement; fast?: (on: boolean) => void; taste?: PlaceTaste }
+const pointables = new Map<Element, Pointable>();
+let pointed: Pointable | null = null;
+const point = (p: Pointable | null): void => {
+  if (p === pointed) return;
+  if (pointed) { pointed.card.classList.remove('on'); pointed.fast?.(false); pointed.taste?.stop(); }
+  pointed = p;
+  if (p) { p.card.classList.add('on'); p.fast?.(true); const c = tasteCtx(); if (c) p.taste?.start(c); }
+};
+const iPadLike = navigator.maxTouchPoints > 0 && /Macintosh|iPad/.test(navigator.userAgent);
+const pointedAt = (e: PointerEvent) => {
+  if (mode !== 'sky' || e.pointerType === 'touch') return;   // (a finger never points: a tap goes straight in)
+  if (e.clientX < 0 || e.clientY < 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) return;   // (a hidden pointer, "nowhere")
+  const el = (e.target as Element | null)?.closest?.('.l-card');
+  point(el ? pointables.get(el) ?? null : null);
+};
+window.addEventListener('pointermove', pointedAt);
+window.addEventListener('pointerover', pointedAt);
+window.addEventListener('pointerout', e => { if (!e.relatedTarget && !iPadLike && e.pointerType !== 'touch' && mode === 'sky') point(null); });
 for (const { place, card, canvas } of buildCards(places)) {
+  const pt: Pointable = { card };
+  pointables.set(card, pt);
   if (place.picture === 'fog') pictures.push(new Fog(canvas, place.tint));
   else {
     const p = place.picture === 'reef' ? reefPreview(canvas) : place.picture === 'desk' ? deskPreview(canvas) : forestPreview(canvas);
     previews.push(p);
-    const quick = (on: boolean) => () => { p.fast = on; };
-    card.addEventListener('pointerenter', quick(true));
-    card.addEventListener('pointerleave', quick(false));
-    card.addEventListener('focus', quick(true));
-    card.addEventListener('blur', quick(false));
+    pt.fast = on => { p.fast = on; };
+    card.addEventListener('focus', () => { p.fast = true; });
+    card.addEventListener('blur', () => { p.fast = pointed === pt; });
   }
   const how = HOW[place.id];
   if (how && place.href) {
@@ -299,10 +326,9 @@ for (const { place, card, canvas } of buildCards(places)) {
     dests.set(place.id, { id: place.id, href: place.href, card, host, load: how.load, way: how.way, mod: null, handle: null });
     const taste = new PlaceTaste(how.taste);
     tastes.set(place.id, taste);
-    card.addEventListener('pointerenter', e => { const c = tasteCtx(); if (c && e.pointerType !== 'touch') taste.start(c); });
-    card.addEventListener('pointerleave', () => taste.stop());
+    pt.taste = taste;
     card.addEventListener('focus', () => { const c = tasteCtx(); if (c && card.matches(':focus-visible')) taste.start(c); });
-    card.addEventListener('blur', () => taste.stop());
+    card.addEventListener('blur', () => { if (pointed !== pt) taste.stop(); });
   }
   card.addEventListener('click', e => {
     const d = dests.get(place.id);
@@ -419,6 +445,7 @@ async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void>
   body.classList.add('away');
   body.classList.remove('leaving');
   d.card.classList.remove('chosen');
+  point(null);
   places.classList.remove('in');
   title.classList.remove('in');
   main.inert = true;

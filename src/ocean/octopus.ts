@@ -8,8 +8,10 @@
 // darts back under its rock, and a few seconds later creeps out again.
 //
 // Now and then it moves house: it swims to another of the bigger rocks,
-// mantle first, its arms trailing, in pulses (as an octopus jets), slips
-// under the new rock, and peeks out again from there.
+// mantle first. Each stroke its arms open slowly and snap shut, and the snap
+// is what drives it: it surges forward as they close, and slows as they
+// open again. Near the new rock it stops stroking and glides on in under
+// it, its arms trailing, and peeks out again from there.
 //
 // It's drawn onto the sea floor in two parts: what's near its den before the
 // rocks (so the rock covers what's under it), the rest after them (so it
@@ -20,7 +22,6 @@ import { shade, type Palette, type RGB } from './palettes';
 import type { Rock, Surface } from './creatures';
 import { BAYER, hash } from '../shared/noise';
 
-const TAU = Math.PI * 2;
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const mixC = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -30,6 +31,10 @@ const PALE: RGB = [236, 226, 212];
 const INK: RGB = [22, 18, 34];
 /** How far out it is when it reaches a new rock (before it slips under). */
 const ARRIVE = 0.7;
+/** How fast it goes in under the new rock (px a second): the pace it slips under at, as it gets there. */
+const ENTER = 14;
+/** Slow, then faster, then slow. */
+const ease = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp01(x));
 
 interface Blob { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number }
 /** One thing drawn: darken (k 0), blend (1) or add (2) at a pixel. */
@@ -68,9 +73,12 @@ export class Octopus {
   private roam = rnd(35, 70);               // seconds out on the sand till it next moves
   private path: Float32Array = new Float32Array(0);   // x, y, distance along, for points along the way
   private gone = 0;                         // px along it
-  private speed = 0;
-  private jet = 0;                          // the pulse it swims in (0 gliding … 1 pushing)
-  private ph = 0;
+  private speed = 0;                        // px a second
+  private stroke = 0;                       // where it is in a stroke (0–1)
+  private open = 0;                         // its arms: 0 together, trailing … 1 spread wide
+  private squeeze = 0;                      // its mantle squeezing as the arms snap shut (0–1)
+  private gliding = false;                  // its last stroke done: gliding in
+  private pose = 0;                         // 0 its pose at home … 1 swimming (eased between)
   private boost = 0;                        // seconds of hurrying (inked while swimming)
   private ops: Op[] = [];
 
@@ -145,6 +153,8 @@ export class Octopus {
       b.r = 1 + 4.5 * Math.sqrt(b.life / b.max);
     }
     this.blobs = this.blobs.filter(b => b.life < b.max);
+    // its pose: into the swimming one as it sets off; back, slowly while it slips under a new rock
+    this.pose = this.swim ? Math.min(1, this.pose + dt / 0.6) : Math.max(0, this.pose - dt / (this.tuck > 0 ? 5 : 1.2));
     if (this.swim) { this.swimOn(dt); return; }
     // at home: it darts in, slips in gently under a rock it's just reached,
     // and creeps out in pulls
@@ -192,7 +202,8 @@ export class Octopus {
     this.path = pts;
     this.gone = 0;
     this.speed = 0;
-    this.ph = 0;
+    this.stroke = 0;
+    this.gliding = false;
     this.swim = true;
   }
 
@@ -208,15 +219,35 @@ export class Octopus {
     this.gone *= dist / was;
   }
 
-  /** Swimming: in pulses, mantle first, arms trailing; at the new rock it slips under, and peeks out from there. */
+  /**
+   * Swimming, mantle first. A stroke: its arms open slowly (dragging, so it
+   * slows), snap shut (the push: it surges forward), and stay together a
+   * moment as it glides. The push is only as strong as it's lined up with
+   * the way it's going (so setting off, it turns, then shoots away). Near
+   * the new rock it finishes its stroke and glides on in.
+   */
   private swimOn(dt: number): void {
     const pts = this.path, N = pts.length / 3 - 1, len = pts[N * 3 + 2];
-    this.ph += dt * (TAU / 1.15) * (this.boost > 0 ? 1.5 : 1);
-    this.jet = Math.pow(Math.max(0, Math.sin(this.ph)), 2);
-    // it eases into its first pulse, and glides in to the new rock
-    const near = Math.min(1, (len - this.gone) / 24, 0.3 + this.gone / 12);
-    const want = (5 + 34 * this.jet) * (this.boost > 0 ? 1.8 : 1) * Math.max(0.25, near);
-    this.speed += (want - this.speed) * (1 - Math.exp(-dt / 0.18));
+    const prev = this.stroke;
+    this.stroke = (this.stroke + dt / (this.boost > 0 ? 0.62 : 0.85)) % 1;
+    if (this.stroke < prev) this.gliding = len - this.gone < 75;
+    const s = this.stroke;
+    const opening = this.gliding ? 0 : s < 0.55 ? ease(s / 0.55) : s < 0.72 ? 1 - ease((s - 0.55) / 0.17) : 0;
+    const closing = Math.max(0, this.open - opening) / Math.max(dt, 1e-3);
+    this.open = opening;
+    this.squeeze += (Math.min(1, closing / 7) - this.squeeze) * (1 - Math.exp(-dt / 0.08));
+    let d = 0;   // how far it has yet to turn to the way it's going (worked out below, from last frame's)
+    {
+      let i = 0;
+      while (i < N - 1 && pts[(i + 1) * 3 + 2] < this.gone) i++;
+      const back = Math.atan2(pts[i * 3 + 1] - pts[(i + 1) * 3 + 1], pts[i * 3] - pts[(i + 1) * 3]);
+      d = Math.atan2(Math.sin(back - this.a), Math.cos(back - this.a));
+    }
+    const lined = Math.pow(Math.max(0, Math.cos(d)), 2);
+    this.speed += (55 * closing * lined * (this.boost > 0 ? 1.4 : 1) - (0.6 + 1.4 * this.open) * this.speed) * dt;
+    // gliding in, it slows smoothly to the pace it goes on in under the rock at (no stop at the door)
+    this.speed = Math.min(this.speed, ENTER + 2.2 * (len - this.gone));
+    if (this.gliding) this.speed = Math.max(this.speed, ENTER);
     this.gone = Math.min(len, this.gone + this.speed * dt);
     let i = 0;
     while (i < N - 1 && pts[(i + 1) * 3 + 2] < this.gone) i++;
@@ -225,11 +256,12 @@ export class Octopus {
     this.hy = pts[i * 3 + 1] + (pts[(i + 1) * 3 + 1] - pts[i * 3 + 1]) * u;
     // mantle first: its arms point back the way it came; it turns to that, not at once
     const back = Math.atan2(pts[i * 3 + 1] - pts[(i + 1) * 3 + 1], pts[i * 3] - pts[(i + 1) * 3]);
-    let d = back - this.a; d = Math.atan2(Math.sin(d), Math.cos(d));
-    this.a += Math.max(-2.4 * dt, Math.min(2.4 * dt, d));
+    d = Math.atan2(Math.sin(back - this.a), Math.cos(back - this.a));
+    this.a += Math.max(-3.5 * dt, Math.min(3.5 * dt, d));
     this.out = 1;
     this.pull = 0;
     if (this.gone >= len - 0.01) {
+      // there: it slips straight on in under the rock (as fast as it came), arms trailing after it
       this.swim = false;
       this.old = null;
       this.out = ARRIVE;
@@ -283,16 +315,19 @@ export class Octopus {
     const glows: [number, number, number][] = [];
     const reach = Math.pow(smooth(0.03, 0.45, o), 0.8), spread = smooth(0.25, 1, o);
     // squeezed small under its rock (an octopus fits through any gap bigger than its beak), filling out as it comes
-    const sz = this.swim ? 1 : 0.5 + 0.5 * smooth(0.12, 0.6, o);
+    const pose = this.pose, sz = (0.5 + 0.5 * smooth(0.12, 0.6, o)) * (1 - pose) + pose;
     // the arms: from round the front of its head, thick at the root and
     // tapering. At home they spread like a fan, each swaying, its tip
     // curling outward (tight as it plays), stretching out further as it
-    // pulls itself out; swimming they trail behind it together, closing as it pushes and
-    // opening as it glides, a wave running down them.
-    const fanW = this.swim ? 0.22 + 0.5 * (1 - this.jet) : 1.3 + 0.9 * spread;
+    // pulls itself out. Swimming, they open wide (tips curling out, like an
+    // umbrella) and snap shut behind it, a wave running down them as it
+    // glides. Between the two it eases from one pose to the other.
+    const fanW = (1.3 + 0.9 * spread) * (1 - pose) + (0.12 + 1.15 * this.open) * pose;
+    const wave = this.gone * 0.35;
     for (let i = 0; i < 8; i++) {
       const fan = (-1 + (2 * i) / 7) * fanW;
-      const L = (this.swim ? 12 + 2 * (1 - this.jet) : (2.5 + 9 * reach) * (0.75 + 0.25 * sz) + 2.5 * this.pull * Math.max(0, Math.sin(t * 2.2 + i))) * (0.85 + 0.3 * hash(i, 3, 17));
+      const LH = (2.5 + 9 * reach) * (0.75 + 0.25 * sz) + 2.5 * this.pull * Math.max(0, Math.sin(t * 2.2 + i)), LS = 13.5 * (1 - 0.3 * this.open);
+      const L = (LH * (1 - pose) + LS * pose) * (0.85 + 0.3 * hash(i, 3, 17));
       const side = i < 4 ? -1 : 1;
       const play = Math.exp(-this.curl[i] / 0.7) * Math.min(1, this.curl[i] / 0.06) * (0.5 + this.curlV[i]);
       const idle = 0.7 * Math.sin(t * 0.8 + i * 1.9) + 0.3 * Math.sin(t * 1.7 + i);
@@ -300,9 +335,9 @@ export class Octopus {
       const N = 12;
       for (let j = 0; j <= N; j++) {
         const u = j / N;
-        const bend = this.swim
-          ? 0.45 * Math.sin(this.ph * 1.2 - u * 4 + i * 0.8) * u + side * 0.6 * play * u * u
-          : idle * 0.6 * u + side * (1.6 * o + 5 * play) * u * u;
+        const bendH = idle * 0.6 * u + side * (1.6 * o + 5 * play) * u * u;
+        const bendS = side * (1.1 * this.open + 0.6 * play) * u * u + 0.25 * Math.sin(wave - u * 5 + i * 0.8) * u * (1 - this.open);
+        const bend = bendH * (1 - pose) + bendS * pose;
         const th = this.a + fan * (1 + 0.1 * u) + bend;
         x += Math.cos(th) * (L / N); y += Math.sin(th) * (L / N);
         const c = this.colourAt(0.2 + 0.8 * u);
@@ -320,7 +355,9 @@ export class Octopus {
     }
     // the mantle (behind the head): a rounded sac, tapering to the back,
     // breathing; lit from the top left, a glint on it, mottled
-    const breathe = 1 + 0.05 * Math.sin(t * 1.7);
+    // (swimming: drawn out long as it goes fast, squeezed as it pushes the water out)
+    const breathe = (1 + 0.05 * Math.sin(t * 1.7)) * (1 - 0.1 * this.squeeze * pose);
+    const long = 1 + 0.15 * pose * Math.min(1, this.speed / 60);
     const mx = hx - ca * 4.6 * sz, my = hy - sa * 4.6 * sz;
     const body = this.colourAt(0);
     for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++) {
@@ -328,7 +365,7 @@ export class Octopus {
       const qx = px + 0.5 - mx, qy = py + 0.5 - my;
       const along = qx * ca + qy * sa, across = -qx * sa + qy * ca;
       const back = Math.max(0, -along) / (6 * sz);
-      const e = (along / ((along < 0 ? 6 : 3.4) * breathe * sz)) ** 2 + (across / (4.2 * breathe * sz * (1 - 0.3 * back * back))) ** 2;
+      const e = (along / ((along < 0 ? 6 * long : 3.4) * breathe * sz)) ** 2 + (across / (4.2 * breathe * sz * (1 - 0.3 * back * back))) ** 2;
       if (e > 1) continue;
       const lit = -(qx + qy) / 6.5 + 0.15 * (1 - e);
       let c = lit > 0.45 ? shade(body, 0.32) : lit > 0.15 ? shade(body, 0.14) : lit < -0.45 || e > 0.8 ? shade(body, -0.24) : body;
