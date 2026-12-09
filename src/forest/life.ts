@@ -72,6 +72,9 @@ export interface BeatEvent {
 export const POKE = { beetle: 0, ants: 1, ladybug: 2, cricket: 3, mushroom: 4, other: 5 } as const;
 export const POKE_LAYER: Layer[] = ['snare', 'hats', 'snare', 'perc', 'kick', 'texture'];
 
+/** How long a raindrop is seen falling before it lands (its sound tells the picture this far ahead). */
+export const RAIN_FALL = 0.2;
+
 export const EVENT_LAYER: Partial<Record<EventType, Layer>> = {
   kick: 'kick', snare: 'snare', clap: 'snare', rim: 'snare', ghost: 'snare',
   hat: 'hats', ohat: 'hats', perc: 'perc', fill: 'perc', bass: 'bass', chord: 'chords',

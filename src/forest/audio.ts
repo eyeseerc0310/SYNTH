@@ -35,7 +35,7 @@
 // THE PICTURE follows the sound: each note goes into a queue with the time
 // it will be heard, and the picture acts it out at that moment.
 
-import { LAYERS, amounts, smooth, type BeatEvent, type EventType, type Layer, type Mix, type Section } from './life';
+import { LAYERS, RAIN_FALL, amounts, smooth, type BeatEvent, type EventType, type Layer, type Mix, type Section } from './life';
 import { KEYS, MOODS, chordOn, chordTones, degreeNote, scaleNotes, tonicFrom, type Chord } from './music';
 import { MAYBES, STYLES, barOf, newMotif, type BassSound, type Grid, type Kit, type Motif, type StyleId } from './patterns';
 import * as V from './voices';
@@ -736,7 +736,8 @@ export class BeatAudio {
     if (!this.events.length) return [];
     const due: BeatEvent[] = [];
     const later: BeatEvent[] = [];
-    for (const e of this.events) (e.t <= now ? due : later).push(e);
+    // a raindrop is handed over a moment early: the picture shows it falling, to land as it's heard
+    for (const e of this.events) (e.t <= now || (e.type === 'rain' && e.t <= now + RAIN_FALL) ? due : later).push(e);
     this.events = later;
     return due.filter(e => now - e.t < 0.5);
   }

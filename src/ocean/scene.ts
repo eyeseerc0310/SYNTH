@@ -10,9 +10,9 @@
 //      shadows of whatever swims above
 //   3. the water's life: turtles, three schools of fish, jellyfish, bubbles
 //   4. the surface: foam lines, rings from rain and bowls, sparkles
-//   (the octopus, octopus.ts, lives under a rock on the sand; its ink
-//   clouds the water; at night your finger leaves a trail of plankton
-//   glowing and twinkling a while behind it)
+//   (the octopus, octopus.ts, lives under a rock on the sand and now and
+//   then swims to another; its ink clouds the water; at night your finger
+//   leaves a trail of plankton glowing and twinkling a while behind it)
 //
 // WHAT HAPPENS comes from the sound: the conductor (audio.ts) decides that a
 // wave breaks, a school turns, the coral lets go a stream of bubbles, a whale
@@ -728,8 +728,9 @@ export class Scene implements Surface {
   render(f: Frame): void {
     const lf = this.lifeFrame(f);
     this.floor.clear();
-    this.octo.draw(this.floor, f.pal);
+    this.octo.draw(this.floor, f.pal, false);   // near its den: under the rocks
     this.life.drawFloor(this.floor, lf);
+    this.octo.draw(this.floor, f.pal, true);    // the rest (swimming over the other rocks)
     this.water(f);
     this.life.drawKelp(this, lf);
     if (this.giant) this.drawGiant(f);
