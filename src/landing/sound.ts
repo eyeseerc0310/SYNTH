@@ -1,5 +1,8 @@
-// sound.ts (landing) — a soft wind and, now and then, a bird's chirp, made
-// with Web Audio (no audio files). Nothing plays until the first click, tap
+// sound.ts (landing) — a soft wind that comes in gusts and, now and then, a
+// bird's chirp, made with Web Audio (no audio files). The wind mostly lies
+// quiet; a gust picks up slowly, blows a while (a little unsteady), and dies
+// away slowly; sometimes two come close together, now and then a stronger one.
+// The stronger it blows, the brighter it sounds. Nothing plays until the first click, tap
 // or key press; the mute button silences it (and is remembered). In a
 // background tab the sound stops. Diving through the clouds the wind rushes,
 // then gives way to the sea's sound; rising back, it returns.
@@ -18,6 +21,14 @@ export class SkySound {
   private band!: BiquadFilterNode;
   private nextChirp = 0;
   private gustLevel = 0;
+  // the wind's own gusts: what it's heading for (a lull or a gust) and until
+  // when; two smoothers follow it, so it rises and settles slow-fast-slow
+  private aim = 0.08;
+  private aimUntil = 0;
+  private lullNext = false;
+  private env1 = 0.08;
+  private env2 = 0.08;
+  private lastT = -1;
   private level = 1;      // 1 as normal; more while the wind rushes past; 0 while the sea plays
 
   constructor() {
@@ -50,7 +61,7 @@ export class SkySound {
     const low = ctx.createBiquadFilter();
     low.type = 'lowpass'; low.frequency.value = 1600;
     this.wind = ctx.createGain();
-    this.wind.gain.value = 0.5;
+    this.wind.gain.value = 0.1;
     src.connect(this.band).connect(low).connect(this.wind).connect(this.out);
     src.start(t);
     this.out.gain.setTargetAtTime(this.muted ? 0 : LOUD * this.level, t + 0.05, 1.5);
@@ -63,19 +74,45 @@ export class SkySound {
     if (this.ctx && !this.muted) this.out.gain.setTargetAtTime(LOUD * v, this.ctx.currentTime, tc);
   }
 
+  /** How hard the wind's own gusts blow now (0 still … 1 a strong gust); `t` in seconds. */
+  private gusts(t: number): number {
+    const dt = this.lastT < 0 ? 0 : Math.min(0.1, Math.max(0, t - this.lastT));
+    this.lastT = t;
+    if (t >= this.aimUntil) {
+      if (this.lullNext) {
+        // a lull: pretty quiet for a while (sometimes only a breath, between two gusts close together)
+        this.aim = 0.03 + Math.random() * 0.08;
+        this.aimUntil = t + (Math.random() < 0.25 ? 1.5 + Math.random() * 2 : 8 + Math.random() * 14);
+      } else {
+        // a gust: up a bit (now and then a stronger one)
+        this.aim = Math.random() < 0.2 ? 0.75 + Math.random() * 0.25 : 0.35 + Math.random() * 0.3;
+        this.aimUntil = t + 1 + Math.random() * 2.5;
+      }
+      this.lullNext = !this.lullNext;
+    }
+    // (picking up takes a few seconds; dying away takes longer)
+    const up = this.aim > this.env1;
+    this.env1 += (this.aim - this.env1) * (1 - Math.exp(-dt / (up ? 1 : 1.8)));
+    this.env2 += (this.env1 - this.env2) * (1 - Math.exp(-dt / (up ? 1 : 1.5)));
+    return this.env2;
+  }
+
   /**
-   * Each frame: let the wind wander and gust; a chirp now and then where the
-   * birds are. `rush` (0–1): falling or rising through the clouds, the wind
-   * roars higher and louder.
+   * Each frame: the wind gusts (and gusts more where you've dragged the sky);
+   * a chirp now and then where the birds are. `rush` (0–1): falling or rising
+   * through the clouds, the wind roars higher and louder.
    */
   update(t: number, gust: number, birdAt: number | null, rush = 0): void {
     const ctx = this.ctx;
     if (!ctx || this.muted || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     this.gustLevel += (Math.min(1, Math.abs(gust) / 40) - this.gustLevel) * 0.05;
-    const swell = 0.5 + 0.25 * Math.sin(t * 0.13) + 0.15 * Math.sin(t * 0.31 + 1);
-    this.wind.gain.setTargetAtTime(0.35 + 0.35 * swell + 0.6 * this.gustLevel + 1.4 * rush, now, rush ? 0.15 : 0.4);
-    this.band.frequency.setTargetAtTime(300 + 260 * swell + 500 * this.gustLevel + 900 * rush, now, rush ? 0.15 : 0.5);
+    const e = this.gusts(t);
+    // a gust isn't steady: it flutters a little as it blows; and even a lull breathes, very slowly
+    const flutter = 1 + 0.2 * e * (0.5 * Math.sin(t * 2.3) + 0.3 * Math.sin(t * 3.7 + 1.3) + 0.2 * Math.sin(t * 1.1 + 4));
+    const breath = 0.012 * (1 + Math.sin(t * 0.23) * Math.sin(t * 0.41 + 2));
+    this.wind.gain.setTargetAtTime(0.05 + breath + 0.6 * e * flutter + 0.6 * this.gustLevel + 1.4 * rush, now, rush ? 0.15 : 0.4);
+    this.band.frequency.setTargetAtTime(260 + 480 * e + 500 * this.gustLevel + 900 * rush, now, rush ? 0.15 : 0.5);
     if (rush < 0.1 && this.level > 0.5 && now > this.nextChirp) {
       if (birdAt !== null) this.chirp(now, birdAt);
       this.nextChirp = now + 5 + Math.random() * 12;
