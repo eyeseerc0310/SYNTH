@@ -173,7 +173,7 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   // LAYERS: a slider per layer, its light, mute (the light) and solo (S)
   const LED: Record<Layer, string> = {
     kick: '#f0a35e', snare: '#9fe0c8', hats: '#e9dcb4', perc: '#8cbf4a', bass: '#e8a0a0',
-    chords: '#ff8fb1', lead: '#ffb347', arp: '#e9ff9a', texture: '#b4d36a',
+    chords: '#ff8fb1', lead: '#ffb347', arp: '#e9ff9a', texture: '#b4d36a', rain: '#8fc8e8', snails: '#d8a46a',
   };
   const rows = layerRows(page.panes.mix, {
     layers: LAYERS, names: LAYER_NAMES, led: LED,

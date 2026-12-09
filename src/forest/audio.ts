@@ -1,13 +1,13 @@
 // audio.ts — UNDERGROWTH's sound engine and its conductor.
 //
-// THE GRAPH. Nine layers, each with its own bus: its notes go in, through
+// THE GRAPH. Eleven layers, each with its own bus: its notes go in, through
 // the section's gain (a breakdown drops the drums), through a "duck" that
 // dips on every kick (the sidechain pump: chords, arp, lead and bass make
 // room for it), and out at the layer's level. Every bus feeds the speakers
 // directly ("dry"), a shared reverb and a tempo-synced ping-pong delay:
 //
-//   kick snare hats perc bass chords lead arp texture
-//     └────┴─────┴────┴────┴─────┴─────┴───┴──────┘
+//   kick snare hats perc bass chords lead arp texture rain snails
+//     └────┴─────┴────┴────┴─────┴─────┴───┴──────┴──────┴────┘
 //                dry ─┐   reverb ─┤   delay ─┤
 //      style trim → tone filter → section filter → glue compressor → limiter → ceiling → volume → speakers
 //
@@ -23,6 +23,14 @@
 // kick (and the kick ducks it); the lead and the arp take turns (one busy
 // while the other rests); the hats open up as the intensity rises; bars
 // group into sections (intro, groove, build, drop, breakdown).
+//
+// RAIN falls on the same 16ths as everything else: each step of a two-bar
+// pattern has its place in the order the drops come, so turning it up adds
+// drops (on the eighths first) without moving the ones already falling; a
+// drop in a puddle plips on a note of the chord, and the soft hiss beneath
+// dips with the kick. SNAILS each hold a note of the chord, gliding to the
+// nearest note of each new chord and now and then crawling a note up or
+// down.
 //
 // THE PICTURE follows the sound: each note goes into a queue with the time
 // it will be heard, and the picture acts it out at that moment.
@@ -55,18 +63,18 @@ export interface BeatParams {
 }
 
 // Each layer's loudness at full, how much it sends to the reverb and the delay, and how much the kick ducks it.
-const LEVEL: Mix = { kick: 0.95, snare: 0.62, hats: 0.42, perc: 0.5, bass: 0.8, chords: 0.6, lead: 0.5, arp: 0.42, texture: 0.55 };
-const SEND: Mix = { kick: 0.04, snare: 0.22, hats: 0.08, perc: 0.22, bass: 0, chords: 0.5, lead: 0.42, arp: 0.38, texture: 0.55 };
-const ECHO: Mix = { kick: 0, snare: 0.1, hats: 0.04, perc: 0.2, bass: 0, chords: 0.22, lead: 0.32, arp: 0.28, texture: 0.15 };
-const DUCK: Mix = { kick: 0, snare: 0, hats: 0, perc: 0, bass: 0.3, chords: 0.42, lead: 0.15, arp: 0.25, texture: 0 };
+const LEVEL: Mix = { kick: 0.95, snare: 0.62, hats: 0.42, perc: 0.5, bass: 0.8, chords: 0.6, lead: 0.5, arp: 0.42, texture: 0.55, rain: 0.5, snails: 0.5 };
+const SEND: Mix = { kick: 0.04, snare: 0.22, hats: 0.08, perc: 0.22, bass: 0, chords: 0.5, lead: 0.42, arp: 0.38, texture: 0.55, rain: 0.25, snails: 0.55 };
+const ECHO: Mix = { kick: 0, snare: 0.1, hats: 0.04, perc: 0.2, bass: 0, chords: 0.22, lead: 0.32, arp: 0.28, texture: 0.15, rain: 0.05, snails: 0.18 };
+const DUCK: Mix = { kick: 0, snare: 0, hats: 0, perc: 0, bass: 0.3, chords: 0.42, lead: 0.15, arp: 0.25, texture: 0, rain: 0, snails: 0.2 };
 
 /** How much of each layer a section lets through. */
 const SECTION_MIX: Record<Section, Mix> = {
-  intro: { kick: 0, snare: 0, hats: 0.55, perc: 0.5, bass: 0, chords: 1, lead: 0, arp: 0.7, texture: 1 },
-  groove: { kick: 1, snare: 1, hats: 1, perc: 1, bass: 1, chords: 1, lead: 1, arp: 1, texture: 1 },
-  build: { kick: 1, snare: 1, hats: 1, perc: 0.8, bass: 0.8, chords: 1, lead: 0, arp: 1, texture: 1 },
-  drop: { kick: 1, snare: 1, hats: 1, perc: 1, bass: 1, chords: 1, lead: 1, arp: 1, texture: 1 },
-  breakdown: { kick: 0, snare: 0, hats: 0.25, perc: 0.35, bass: 0.6, chords: 1, lead: 1, arp: 1, texture: 1 },
+  intro: { kick: 0, snare: 0, hats: 0.55, perc: 0.5, bass: 0, chords: 1, lead: 0, arp: 0.7, texture: 1, rain: 1, snails: 1 },
+  groove: { kick: 1, snare: 1, hats: 1, perc: 1, bass: 1, chords: 1, lead: 1, arp: 1, texture: 1, rain: 1, snails: 1 },
+  build: { kick: 1, snare: 1, hats: 1, perc: 0.8, bass: 0.8, chords: 1, lead: 0, arp: 1, texture: 1, rain: 1, snails: 1 },
+  drop: { kick: 1, snare: 1, hats: 1, perc: 1, bass: 1, chords: 1, lead: 1, arp: 1, texture: 1, rain: 1, snails: 1 },
+  breakdown: { kick: 0, snare: 0, hats: 0.25, perc: 0.35, bass: 0.6, chords: 1, lead: 1, arp: 1, texture: 1, rain: 0.8, snails: 1 },
 };
 /** How open the section's filter is (0–1). */
 const SECTION_OPEN: Record<Section, number> = { intro: 0.62, groove: 1, build: 0.45, drop: 1, breakdown: 0.55 };
@@ -75,6 +83,14 @@ const SECTION_LEN: Record<Section, number> = { intro: 4, groove: 16, build: 4, d
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 interface LeadNote { s: number; len: number; deg: number; strong: boolean }
+
+/** How much each 16th of a bar wants a raindrop: the beats most, then the eighths. */
+const RAIN_W = [1, 0.3, 0.62, 0.38, 0.9, 0.3, 0.62, 0.42, 1, 0.3, 0.62, 0.38, 0.9, 0.34, 0.68, 0.48];
+/** Snail i comes out once the slider passes SNAIL_AT[i]; each sings in its own stretch of notes. */
+export const SNAIL_AT = [0, 0.34, 0.67];
+const SNAIL_LANE: [number, number][] = [[52, 64], [59, 72], [66, 79]];
+/** A snail's note as a height, 0 (low) – 1 (high), for the picture. */
+export const snailHeight = (note: number) => Math.min(1, Math.max(0, (note - 52) / 27));
 
 export class BeatAudio {
   ctx: AudioContext | null = null;
@@ -135,6 +151,12 @@ export class BeatAudio {
   private birdNotes: number[] = [];
   private crickets = 0;      // this bar's crickets (a pattern of steps, as bits)
   private lastStyle: StyleId;
+  /** The rain's two-bar pattern: each step's place in the order the drops come, whether it doubles, whether it lands in a puddle. */
+  private rainRank: number[] = [];
+  private rainTwin: number[] = [];
+  private rainPud: number[] = [];
+  private rainBed!: GainNode;      // the hiss under the drops (it dips with the kick)
+  private snails: { note: number; out: boolean; hum: V.Hum | null }[] = SNAIL_AT.map(() => ({ note: 0, out: false, hum: null }));
 
   constructor(p: BeatParams) {
     this.p = { ...p, mix: { ...p.mix } };
@@ -246,12 +268,16 @@ export class BeatAudio {
     windLfo.connect(windDepth).connect(windBp.frequency);
     this.windGain = g(0.35);
     wind.connect(windBp).connect(this.windGain).connect(this.inp.texture);
+    const rain = loop(this.made.wind ?? noiseBuffer(ctx, 'pink', 8));
+    this.rainBed = g(1);
+    rain.connect(flt('highpass', 1100)).connect(flt('lowpass', 7000)).connect(g(0.07)).connect(this.rainBed).connect(this.inp.rain);
     const crackle = loop(this.bank.crackle);
     this.crackleGain = g(0);
     crackle.connect(flt('bandpass', 2500, 0.5)).connect(this.crackleGain).connect(this.inp.texture);
 
     const t = ctx.currentTime;
     wind.start(t, Math.random() * 4);
+    rain.start(t, 4 + Math.random() * 3);
     crackle.start(t, Math.random() * 3);
     windLfo.start(t);
     this.section = this.p.auto ? 'intro' : 'groove';
@@ -408,7 +434,40 @@ export class BeatAudio {
       V.pad(this.ctx!, this.inp.texture, t + 8 * this.stepDur, 8 * this.stepDur, this.nextChord.voicing, 0.7, p.tone, true);
       this.emit('fx', t + 8 * this.stepDur, 0.7, 0, undefined, 8 * this.stepDur);
     }
+    this.rainBar();
+    this.snailBar(t);
     this.emit('bar', t, 1, this.bar);
+  }
+
+  /** A new rain pattern every eight bars (the shower shifts, but always in time). */
+  private rainBar(): void {
+    if (this.bar % 8 !== 0 && this.rainRank.length) return;
+    const r = () => Array.from({ length: 32 }, () => Math.random());
+    this.rainRank = r(); this.rainTwin = r(); this.rainPud = r();
+  }
+
+  /** Each bar the snails out take the new chord: the nearest note of it, and now and then they crawl a note up or down. */
+  private snailBar(t: number): void {
+    const a = this.amt.snails, sec = SECTION_MIX[this.section].snails, ctx = this.ctx!;
+    this.snails.forEach((sn, i) => {
+      const out = a * sec > SNAIL_AT[i] + 0.01;
+      if (!out && !sn.out) return;
+      const tones = chordTones(this.chord, SNAIL_LANE[i][0], SNAIL_LANE[i][1]);
+      if (!tones.length) return;
+      const was = sn.note;
+      if (!sn.out) sn.note = tones[Math.floor(tones.length / 2)];
+      else {
+        let j = tones.reduce((b, x, k) => (Math.abs(x - sn.note) < Math.abs(tones[b] - sn.note) ? k : b), 0);
+        if ((this.bar + i * 3) % (3 + i) === 0) j += Math.random() < 0.5 ? -1 : 1;
+        sn.note = tones[Math.max(0, Math.min(tones.length - 1, j))];
+      }
+      sn.hum ??= V.hum(ctx, this.inp.snails, sn.note, this.p.tone);
+      if (out && !sn.out) { sn.hum.to(sn.note, t, 0.05); sn.hum.level(1, t, 0.9); }
+      else if (!out) sn.hum.level(0, t, 0.7);
+      else if (sn.note !== was) sn.hum.to(sn.note, t, 0.9);
+      if (out && (sn.note !== was || !sn.out)) this.emit('snail', t, a, i, snailHeight(sn.note), 0.9);
+      sn.out = out;
+    });
   }
 
   /** What comes after a section, in Auto; without it, the groove. */
@@ -465,6 +524,11 @@ export class BeatAudio {
         const g = this.duck[L].gain, depth = DUCK[L] * k.v * a.kick;
         g.setTargetAtTime(1 - depth, t, 0.009);
         g.setTargetAtTime(1, t + 0.035, rel / 2.2);
+      }
+      if (on('rain')) {
+        const g = this.rainBed.gain;
+        g.setTargetAtTime(1 - 0.55 * k.v * a.kick, t, 0.012);
+        g.setTargetAtTime(1, t + 0.04, sd);
       }
     }
 
@@ -564,6 +628,22 @@ export class BeatAudio {
         const v = (thin ? 0.5 : sib % 4 === 0 ? 0.9 : 0.7) * rnd(0.9, 1);
         V.arp(ctx, this.inp.arp, t, note, v, p.arp, p.tone);
         this.emit('arp', t, v * a.arp, j, (note - 60) / 26);
+      }
+    }
+
+    // --- rain: on the 16ths, the beats and eighths first ---
+    if (on('rain') && this.rainRank.length) {
+      const j = (this.bar % 2) * 16 + sib, w = RAIN_W[sib], amt = a.rain * sec.rain;
+      if (this.rainRank[j] < Math.pow(amt, 0.8) * (0.15 + 0.95 * w)) {
+        const v = (0.4 + 0.6 * w) * rnd(0.8, 1);
+        const pud = this.rainPud[j] < 0.4;
+        const tones = pud ? chordTones(this.chord, 84, 98) : [];
+        V.drop(ctx, this.inp.rain, t, v, this.bank, tones.length ? tones[(j * 3) % tones.length] : null);
+        this.emit('rain', t, v * a.rain, pud ? 1 : 0);
+        if (amt > 0.55 && this.rainTwin[j] < (amt - 0.55) * 0.6) {
+          V.drop(ctx, this.inp.rain, t + sd / 2, v * 0.6, this.bank, null);
+          this.emit('rain', t + sd / 2, v * 0.6 * a.rain, 0);
+        }
       }
     }
 

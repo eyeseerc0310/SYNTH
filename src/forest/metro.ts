@@ -32,6 +32,8 @@ export class Metro {
       if (amt.texture > 0.02 && bar % 8 === 0 && s === 0 && bar > 0) ev('gust', 1);
       if ((amt.snare > 0.02 || amt.perc > 0.02) && bar % 4 === 3 && s === 12) ev('fill', 1);
       if (amt.texture > 0.02 && bar % 4 === 1 && s === 0) ev('fx', 0.7, 0, { dur: sd * 8 });
+      if (amt.rain > 0.02 && hash(this.step % 32, 5, 9) < Math.pow(amt.rain, 0.8) * (0.15 + 0.95 * (s % 4 === 0 ? 1 : s % 2 ? 0.35 : 0.62))) ev('rain', 0.7 * amt.rain, hash(this.step % 32, 6, 2) < 0.4 ? 1 : 0);
+      if (amt.snails > 0.02 && s === 0 && bar % 2 === 0) for (let i = 0; i < 3; i++) ev('snail', amt.snails, i, { pitch: hash(bar >> 1, i, 4), dur: 0.9 });
       this.next += sd;
       this.step++;
     }

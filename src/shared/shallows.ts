@@ -11,7 +11,7 @@ export { hourNow };
 export const SETTINGS_KEY = 'ocean.settings.v2';
 
 /** The Reef scene: the sea a first visit opens on. */
-export const REEF = { intensity: 64, palette: 0, key: 2, pace: 55, mix: { waves: 55, music: 60, chimes: 60, fish: 100, turtle: 70, coral: 100, plants: 70, jelly: 45, whale: 25, rain: 0 } as Mix };
+export const REEF = { intensity: 64, palette: 0, key: 2, pace: 55, mix: { waves: 55, music: 60, chimes: 60, fish: 100, turtle: 70, coral: 100, plants: 70, jelly: 45, whale: 25, rain: 0, octopus: 0 } as Mix };
 
 /**
  * The palette setting that follows the clock, like the front page's sky:

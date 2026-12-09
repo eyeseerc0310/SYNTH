@@ -498,3 +498,70 @@ export function rustle(ctx: Ctx, out: AudioNode, t: number, vel: number, bank: B
   g.gain.setTargetAtTime(0, t + 0.1, 0.09);
   n.connect(filt(ctx, 'bandpass', 3200, 0.9)).connect(g).connect(out);
 }
+
+// ---------- rain and snails ----------
+/**
+ * A raindrop: a soft tick of bright noise (a hat's quiet cousin), each one
+ * a little different in pitch and length; one landing in a puddle also
+ * gives a tiny rising "plip" on a note of the chord (`plip`, MIDI).
+ */
+export function drop(ctx: Ctx, out: AudioNode, t: number, vel: number, bank: Bank, plip: number | null): void {
+  const n = noiseSrc(ctx, bank, t, 0.14), g = gainAt(ctx);
+  hitEnv(g, t, vel * 0.32, 0.03 + Math.random() * 0.035, 0.0015);
+  n.connect(filt(ctx, 'bandpass', 2600 + Math.random() * 3800, 1.3)).connect(filt(ctx, 'highpass', 1400)).connect(g).connect(out);
+  if (plip === null) return;
+  // the bubble a drop leaves rings, its pitch rising as it closes
+  const o = ctx.createOscillator(), og = gainAt(ctx), f = hz(plip);
+  o.frequency.setValueAtTime(f * 0.72, t);
+  o.frequency.exponentialRampToValueAtTime(f, t + 0.035);
+  og.gain.setValueAtTime(0, t);
+  og.gain.linearRampToValueAtTime(vel * 0.045, t + 0.005);
+  og.gain.setTargetAtTime(0, t + 0.008, 0.028);
+  o.connect(og).connect(out);
+  o.start(t); o.stop(t + 0.3);
+}
+
+/** A snail's note: it holds, and glides slowly to a new one. */
+export interface Hum {
+  /** Glide to `note` from `t`, taking about `glide` seconds. */
+  to(note: number, t: number, glide: number): void;
+  /** Fade in (1) or out (0) from `t`. */
+  level(v: number, t: number, tc: number): void;
+}
+/**
+ * A snail's voice: a soft, hollow held note (two triangles a hair apart,
+ * an octave of sine beneath, all through a gentle filter), with a slow
+ * vibrato and a slower breath in its level. It's always running; its level
+ * says whether it's heard.
+ */
+export function hum(ctx: Ctx, out: AudioNode, note: number, tone: number): Hum {
+  const f = hz(note);
+  const lp = filt(ctx, 'lowpass', 900 + 1500 * tone, 0.5);
+  const g = gainAt(ctx), breath = gainAt(ctx, 1);
+  const vib = ctx.createOscillator(), vibD = gainAt(ctx, 5);
+  vib.frequency.value = 4.2 + Math.random() * 1.2;
+  vib.connect(vibD);
+  const sway = ctx.createOscillator(), swayD = gainAt(ctx, 0.14);
+  sway.frequency.value = 0.17 + Math.random() * 0.12;
+  sway.connect(swayD).connect(breath.gain);
+  const oscs: OscillatorNode[] = [];
+  for (const [type, mul, det, lv] of [['triangle', 1, -5, 0.5], ['triangle', 1, 5, 0.5], ['sine', 0.5, 0, 0.45]] as const) {
+    const o = ctx.createOscillator(), og = gainAt(ctx, lv);
+    o.type = type;
+    o.frequency.value = f * mul;
+    o.detune.value = det;
+    vibD.connect(o.detune);
+    o.connect(og).connect(lp);
+    oscs.push(o);
+  }
+  lp.connect(breath).connect(g).connect(out);
+  const t0 = ctx.currentTime;
+  for (const x of [...oscs, vib, sway]) x.start(t0);
+  return {
+    to(n, t, glide) {
+      const fq = hz(n);
+      oscs.forEach((o, i) => o.frequency.setTargetAtTime(fq * (i === 2 ? 0.5 : 1), t, glide / 3));
+    },
+    level(v, t, tc) { g.gain.setTargetAtTime(v * 0.04, t, tc); },
+  };
+}

@@ -1,11 +1,11 @@
 // audio.ts — the sea's sound engine and its conductor.
 //
-// THE GRAPH. Ten layers, each with its own bus (a gain the sliders control).
+// THE GRAPH. Eleven layers, each with its own bus (a gain the sliders control).
 // Every bus feeds the speakers directly ("dry"), a long generated reverb, and
 // for the melodic layers a ping-pong echo:
 //
-//   waves  music  chimes  fish  turtle  coral  plants  jelly  whale  rain
-//     └──────┴──────┴───────┴──────┴──────┴──────┴──────┴──────┴──────┘
+//   waves  music  chimes  fish  turtle  coral  plants  jelly  whale  rain  octopus
+//     └──────┴──────┴───────┴──────┴──────┴──────┴──────┴──────┴──────┴──────┘
 //                 dry ─┐   reverb ─┤   echo ─┤
 //                       master (volume × sleep fade) → soft limiter → speakers
 //
@@ -13,7 +13,12 @@
 // clock and schedules what happens next: waves break on the swell, chords
 // change, schools of fish turn and pluck a run of notes, the coral plays a
 // melody on a soft flute, the current gusts through the plants and they
-// sing a few notes like an aeolian harp, a whale sings.
+// sing a few notes like an aeolian harp, a whale sings. The octopus answers
+// each new chord, its arms curling one after another, each a soft watery
+// note of the chord (a rippling run), and now and then curls just one; on
+// a big moment (thunder, a whale, the biggest wave of a set) it puffs ink
+// with a deep, muffled swell. At night, stirring the water lights up the
+// plankton: tiny high twinkles of the key as your finger moves.
 // In a background tab timers only run about once a second, so we look 4 s
 // ahead there and the sound never stutters.
 //
@@ -46,10 +51,10 @@ export interface OceanParams {
 }
 
 // Each layer's loudness at full, then how much goes dry / to the reverb / to the echo.
-const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42 };
-const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1 };
-const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15 };
-const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0 };
+const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42, octopus: 0.19 };
+const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1, octopus: 0.6 };
+const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15, octopus: 0.8 };
+const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0, octopus: 0.45 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const hz = midiHz;
@@ -96,7 +101,11 @@ export class OceanAudio {
   private nextChord = 0;
   private chord = 0;
   private keyIdx = 0;
-  private next = { chime: 0, pluck: 0, turtle: 0, gust: 0, whale: 0, thunder: 0, jelly: 0 };
+  private next = { chime: 0, pluck: 0, turtle: 0, gust: 0, whale: 0, thunder: 0, jelly: 0, arm: 0 };
+  private inkAt = -99;              // when the octopus last puffed its ink
+  private twinkleAt = 0;            // the plankton's last twinkle
+  /** How much it's night (0–1, from the picture's palette): stirring lights up the plankton. */
+  night = 0;
   private mel = { next: 0, left: 0, deg: 7 };
   private hushUntil = 0;
 
@@ -227,6 +236,7 @@ export class OceanAudio {
     for (const k of Object.keys(this.next) as (keyof typeof this.next)[]) this.next[k] = t + rnd(1, 5);
     this.next.whale = t + rnd(6, 14);
     this.next.thunder = t + rnd(4, 10);
+    this.inkAt = t + 5;   // (it comes out before it ever inks)
     this.apply(true);
     this.master.gain.setTargetAtTime(this.masterLevel(), t + 0.05, 1.2); // a slow fade in
     this.timer = window.setInterval(() => this.tick(), 100);
@@ -328,6 +338,7 @@ export class OceanAudio {
     this.next.gust = this.poisson(this.next.gust, end, a.plants > 0.02 ? 0.03 + 0.09 * a.plants : 0, t => this.gust(t, 0.5 + Math.random() * 0.5), 4);
     this.next.whale = this.poisson(this.next.whale, end, a.whale > 0.02 ? 0.006 + 0.016 * a.whale : 0, t => this.whaleSong(t), 25);
     this.next.thunder = this.poisson(this.next.thunder, end, a.rain > 0.2 ? (0.006 + 0.026 * a.rain) * smooth(0.6, 0.95, I) : 0, t => this.thunder(t), 12);
+    this.next.arm = this.poisson(this.next.arm, end, a.octopus > 0.02 ? 0.03 + 0.1 * a.octopus : 0, t => this.armNote(t, Math.floor(Math.random() * 8), 0.75), 3);
 
     // 5) jellyfish sing on the pads' in-breath (every 6 s)
     while (this.next.jelly < end) {
@@ -376,6 +387,7 @@ export class OceanAudio {
     // …and stirs up the rest of the sea
     if (Math.random() < a.plants * 0.4 * size) this.gust(tc + rnd(0.3, 0.9), size);
     if (Math.random() < a.chimes * 0.3 * size) this.windCluster(tc + rnd(0.6, 1.5), 0.55);
+    if (size > 0.96 && a.waves > 0.4 && Math.random() < 0.35) this.ink(tc + rnd(0.2, 0.5));
   }
 
   private playChord(t: number, dur: number): void {
@@ -386,6 +398,7 @@ export class OceanAudio {
     this.chord = next;
     const notes = this.chordNow;
     const a = this.amt;
+    if (a.octopus > 0.02) this.armRipple(t + 0.3);
     if (a.music > 0.02) {
       V.padChord(this.ctx!, this.padFilter, t, notes, dur, hz);
       this.emit('chord', t, notes[0], a.music, 0);
@@ -560,6 +573,7 @@ export class OceanAudio {
       at += dur + rnd(1, 3);
     }
     this.hushUntil = at;
+    if (Math.random() < 0.6) this.ink(t + rnd(1, 2.5));
     if (Math.random() < this.amt.chimes * 0.7) {
       V.bell(this.ctx!, this.bus.chimes, at + 0.5, hz(root + 36), 0.45, -pan);
       this.emit('chime', at + 0.5, root + 36, 0.45, -pan, 0);
@@ -574,6 +588,45 @@ export class OceanAudio {
     V.thunder(this.ctx!, this.bus.rain, at, vel, this.buf.brown, this.buf.pink);
     this.duck.gain.setTargetAtTime(0.75, at, 0.3);
     this.duck.gain.setTargetAtTime(1, at + 1.5, 1.5);
+    this.ink(at + 0.15);
+  }
+
+  // ---------- the octopus ----------
+
+  /** The chord's notes from low to high across two octaves and a bit (the octopus's eight arms). */
+  private armNotes(): number[] {
+    const pcs = this.chordNow.map(n => ((n % 12) + 12) % 12), out: number[] = [];
+    for (let n = 55; n <= 86 && out.length < 8; n++) if (pcs.includes(n % 12)) out.push(n);
+    return out;
+  }
+
+  /** A new chord: its arms curl one after another, each a note of it, rising then falling away (how many with the slider). */
+  private armRipple(t: number): void {
+    const a = this.amt.octopus, notes = this.armNotes();
+    const n = Math.min(notes.length, 3 + Math.round(5 * a));
+    const up = Math.random() < 0.7;
+    for (let i = 0; i < n; i++) {
+      const k = up ? i : n - 1 - i;
+      this.armNote(t + i * rnd(0.1, 0.13), k, 0.55 + 0.45 * Math.sin((Math.PI * (i + 0.5)) / n), notes[k], i === 0);
+    }
+  }
+
+  /** Arm `i` curls and sings (a note of the chord); the first of a ripple also tells the picture the chord changed. */
+  private armNote(t: number, i: number, vel: number, note?: number, first = false): void {
+    const notes = this.armNotes();
+    const n = note ?? notes[i % notes.length] ?? 67;
+    const pan = -0.5 + (i / 7);
+    V.arm(this.ctx!, this.bus.octopus, t, hz(n), vel, pan);
+    this.emit('arm', t, n, vel, pan, i % 8, undefined, undefined, undefined, undefined, first ? this.chord : -1);
+  }
+
+  /** A big moment: the octopus puffs its ink (not too often). */
+  private ink(t: number): void {
+    if (this.amt.octopus < 0.05 || t - this.inkAt < 20) return;
+    this.inkAt = t;
+    const root = 36 + (this.chordNow[0] % 12);
+    V.ink(this.ctx!, this.bus.octopus, t, hz(root), 0.9, rnd(-0.3, 0.3), this.buf.brown);
+    this.emit('ink', t, root, 1, 0);
   }
 
   // ---------- for the picture ----------
@@ -630,6 +683,13 @@ export class OceanAudio {
     s.g.gain.setTargetAtTime(0, now + 0.25, 0.3); // a finger held still: the water settles
     s.bp.frequency.setTargetAtTime(320 + 1000 * lvl, now, 0.2);
     s.p.pan.setTargetAtTime(pan, now, 0.2);
+    // at night the plankton your finger stirs up lights up: tiny twinkles, more the faster you go
+    if (this.night > 0.4 && lvl > 0.05 && now - this.twinkleAt > 0.32 - 0.22 * lvl) {
+      this.twinkleAt = now;
+      const notes = scaleNotes(this.key, 84, 101);
+      const note = notes[Math.floor(Math.random() * notes.length)];
+      V.twinkle(ctx, this.touchBus, now + 0.01, hz(note), (0.15 + 0.2 * lvl) * smooth(0.4, 0.8, this.night), pan + rnd(-0.2, 0.2));
+    }
     if (now - s.sent >= 0.08) {
       s.sent = now;
       this.emit('stir', now, 0, lvl, pan, 0, u, v, speed ? vx / speed : 0, speed ? vy / speed : 0);
