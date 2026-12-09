@@ -355,6 +355,7 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   let last = performance.now();
   let cost = 0;          // how long a frame takes to draw (ms, smoothed)
   let gap = 1 / 60;
+  let soon: Frame['events'] = [];   // raindrops handed over early: their lights blink as they land
   shell.colours(pal);
 
   function draw(dt: number): void {
@@ -377,7 +378,9 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
       now = performance.now() / 1000;
       events = metro.run(now, amt);
     }
-    for (const e of events) { const L = EVENT_LAYER[e.type]; if (L && audio.ctx) layerSliders[L].pulse(Math.min(1, e.vel * 1.4)); }
+    soon = soon.concat(events.filter(e => e.t > now));
+    for (const e of events.filter(e => e.t <= now).concat(soon.filter(e => e.t <= now))) { const L = EVENT_LAYER[e.type]; if (L && audio.ctx) layerSliders[L].pulse(Math.min(1, e.vel * 1.4)); }
+    soon = soon.filter(e => e.t > now && e.t < now + 1);
     for (const L of LAYERS) layerSliders[L].reach(amt[L]);
     const f: Frame = {
       dt: dt * speed, now, I: iS, amt, pal, events, bugs: s.bugs / 100,
