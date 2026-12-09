@@ -25,9 +25,10 @@ import { Scene, type Frame } from './scene';
 import { choice, sections, slider } from '../shared/ui';
 import { paintPreviews, type Look } from './previews';
 import { ICON, layerRows, makeMini, rule, tile, type Mini } from '../shared/panel';
-import { SHEETS, fitPixels, makeShell, type Sheet } from '../shared/shell';
-import { LIVE, REEF, SETTINGS_KEY, hourNow, liveAt } from '../shared/shallows';
+import { fitPixels, makeShell } from '../shared/shell';
+import { LIVE, REEF, hourNow, liveAt } from '../shared/shallows';
 import { OCEAN_HTML } from './markup';
+import { KEY, SLEEPS, load, mixOf, paramsOf } from './settings';
 
 /** How SHALLOWS is being shown. */
 export interface MountOptions {
@@ -51,71 +52,12 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   host.insertAdjacentHTML('afterbegin', OCEAN_HTML);
   /** The site's audio context, when SHALLOWS is shown inside the front page. */
   let sharedCtx: AudioContext | undefined;
-  // ---------- settings ----------
-  interface Settings {
-    intensity: number; volume: number;   // 0–100
-    mix: Mix;                            // each layer 0–100
-    muted: Layer[];                      // layers you've silenced (their sliders keep their place)
-    key: number;                         // index into KEYS
-    pace: number; noiseTone: number; reverb: number; echo: number; // 0–100
-    palette: number;                     // index into PALETTES; 3 = Live (follows the clock)
-    waveSpeed: number;                   // 0–100
-    sleep: number;                       // minutes, 0 = off
-    sheet: Sheet;                        // phone: how far the sheet is pulled up
-    sideOpen: boolean;                   // wider screens: the side panel is out
-    pinned: boolean;                     // … and stays out (or hides itself when you leave it)
-    scene: string;                       // the preset last picked ('' = none)
-    sceneSig: string;                    // … and what it set, to tell when you've changed it since
-    version: number;                     // of the saved layout, for moving old saves forward
-  }
-  const DEFAULT_MIX: Mix = { waves: 70, music: 70, chimes: 55, fish: 65, turtle: 50, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50 };
-  const DEFAULTS: Settings = {
-    intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
-    key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,
-    palette: 0, waveSpeed: 40,
-    sleep: 0, sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true,
-    scene: '', sceneSig: '', version: 3,
-  };
-  const SLEEPS = [0, 15, 30, 60, 90];
-  const KEY = SETTINGS_KEY;
-
-  function load(): Settings {
-    const s: Settings = { ...DEFAULTS, mix: { ...DEFAULT_MIX } };
-    try {
-      // the first version's settings carry over where they still mean the same thing
-      const old = JSON.parse(localStorage.getItem('ocean.settings') ?? '{}');
-      const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? { intensity: old.intensity, noiseTone: old.noiseTone, reverb: old.reverb, waveSpeed: old.waveSpeed, palette: old.palette, panelOpen: old.panelOpen };
-      const num = (v: unknown, d: number, max = 100) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.round(v))) : d);
-      for (const k of ['intensity', 'volume', 'pace', 'noiseTone', 'reverb', 'echo', 'waveSpeed'] as const) s[k] = num(saved[k], DEFAULTS[k]);
-      for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
-      const layers = (v: unknown) => (Array.isArray(v) ? LAYERS.filter(L => v.includes(L)) : []);
-      s.muted = layers(saved.muted);
-      s.key = num(saved.key, 0, KEYS.length - 1);
-      s.palette = num(saved.palette, 0, LIVE);
-      // (the sleep timer is for one sitting: it never comes back on by itself next time)
-      // the panel used to be one box, open or folded (saves before version 3):
-      // open becomes a half-pulled sheet on a phone and an open side panel
-      if (SHEETS.includes(saved.sheet)) s.sheet = saved.sheet;
-      else if (typeof saved.panelOpen === 'boolean') s.sheet = saved.panelOpen ? 'half' : 'peek';
-      if (typeof saved.sideOpen === 'boolean') s.sideOpen = saved.sideOpen;
-      else if (typeof saved.panelOpen === 'boolean') s.sideOpen = saved.panelOpen;
-      if (typeof saved.pinned === 'boolean') s.pinned = saved.pinned;
-      if (typeof saved.scene === 'string' && typeof saved.sceneSig === 'string') { s.scene = saved.scene.slice(0, 24); s.sceneSig = saved.sceneSig; }
-    } catch { /* private mode, or nothing saved yet */ }
-    return s;
-  }
   const s = load();
   let saveT = 0;
   const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
-  /** A layer is heard unless it's muted. */
-  const heard = (L: Layer) => !s.muted.includes(L);
   /** What each layer is really set to, after mute (0–1). */
-  const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, heard(L) ? s.mix[L] / 100 : 0])) as Mix;
-  const params = (): OceanParams => ({
-    intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
-    noiseTone: s.noiseTone / 100, reverb: s.reverb / 100, echo: s.echo / 100,
-    waveSpeed: s.waveSpeed / 100, key: s.key, pace: s.pace / 100,
-  });
+  const mix01 = (): Mix => mixOf(s);
+  const params = (): OceanParams => paramsOf(s);
 
   // ---------- the pieces ----------
   const scene = new Scene();

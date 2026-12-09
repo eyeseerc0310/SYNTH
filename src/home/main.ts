@@ -23,10 +23,11 @@ import { LIGHTS, LIVE, LIVE_KEYS, glide, type Light } from './palettes';
 import { HOME_KEY, PROJECTS_KEY, SYNTHS_KEY } from './last';
 import { choice, sections, slider } from '../shared/ui';
 import { ICON, makeMini, rule, tile } from '../shared/panel';
-import { SHEETS, makeShell, type Sheet } from '../shared/shell';
+import { makeShell } from '../shared/shell';
 import { blendAt, hourNow } from '../shared/clock';
 import { placeHTML } from '../shared/markup';
 import { pix } from '../shared/pix';
+import { load, type Settings } from './settings';
 
 export interface MountOptions { embedded?: boolean; onBack?: () => void }
 export interface HomeHandle { begin(ctx: AudioContext): void; enter(): void; leave(): Promise<void> }
@@ -60,25 +61,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   let sharedCtx: AudioContext | undefined;
 
   // ---------- settings and the project ----------
-  interface Settings { volume: number; muted: boolean; light: number; lampOn: boolean; metronome: boolean; style: GenStyle; wild: number; sleep: number; sheet: Sheet; sideOpen: boolean; pinned: boolean; seen: boolean }
-  const DEFAULTS: Settings = { volume: 75, muted: false, light: LIVE, lampOn: true, metronome: false, style: 'lofi', wild: 35, sleep: 0, sheet: 'peek', sideOpen: false, pinned: false, seen: false };
-  let s: Settings = { ...DEFAULTS };
-  let p: Project = newProject();
-  try {
-    const saved = JSON.parse(localStorage.getItem(HOME_KEY) ?? 'null');
-    if (saved) {
-      p = checkProject(saved.project);
-      const o = saved as Partial<Settings>;
-      const n = (v: unknown, d: number, hi = 100) => (typeof v === 'number' && Number.isFinite(v) ? clamp(Math.round(v), 0, hi) : d);
-      s.volume = n(o.volume, s.volume); s.wild = n(o.wild, s.wild);
-      s.light = n(o.light, s.light, LIVE);
-      s.lampOn = o.lampOn !== false; s.metronome = o.metronome === true; s.muted = o.muted === true; s.seen = o.seen === true;
-      s.style = GEN_STYLES.some(g => g.id === o.style) ? o.style! : s.style;
-      if (SHEETS.includes(o.sheet as Sheet)) s.sheet = o.sheet as Sheet;
-      if (typeof o.sideOpen === 'boolean') s.sideOpen = o.sideOpen;
-      if (typeof o.pinned === 'boolean') s.pinned = o.pinned;
-    }
-  } catch { /* nothing saved yet */ }
+  const loaded = load();
+  const s: Settings = loaded.s;
+  let p: Project = loaded.p;
   let saveT = 0;
   const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(HOME_KEY, JSON.stringify({ ...s, project: p })); } catch { /* private mode */ } }, 300); };
 

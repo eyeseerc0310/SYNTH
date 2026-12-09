@@ -31,7 +31,7 @@ import { LAYERS, amounts, smooth, type BeatEvent, type EventType, type Layer, ty
 import { KEYS, MOODS, chordOn, chordTones, degreeNote, scaleNotes, tonicFrom, type Chord } from './music';
 import { MAYBES, STYLES, barOf, newMotif, type BassSound, type Grid, type Kit, type Motif, type StyleId } from './patterns';
 import * as V from './voices';
-import { hall, noiseBuffer } from '../shared/dsp';
+import { hall, nextTask, noiseBuffer } from '../shared/dsp';
 
 export interface BeatParams {
   intensity: number;  // 0–1
@@ -84,6 +84,8 @@ export class BeatAudio {
   paused = false;
   private own = true;
   private bank!: V.Bank;
+  /** Made ahead by warm() (or at the start): the wind's noise and the room's echo. */
+  private made: { wind?: AudioBuffer; room?: AudioBuffer } = {};
   private master!: GainNode;
   private fade = 1;
   private analyser!: AnalyserNode;
@@ -157,9 +159,20 @@ export class BeatAudio {
   /**
    * Start the sound. Opened on its own, it makes its own context (from the
    * Start press); reached from the front page it's handed the site's context,
-   * already unlocked by the click on its card.
+   * already unlocked by the click on its card. `out`: where it plays (the
+   * speakers, unless it's the front page's taste of it).
    */
-  async start(shared?: AudioContext): Promise<void> {
+  /**
+   * Make the bigger buffers ahead, one at a time with a breath between, so a
+   * busy page (the front page's sky) keeps its frames; start() then uses them.
+   */
+  async warm(ctx: AudioContext): Promise<void> {
+    this.bank ??= V.makeBank(ctx); await nextTask();
+    this.made.wind ??= noiseBuffer(ctx, 'pink', 8); await nextTask();
+    this.made.room ??= hall(ctx, 2.6, 0.4); await nextTask();
+  }
+
+  async start(shared?: AudioContext, out?: AudioNode): Promise<void> {
     if (this.ctx) return;
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
     if (session) session.type = 'playback';
@@ -167,7 +180,7 @@ export class BeatAudio {
     const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 'playback' }));
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     const flt = (type: BiquadFilterType, f: number, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
-    this.bank = V.makeBank(ctx);
+    this.bank ??= V.makeBank(ctx);
 
     // --- the end of the chain: tone, the section's filter, glue, a limiter that never lets it clip, volume ---
     this.master = g(0);
@@ -184,7 +197,7 @@ export class BeatAudio {
     this.tone = flt('lowpass', 12000, 0.5);
     this.secFilter = flt('lowpass', 20000, 0.6);
     const sum = g(1);
-    sum.connect(this.trim).connect(this.tone).connect(this.secFilter).connect(glue).connect(limiter).connect(g(0.8 * 0.5)).connect(clip).connect(g(2)).connect(this.master).connect(ctx.destination);
+    sum.connect(this.trim).connect(this.tone).connect(this.secFilter).connect(glue).connect(limiter).connect(g(0.8 * 0.5)).connect(clip).connect(g(2)).connect(this.master).connect(out ?? ctx.destination);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.master.connect(this.analyser);
@@ -192,7 +205,7 @@ export class BeatAudio {
     // --- reverb: a mid-sized generated room ---
     const wet = g(1);
     const conv = ctx.createConvolver();
-    conv.buffer = hall(ctx, 2.6, 0.4);
+    conv.buffer = this.made.room ?? hall(ctx, 2.6, 0.4);
     this.wetReturn = g(0);
     wet.connect(flt('highpass', 180)).connect(conv).connect(this.wetReturn).connect(sum);
 
@@ -226,7 +239,7 @@ export class BeatAudio {
 
     // --- the forest's bed: wind through the leaves, and the record's crackle ---
     const loop = (buf: AudioBuffer) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; return s; };
-    const wind = loop(noiseBuffer(ctx, 'pink', 8));
+    const wind = loop(this.made.wind ?? noiseBuffer(ctx, 'pink', 8));
     const windBp = flt('bandpass', 700, 0.6);
     const windLfo = ctx.createOscillator(), windDepth = g(300);
     windLfo.frequency.value = 0.07;

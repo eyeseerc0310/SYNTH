@@ -7,6 +7,8 @@
 import { unlockAudio } from '../shared/audio';
 
 const MUTE_KEY = 'ecosynth.muted';
+/** How loud it all is (half what it once was). */
+const LOUD = 0.25;
 
 export class SkySound {
   muted = false;
@@ -51,14 +53,14 @@ export class SkySound {
     this.wind.gain.value = 0.5;
     src.connect(this.band).connect(low).connect(this.wind).connect(this.out);
     src.start(t);
-    this.out.gain.setTargetAtTime(this.muted ? 0 : 0.5 * this.level, t + 0.05, 1.5);
+    this.out.gain.setTargetAtTime(this.muted ? 0 : LOUD * this.level, t + 0.05, 1.5);
     this.nextChirp = t + 3 + Math.random() * 5;
   }
 
   /** How loud overall (1 as normal), gliding over about 3 × `tc` seconds. */
   setLevel(v: number, tc: number): void {
     this.level = v;
-    if (this.ctx && !this.muted) this.out.gain.setTargetAtTime(0.5 * v, this.ctx.currentTime, tc);
+    if (this.ctx && !this.muted) this.out.gain.setTargetAtTime(LOUD * v, this.ctx.currentTime, tc);
   }
 
   /**
@@ -107,7 +109,7 @@ export class SkySound {
     try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch { /* storage blocked */ }
     if (!this.ctx) return;
     if (!m) void this.ctx.resume();
-    this.out.gain.setTargetAtTime(m ? 0 : 0.5 * this.level, this.ctx.currentTime, 0.25);
+    this.out.gain.setTargetAtTime(m ? 0 : LOUD * this.level, this.ctx.currentTime, 0.25);
   }
 
   /** Background tab: stop; back: carry on (unless muted). */

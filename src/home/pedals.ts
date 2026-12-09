@@ -59,7 +59,11 @@ function shell(ctx: Ctx, kind: PedalKind): { p: Pedal; wetIn: GainNode; wetOut: 
   return { p, wetIn, wetOut, dry, wet };
 }
 
-export function makePedal(ctx: Ctx, kind: PedalKind, worklets: boolean): Pedal {
+/** The reverb's three rooms (seconds, darkness): a small spring-ish box, a room, a hall. */
+export const VERB_ROOMS: [number, number][] = [[0.9, 0.2], [2.2, 0.45], [4.5, 0.6]];
+
+/** A pedal (`rooms`: the reverb's, if they were made ahead). */
+export function makePedal(ctx: Ctx, kind: PedalKind, worklets: boolean, rooms?: ConvolverNode[]): Pedal {
   const { p, wetIn, wetOut } = shell(ctx, kind);
   const at = (param: AudioParam, v: number, tc = 0.03) => param.setTargetAtTime(v, ctx.currentTime, tc);
 
@@ -191,12 +195,12 @@ export function makePedal(ctx: Ctx, kind: PedalKind, worklets: boolean): Pedal {
     };
   } else if (kind === 'verb') {
     // three rooms made once (a small spring-ish box, a room, a hall); Size picks between them
-    const rooms = [hall(ctx, 0.9, 0.2), hall(ctx, 2.2, 0.45), hall(ctx, 4.5, 0.6)].map(buf => { const c = ctx.createConvolver(); c.buffer = buf; return c; });
-    const sizes = rooms.map(() => g(ctx, 0));
+    const convs = rooms ?? VERB_ROOMS.map(([s, d]) => { const c = ctx.createConvolver(); c.buffer = hall(ctx, s, d); return c; });
+    const sizes = convs.map(() => g(ctx, 0));
     const tone = flt(ctx, 'lowpass', 5000), wetG = g(ctx, 0.4), dryIn = g(ctx, 1), pre = flt(ctx, 'highpass', 200);
     wetIn.connect(dryIn).connect(wetOut);
     wetIn.connect(pre);
-    rooms.forEach((c, i) => pre.connect(c).connect(sizes[i]).connect(tone));
+    convs.forEach((c, i) => pre.connect(c).connect(sizes[i]).connect(tone));
     tone.connect(wetG).connect(wetOut);
     p.set = k => {
       const x = k[1] * 2;

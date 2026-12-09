@@ -17,19 +17,19 @@ import '../shared/pixel.css';
 import '../shared/place.css';
 import { BeatAudio, type BeatParams } from './audio';
 import { EVENT_LAYER, LAYERS, LAYER_NAMES, amounts, stageOf, type Layer, type Mix } from './life';
-import { KEYS, MOODS } from './music';
-import { STYLES, type BassSound, type Kit, type StyleId } from './patterns';
-import type { ArpSound, LeadSound } from './voices';
+import { KEYS } from './music';
+import { STYLES } from './patterns';
 import { LIVE, LIVE_KEYS, PALETTES, glide, type Palette } from './palettes';
 import { Scene, type Frame } from './scene';
 import { Metro } from './metro';
 import { paintPreviews, type Look } from './previews';
 import { choice, sections, slider } from '../shared/ui';
 import { ICON, layerRows, makeMini, rule, tile, type Mini } from '../shared/panel';
-import { SHEETS, fitPixels, makeShell, type Sheet } from '../shared/shell';
+import { fitPixels, makeShell } from '../shared/shell';
 import { blendAt, hourNow } from '../shared/clock';
 import { placeHTML } from '../shared/markup';
 import { FOREST_KEY } from './last';
+import { GLADE, M, SLEEPS, STYLE_IDS, load, mixOf, nightOf, paramsOf, setPreset, type Preset } from './settings';
 
 export interface MountOptions {
   /** Shown inside the front page: no start card (the click on its card was the start). */
@@ -55,75 +55,10 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   host.insertAdjacentHTML('afterbegin', FOREST_HTML);
   let sharedCtx: AudioContext | undefined;
 
-  // ---------- settings ----------
-  interface Settings {
-    intensity: number; volume: number;            // 0–100
-    mix: Mix;                                     // each layer 0–100
-    muted: Layer[];
-    solo: Layer | null;
-    style: StyleId; bpm: number; swing: number;   // bpm 70–140, swing 0–100
-    kit: Kit; bassSound: BassSound; busy: number; auto: boolean;
-    key: number; mood: number; lead: LeadSound; arp: ArpSound;
-    reverb: number; delay: number; tone: number;  // 0–100
-    palette: number;                              // index into PALETTES; LIVE follows the clock
-    bugs: number;                                 // 0–100
-    motion: number;                               // 0 as the device says, 1 gentle, 2 full
-    sleep: number;
-    sheet: Sheet; sideOpen: boolean; pinned: boolean;
-    scene: string; sceneSig: string;
-    version: number;
-  }
-  const DEFAULT_MIX: Mix = { kick: 80, snare: 70, hats: 70, perc: 65, bass: 80, chords: 80, lead: 55, arp: 60, texture: 75 };
-  const DEFAULTS: Settings = {
-    intensity: 58, volume: 75, mix: { ...DEFAULT_MIX }, muted: [], solo: null,
-    style: 'lofi', bpm: STYLES.lofi.bpm, swing: STYLES.lofi.swing, kit: STYLES.lofi.kit, bassSound: STYLES.lofi.bass, busy: 45, auto: true,
-    key: 0, mood: 1, lead: 'flute', arp: 'pluck', reverb: 45, delay: 30, tone: 40,
-    palette: 1, bugs: 60, motion: 0, sleep: 0,
-    sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true,
-    scene: '', sceneSig: '', version: 1,
-  };
-  const STYLE_IDS = Object.keys(STYLES) as StyleId[];
-  // (kit, bass, lead, arp, chords, swing, busyness and tone aren't in the panel:
-  // the style and the presets set them)
-  const KITS: Kit[] = ['soft', 'punchy', 'dusty', 'electronic'];
-  const BASSES: BassSound[] = ['sub', 'pluck', 'acid'];
-  const LEADS: LeadSound[] = ['flute', 'square', 'bell'];
-  const ARPS: ArpSound[] = ['pluck', 'bell', 'glass'];
-  const SLEEPS = [0, 15, 30, 60, 90];
-
-  function load(): Settings {
-    const s: Settings = { ...DEFAULTS, mix: { ...DEFAULT_MIX } };
-    try {
-      const saved = JSON.parse(localStorage.getItem(FOREST_KEY) ?? 'null');
-      if (!saved) return s;
-      const num = (v: unknown, d: number, max = 100, min = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : d);
-      const one = <T>(v: unknown, list: readonly T[], d: T): T => (list.includes(v as T) ? (v as T) : d);
-      for (const k of ['intensity', 'volume', 'swing', 'busy', 'reverb', 'delay', 'tone', 'bugs'] as const) s[k] = num(saved[k], DEFAULTS[k]);
-      for (const L of LAYERS) s.mix[L] = num(saved.mix?.[L], DEFAULT_MIX[L]);
-      s.muted = Array.isArray(saved.muted) ? LAYERS.filter(L => saved.muted.includes(L)) : [];
-      s.solo = one(saved.solo, LAYERS, null as Layer | null);
-      s.style = one(saved.style, STYLE_IDS, DEFAULTS.style);
-      s.bpm = num(saved.bpm, STYLES[s.style].bpm, 140, 70);
-      s.kit = one(saved.kit, KITS, STYLES[s.style].kit);
-      s.bassSound = one(saved.bassSound, BASSES, STYLES[s.style].bass);
-      s.key = num(saved.key, 0, KEYS.length - 1);
-      s.mood = num(saved.mood, 1, MOODS.length - 1);
-      s.lead = one(saved.lead, LEADS, 'flute');
-      s.arp = one(saved.arp, ARPS, 'pluck');
-      s.palette = num(saved.palette, DEFAULTS.palette, LIVE);
-      if (s.palette === 0) s.palette = 1;   // (Morning is no longer offered: Day)
-      if (SHEETS.includes(saved.sheet)) s.sheet = saved.sheet;
-      if (typeof saved.sideOpen === 'boolean') s.sideOpen = saved.sideOpen;
-      if (typeof saved.pinned === 'boolean') s.pinned = saved.pinned;
-      if (typeof saved.scene === 'string' && typeof saved.sceneSig === 'string') { s.scene = saved.scene.slice(0, 24); s.sceneSig = saved.sceneSig; }
-    } catch { /* private mode, or nothing saved yet */ }
-    return s;
-  }
   const s = load();
   let saveT = 0;
   const save = () => { clearTimeout(saveT); saveT = window.setTimeout(() => { try { localStorage.setItem(FOREST_KEY, JSON.stringify(s)); } catch { /* private mode */ } }, 300); };
-  const heard = (L: Layer) => (s.solo ? s.solo === L : !s.muted.includes(L));
-  const mix01 = (): Mix => Object.fromEntries(LAYERS.map(L => [L, heard(L) ? s.mix[L] / 100 : 0])) as Mix;
+  const mix01 = (): Mix => mixOf(s);
 
   // ---------- the palette (or the clock's blend of two) ----------
   let liveT = -1e9, livePal = PALETTES[0];
@@ -137,14 +72,8 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
     }
     return livePal;
   };
-  const nightOf = (p: Palette) => (p.bio > 0.6 ? 1 : 0);
 
-  const params = (): BeatParams => ({
-    intensity: s.intensity / 100, volume: s.volume / 100, mix: mix01(),
-    style: s.style, bpm: s.bpm, swing: s.swing / 100, kit: s.kit, bassSound: s.bassSound, busy: s.busy / 100, auto: s.auto,
-    key: s.key, mood: s.mood, lead: s.lead, arp: s.arp, reverb: s.reverb / 100, delay: s.delay / 100, tone: s.tone / 100,
-    night: nightOf(paletteNow()),
-  });
+  const params = (): BeatParams => paramsOf(s, mix01(), nightOf(paletteNow()));
 
   // ---------- the pieces ----------
   const scene = new Scene();
@@ -164,14 +93,8 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   const refreshAll = () => refreshers.forEach(f => f());
 
   // presets: one tap sets everything
-  interface Preset {
-    title: string; style: StyleId; intensity: number; palette: number; key: number; mood: number;
-    lead: LeadSound; arp: ArpSound; reverb: number; delay: number; tone: number; busy: number; mix: Mix;
-    bpm?: number; swing?: number; kit?: Kit; bassSound?: BassSound;
-  }
-  const M = (kick: number, snare: number, hats: number, perc: number, bass: number, chords: number, lead: number, arp: number, texture: number): Mix => ({ kick, snare, hats, perc, bass, chords, lead, arp, texture });
   const PRESETS: Record<string, Preset | (() => Preset)> = {
-    Glade: { title: 'Deep House Glade', style: 'house', intensity: 74, palette: 1, key: 1, mood: 0, lead: 'bell', arp: 'pluck', reverb: 40, delay: 35, tone: 58, busy: 55, mix: M(90, 75, 80, 70, 85, 80, 45, 60, 50) },
+    Glade: GLADE,
     Puddle: { title: 'Dub Puddle', style: 'dub', intensity: 64, palette: 2, key: 0, mood: 0, lead: 'bell', arp: 'pluck', reverb: 60, delay: 85, tone: 40, busy: 35, mix: M(85, 70, 55, 60, 100, 75, 40, 30, 60) },
     // a slow, warm night groove: soft drums, round bass, dreamy pads, a gentle bell over the top
     Firefly: { title: 'Firefly Night', style: 'down', intensity: 62, palette: 3, key: 3, mood: 2, lead: 'bell', arp: 'pluck', reverb: 65, delay: 45, tone: 46, busy: 35, mix: M(68, 55, 55, 50, 68, 88, 52, 58, 60) },
@@ -186,14 +109,7 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   function applyPreset(name: string): void {
     const p0 = PRESETS[name];
     const v = typeof p0 === 'function' ? p0() : p0;
-    const st = STYLES[v.style];
-    Object.assign(s, {
-      style: v.style, intensity: v.intensity, key: v.key, mood: v.mood, lead: v.lead, arp: v.arp,
-      reverb: v.reverb, delay: v.delay, tone: v.tone, busy: v.busy, mix: { ...v.mix },
-      bpm: v.bpm ?? st.bpm, swing: v.swing ?? st.swing, kit: v.kit ?? st.kit, bassSound: v.bassSound ?? st.bass,
-      palette: s.palette === LIVE ? LIVE : v.palette,
-    });
-    s.muted = []; s.solo = null;
+    setPreset(s, v);
     s.scene = name;
     s.sceneSig = sceneSig();
     refreshAll();

@@ -29,7 +29,8 @@ import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type Pe
 import { CHOKES, chokeVoice, drumHit, dropVoice, kitDirt, liveDrumVoices, type DrumVoice } from './drums';
 import { Synth } from './synth';
 import { notBefore, soon } from './soon';
-import { makePedal, type Pedal } from './pedals';
+import { VERB_ROOMS, makePedal, type Pedal } from './pedals';
+import { hall, nextTask } from '../shared/dsp';
 import { loadWorklets, wav } from './worklet';
 import { makeBank, type Bank } from '../forest/voices';
 
@@ -85,6 +86,8 @@ export class Studio {
   ctx: AudioContext | null = null;
   p: Project;
   private bank!: Bank;
+  /** The reverb pedal's rooms, made ahead by warm() (or else by the pedal at the start). */
+  private rooms: ConvolverNode[] = [];
   synth!: Synth;
   pedals = new Map<PedalKind, Pedal>();
   private jacks = new Map<string, GainNode>();
@@ -167,7 +170,22 @@ export class Studio {
     return this.ctx.currentTime - lat;
   }
 
-  async start(shared?: AudioContext): Promise<void> {
+  /**
+   * Make the bigger buffers ahead, one at a time with a breath between, so a
+   * busy page (the front page's sky) keeps its frames; start() then uses them.
+   */
+  async warm(ctx: AudioContext): Promise<void> {
+    this.bank ??= makeBank(ctx); await nextTask();
+    for (let i = this.rooms.length; i < VERB_ROOMS.length; i++) {
+      const buf = hall(ctx, ...VERB_ROOMS[i]); await nextTask();
+      const c = ctx.createConvolver();
+      c.buffer = buf; await nextTask();   // (the browser readies the echo here)
+      this.rooms.push(c);
+    }
+  }
+
+  /** Start the sound (on the site's context, when given). `out`: where it plays (the speakers, unless it's the front page's taste of it). */
+  async start(shared?: AudioContext, out?: AudioNode): Promise<void> {
     if (this.ctx) return;
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
     if (session) session.type = 'playback';
@@ -177,7 +195,7 @@ export class Studio {
     const ctx = (this.ctx = shared ?? new AudioContext({ latencyHint: 0.02 }));
     this.worklets = await loadWorklets(ctx);
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
-    this.bank = makeBank(ctx);
+    this.bank ??= makeBank(ctx);
 
     // the speakers (the master): a DC blocker, a gentle compressor, a soft clipper that never passes 0.98, the volume
     const spk = g(1);
@@ -195,7 +213,7 @@ export class Studio {
     // (the clipper's curve spans ±4: a quarter goes in)
     spk.connect(dc).connect(comp).connect(g(MASTER_TRIM / 4)).connect(clip).connect(this.post);
     this.side.connect(dc);
-    this.post.connect(this.volume).connect(ctx.destination);
+    this.post.connect(this.volume).connect(out ?? ctx.destination);
     this.tapeBus = g(1);
     this.tapeBus.connect(this.volume);
     this.analyser = ctx.createAnalyser();
@@ -225,7 +243,7 @@ export class Studio {
     this.jacks.set('syn.out', synOut);
     // the pedals (all eleven exist; only the five on the board can be patched)
     for (const kind of PEDAL_KINDS) {
-      const pd = makePedal(ctx, kind, this.worklets);
+      const pd = makePedal(ctx, kind, this.worklets, kind === 'verb' && this.rooms.length === VERB_ROOMS.length ? this.rooms : undefined);
       this.pedals.set(kind, pd);
       this.jacks.set(`pd.${kind}.in`, pd.input);
       this.jacks.set(`pd.${kind}.out`, pd.output);

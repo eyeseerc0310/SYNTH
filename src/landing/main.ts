@@ -8,7 +8,7 @@
 //
 // THE CARDS. SHALLOWS, UNDERGROWTH and HOMEBASE show their places live
 // (preview.ts), as you left them; pointed at or focused, the card lifts and its picture
-// quickens. The place still to come shows drifting fog (fog.ts) and only
+// quickens, and a little of the place's own sound slowly grows in (taste.ts). The place still to come shows drifting fog (fog.ts) and only
 // wobbles when pressed.
 //
 // THE DIVE. Choosing a place: the other cards fade, the chosen one swells
@@ -59,7 +59,8 @@ import { PALETTES as SEA_PALETTES, type Palette as SeaPalette } from '../ocean/p
 import { lastSea } from '../shared/shallows';
 import { lastForest } from '../forest/last';
 import { Fog } from './fog';
-import { unlockAudio } from '../shared/audio';
+import { audioContext, unlockAudio } from '../shared/audio';
+import { PlaceTaste, type MakeTaste } from './taste';
 import { BAYER } from '../shared/noise';
 
 // The synth that used to live here kept its settings under "orbit.*": clear them out once.
@@ -209,7 +210,12 @@ function showMute(): void {
   muteBtn.setAttribute('aria-label', sound.muted ? 'Sound off (tap to turn on)' : 'Sound on (tap to turn off)');
   muteBtn.title = sound.muted ? 'Sound off' : 'Sound on';
 }
-muteBtn.addEventListener('click', () => { sound.setMuted(!sound.muted); if (!sound.started && !sound.muted) sound.start(); showMute(); });
+muteBtn.addEventListener('click', () => {
+  sound.setMuted(!sound.muted);
+  if (!sound.started && !sound.muted) sound.start();
+  if (sound.muted) for (const t of tastes.values()) t.stop(0.3);
+  showMute();
+});
 showMute();
 
 // ---------- the opening ----------
@@ -259,10 +265,17 @@ interface Dest {
   handle: PlaceHandle | null;
 }
 type Way = 'sea' | 'trees' | 'roof';
-const HOW: Record<string, { load: () => Promise<Mount>; way: Way }> = {
-  shallows: { load: () => import('../ocean/main').then(m => m.mountOcean), way: 'sea' },
-  undergrowth: { load: () => import('../forest/main').then(m => m.mountForest), way: 'trees' },
-  homebase: { load: () => import('../home/main').then(m => m.mountHome), way: 'roof' },
+const HOW: Record<string, { load: () => Promise<Mount>; taste: MakeTaste; way: Way }> = {
+  shallows: { load: () => import('../ocean/main').then(m => m.mountOcean), taste: () => import('../ocean/taste').then(m => m.tasteOcean), way: 'sea' },
+  undergrowth: { load: () => import('../forest/main').then(m => m.mountForest), taste: () => import('../forest/taste').then(m => m.tasteForest), way: 'trees' },
+  homebase: { load: () => import('../home/main').then(m => m.mountHome), taste: () => import('../home/taste').then(m => m.tasteHome), way: 'roof' },
+};
+/** Each place's card, pointed at (or focused from the keyboard), plays a little of its sound (taste.ts). */
+const tastes = new Map<string, PlaceTaste>();
+/** The site's context, if a taste may play now: the sound is on, and we're up in the sky. */
+const tasteCtx = (): AudioContext | null => {
+  const c = audioContext();
+  return c && sound.started && !sound.muted && mode === 'sky' ? c : null;
 };
 const dests = new Map<string, Dest>();
 for (const { place, card, canvas } of buildCards(places)) {
@@ -283,7 +296,13 @@ for (const { place, card, canvas } of buildCards(places)) {
     host.dataset.host = place.id;
     host.inert = true;
     front.before(host);
-    dests.set(place.id, { id: place.id, href: place.href, card, host, ...how, mod: null, handle: null });
+    dests.set(place.id, { id: place.id, href: place.href, card, host, load: how.load, way: how.way, mod: null, handle: null });
+    const taste = new PlaceTaste(how.taste);
+    tastes.set(place.id, taste);
+    card.addEventListener('pointerenter', e => { const c = tasteCtx(); if (c && e.pointerType !== 'touch') taste.start(c); });
+    card.addEventListener('pointerleave', () => taste.stop());
+    card.addEventListener('focus', () => { const c = tasteCtx(); if (c && card.matches(':focus-visible')) taste.start(c); });
+    card.addEventListener('blur', () => taste.stop());
   }
   card.addEventListener('click', e => {
     const d = dests.get(place.id);
@@ -338,6 +357,7 @@ const PLACE_UI = '.o-bar, .o-panel, .o-edge, .hb-nav';
 async function dive(d: Dest, byKey: boolean, fromHistory = false): Promise<void> {
   if (mode !== 'sky') return;
   mode = 'diving';
+  for (const t of tastes.values()) t.stop();
   at = d;
   want = d.id;
   // the press that chose it unlocks the sound (this has to happen now, inside it)
@@ -620,4 +640,4 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // for testing from the browser console
-Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, cam, canopy, seaward, rooftop, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get home() { return dests.get('homebase')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });
+Object.assign(window, { sky: { sky, clouds, birds, sound, pictures, previews, tastes, cam, canopy, seaward, rooftop, dests, get mode() { return mode; }, get at() { return at?.id ?? null; }, get ocean() { return dests.get('shallows')?.handle ?? null; }, get forest() { return dests.get('undergrowth')?.handle ?? null; }, get home() { return dests.get('homebase')?.handle ?? null; }, get W() { return W; }, get H() { return H; }, draw } });
