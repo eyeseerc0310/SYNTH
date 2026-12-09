@@ -61,7 +61,16 @@ type PlantKind = 'weed' | 'grass' | 'kelp';
 interface Plant extends Anchor { kind: PlantKind; order: number; g: number; blades: Blade[]; k: number }
 interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash: number; out: boolean; col: number; prey?: Food | null }
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
-interface Turtle { x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number }
+/**
+ * A sea turtle. The scene (scene.ts) feeds it jellyfish: `food` is the bit of
+ * one it'll bite next (it turns to it and slows as its mouth gets there); `bite` is the time
+ * since it last snapped its head forward; `meal`, `chew` and `rest` are the
+ * scene's own notes (which jellyfish, the next bite, a pause after eating).
+ */
+export interface Turtle {
+  x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number;
+  food?: { x: number; y: number; gap: number }; bite?: number; meal?: number; chew?: number; rest?: number;
+}
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 /** A shell of the Shells layer, out on the open sand: it glints when it rings. */
@@ -393,7 +402,8 @@ export class Life {
     else for (const t of staying.slice(turtles)) t.out = true;
     for (const t of this.turtles) {
       const surge = t.surge ?? 0;   // calling: a few quicker strokes
-      t.ph += dt * (t.out ? 3 : 1.4 + 2 * surge);
+      const eat = t.food && !t.out && !t.flee ? t.food : undefined; // eating: it holds still by the jellyfish
+      t.ph += dt * (t.out ? 3 : (1.4 + 2 * surge) * (eat ? 0.6 : 1));
       if (surge) { t.surge = surge * Math.exp(-dt / 1.8); if (t.surge < 0.03) t.surge = 0; }
       t.a += Math.sin(f.t * 0.13 + t.ph * 0.1) * 0.12 * dt;
       if (t.out) { // leaving: turn toward the nearest edge and hurry
@@ -406,7 +416,14 @@ export class Life {
         t.flee *= Math.exp(-dt / 2.5);
         if (t.flee < 0.05) t.flee = 0;
       }
-      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5 + surge * 0.9); // pushes with each stroke
+      let hold = 1;
+      if (eat) { // it turns to the bit of jellyfish it'll bite next, and creeps up on it only once it faces it
+        const want = Math.atan2(eat.y - t.y, eat.x - t.x), off = Math.atan2(Math.sin(want - t.a), Math.cos(want - t.a));
+        t.a += off * Math.min(1, dt * 1.6);
+        const face = Math.max(0, Math.cos(off));
+        hold = Math.max(0.04, Math.min(1, (eat.gap - 0.8) / 6) * face * face);
+      }
+      const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5 + surge * 0.9) * hold; // pushes with each stroke
       t.x += (Math.cos(t.a) * sp + f.flowX * 0.3) * dt;
       t.y += (Math.sin(t.a) * sp + f.flowY * 0.3) * dt;
       const m = 14;
@@ -776,6 +793,8 @@ export class Life {
     const stroke = Math.sin(t.ph);          // the front flippers: forward, then the long sweep back
     const kick = Math.sin(t.ph + 2.2);      // the back ones, out of time
     const bob = 0.4 * Math.sin(t.ph * 0.5); // the head sways a little
+    const bite = t.bite ?? 1, lunge = bite < TURTLE_BITE ? Math.sin(Math.PI * bite / TURTLE_BITE) : 0; // a bite: the head snaps forward and back
+    const reach = 1.5 * lunge, gape = lunge > 0.25 && bite < TURTLE_BITE * 0.45; // (the beak open on the way out)
     // the scutes' centres: three down the middle, two each side
     const SC: [number, number][] = [[2.8, 0], [-0.5, 0], [-3.8, 0]];
     for (const side of [-1, 1]) for (const u of [1.2, -2.3]) SC.push([u, side * 3.3]);
@@ -809,9 +828,10 @@ export class Life {
           else if (hl < -0.45) c = shade(c, -0.14);
         } else {
           // the head, on a short neck, swaying
-          const hu = u - 7.6, hv = v - bob;
-          if ((hu / 2.8) ** 2 + (hv / 2.1) ** 2 <= 1 || (u > 5 && u < 6.6 && Math.abs(hv) < 1.5)) {
-            c = hu > 2 ? skin                                                // the beak
+          const hu = u - 7.6 - reach, hv = v - bob;
+          if ((hu / 2.8) ** 2 + (hv / 2.1) ** 2 <= 1 || (u > 5 && u < 6.6 + reach && Math.abs(hv) < 1.5)) {
+            c = gape && hu > 1.9 && Math.abs(hv) < 0.55 ? seam               // the open beak
+              : hu > 2 ? skin                                                // the beak
               : hu > 0.2 && hu < 1.4 && Math.abs(hv) > 0.85 ? seam           // the eyes
               : hu < -1.6 ? skin : skinL;                                    // the neck, the paler head
           } else {
@@ -855,6 +875,10 @@ const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN 
 
 /** How big a turtle is drawn (its shape is laid out at 1). */
 const TURTLE = 1.1;
+/** How far a turtle's mouth is from its middle, in pixels (at the beak). */
+export const TURTLE_MOUTH = 10.2 * TURTLE;
+/** How long a bite takes: the head snaps forward and back (seconds). */
+export const TURTLE_BITE = 0.34;
 
 /** The shells from above, a few pixels each ('a' lit, 'b' the shell, 'c' in shade, 'o' the outline): a scallop (its ribs fanning from the hinge), a conch, a spiral, a cockle. */
 const SHELL_SP = [
