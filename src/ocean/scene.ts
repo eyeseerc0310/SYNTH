@@ -10,6 +10,9 @@
 //      shadows of whatever swims above
 //   3. the water's life: turtles, three schools of fish, jellyfish, bubbles
 //   4. the surface: foam lines, rings from rain and bowls, sparkles
+//   (the octopus, octopus.ts, lives under a rock on the sand; its ink
+//   clouds the water; at night your finger leaves a trail of plankton
+//   glowing and twinkling a while behind it)
 //
 // WHAT HAPPENS comes from the sound: the conductor (audio.ts) decides that a
 // wave breaks, a school turns, the coral lets go a stream of bubbles, a whale
@@ -26,6 +29,7 @@ import { POKE, type Mix, type OceanEvent } from './life';
 import { Caustics } from './caustics';
 import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { Life, swayOf, type Food, type LifeFrame, type Rock, type Scare, type Surface } from './creatures';
+import { Octopus } from './octopus';
 
 export interface Frame {
   t: number;          // scene time, seconds
@@ -64,6 +68,8 @@ interface Ring { x: number; y: number; life: number; max: number; r: number; a: 
 interface Stir { x: number; y: number; vx: number; vy: number; s: number }
 /** A fleck of foam (or, at night, light) left in your finger's wake. */
 interface Wake { x: number; y: number; vx: number; vy: number; life: number; max: number; a: number; glow: boolean }
+/** A speck of plankton your finger lit up (at night): it drifts, twinkles and slowly goes dark. */
+interface Glim { x: number; y: number; vx: number; vy: number; life: number; max: number; ph: number }
 /** A flake of food you dropped: it floats, drifts, soaks and sinks (fades). */
 interface Flake extends Food { vx: number; vy: number; life: number; max: number; ph: number }
 /** How much of the waves (after Intensity) brings the manta ray: a little above the Reef's. */
@@ -155,6 +161,8 @@ export class Scene implements Surface {
   private cu2!: Int32Array;  // the second, larger net
   private cv2!: Int32Array;
   readonly life: Life;
+  readonly octo = new Octopus();
+  private glims: Glim[] = [];
   private jellies: Jelly[] = [];
   private bubbles: Bubble[] = [];
   private sparks: Spark[] = [];
@@ -251,6 +259,7 @@ export class Scene implements Surface {
       n++;
     }
     this.life.layout(this.rocks);
+    this.octo.layout(this.rocks);
     this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
   }
@@ -259,7 +268,7 @@ export class Scene implements Surface {
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
     for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
-    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes, ...this.flakes]) { o.x *= sx; o.y *= sy; }
+    for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes, ...this.flakes, ...this.glims]) { o.x *= sx; o.y *= sy; }
     if (this.lastStir) { this.lastStir.x *= sx; this.lastStir.y *= sy; }
     if (this.giant) { const g = this.giant; g.x0 *= sx; g.x1 *= sx; g.y0 *= sy; g.y1 *= sy; g.size *= Math.sqrt(sx * sy); }
     const first = !this.W;
@@ -438,6 +447,16 @@ export class Scene implements Surface {
     }
     for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
     this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
+    this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY);
+    // the plankton your finger lit: carried along a moment, then drifting with the current
+    for (const p of this.glims) {
+      p.life += dt;
+      p.vx = ease(p.vx, this.flowX * 0.4, 1.5);
+      p.vy = ease(p.vy, this.flowY * 0.4, 1.5);
+      carry(p, 4);
+      p.x += p.vx * dt; p.y += p.vy * dt;
+    }
+    this.glims = this.glims.filter(p => p.life < p.max);
     for (const k of this.flakes) if (k.eaten) this.rings.push({ x: k.x, y: k.y, life: 0, max: 0.6, r: 2.5, a: 0.3, glow: f.pal.bio > 0.5 });
     this.flakes = this.flakes.filter(k => !k.gone);
 
@@ -585,6 +604,14 @@ export class Scene implements Surface {
             life: 0, max: 0.9 + r() * 1.3, a: 0.3 + e.vel * 0.4, glow,
           });
         }
+        // at night it lights up the plankton: specks that stay glowing a while, twinkling, behind your finger
+        if (f.pal.bio > 0.3) {
+          const m = Math.round((2 + e.vel * 6) * Math.min(1, n / 3 + 0.4));
+          for (let i = 0; i < m && this.glims.length < 400; i++) {
+            const k = r(), side = (r() - 0.5) * 7;
+            this.glims.push({ x: fx + (sx - fx) * k - dy * side, y: fy + (sy - fy) * k + dx * side, vx: dx * v * 0.15, vy: dy * v * 0.15, life: 0, max: 3 + r() * 5, ph: r() * 6.3 });
+          }
+        }
         if (!last || f.t - last.ring > 0.3) { // and now and then a small ring
           this.rings.push({ x: sx, y: sy, life: 0, max: 1.4, r: 4 + e.vel * 4, a: 0.2 + e.vel * 0.2, glow });
           this.lastStir = { x: sx, y: sy, t: f.t, ring: f.t };
@@ -634,6 +661,15 @@ export class Scene implements Surface {
       case 'whale':
         if (!this.giant || this.giant.kind === 'ray') this.startGiant('whale', f.t, e.pan);
         break;
+      case 'arm': // the octopus curls an arm on its note (and on a new chord, changes colour)
+        this.octo.arm(e.idx, e.who ?? -1, e.vel);
+        break;
+      case 'ink': { // a big moment: the octopus inks and darts back under its rock; a few bubbles go up
+        this.octo.ink();
+        const at = this.octo.state;
+        for (let i = 0; i < 3; i++) this.bubble(at.x + (r() - 0.5) * 6, at.y + (r() - 0.5) * 6);
+        break;
+      }
       case 'thunder': // lightning: the sky glows, and again more faintly; everything startles
         this.bolts.push({ t0: e.t, v: e.vel }, { t0: e.t + 0.45 + r() * 0.3, v: e.vel * 0.45 });
         for (let s = 0; s < 3; s++) this.life.pluck(s, 0.6, f.t, W, H);
@@ -692,6 +728,7 @@ export class Scene implements Surface {
   render(f: Frame): void {
     const lf = this.lifeFrame(f);
     this.floor.clear();
+    this.octo.draw(this.floor, f.pal);
     this.life.drawFloor(this.floor, lf);
     this.water(f);
     this.life.drawKelp(this, lf);
@@ -699,6 +736,7 @@ export class Scene implements Surface {
     this.shadows();
     this.life.drawSwimmers(this, lf);
     this.creatures(f);
+    this.octo.drawInk(this);
     this.surface(f);
     this.life.drawGlints(this, lf);
   }
@@ -1108,6 +1146,14 @@ export class Scene implements Surface {
       if (w.glow) { this.add(w.x, w.y, pal.glow, a); continue; }
       this.blend(w.x + 1, w.y + 1, pal.ramp[3], a * 0.35); // its shadow on the sand, so it shows on pale water too
       this.blend(w.x, w.y, pal.foam, a);
+    }
+    // the plankton you lit: each speck glows, twinkles now and then, and fades
+    for (const p of this.glims) {
+      const k = p.life / p.max, fade = Math.pow(1 - k, 1.3) * Math.min(1, p.life * 5) * pal.bio;
+      const tw = Math.pow(Math.max(0, Math.sin(p.life * 2.6 + p.ph)), 6);
+      const a = fade * (0.45 + 0.55 * tw);
+      this.add(p.x, p.y, pal.glow, a);
+      if (tw > 0.5 && fade > 0.3) for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) this.add(p.x + dx, p.y + dy, pal.glow, a * 0.45);
     }
     // sparkles: flickering points of light
     for (const s of this.sparks) {

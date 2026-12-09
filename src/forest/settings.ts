@@ -29,7 +29,7 @@ export interface Settings {
   scene: string; sceneSig: string;
   version: number;
 }
-const DEFAULT_MIX: Mix = { kick: 80, snare: 70, hats: 70, perc: 65, bass: 80, chords: 80, lead: 55, arp: 60, texture: 75 };
+const DEFAULT_MIX: Mix = { kick: 80, snare: 70, hats: 70, perc: 65, bass: 80, chords: 80, lead: 55, arp: 60, texture: 75, rain: 0, snails: 0 };
 const defaults = (): Settings => ({
   intensity: 58, volume: 75, mix: { ...DEFAULT_MIX }, muted: [], solo: null,
   style: 'lofi', bpm: STYLES.lofi.bpm, swing: STYLES.lofi.swing, kit: STYLES.lofi.kit, bassSound: STYLES.lofi.bass, busy: 45, auto: true,
@@ -83,7 +83,7 @@ export interface Preset {
   lead: LeadSound; arp: ArpSound; reverb: number; delay: number; tone: number; busy: number; mix: Mix;
   bpm?: number; swing?: number; kit?: Kit; bassSound?: BassSound;
 }
-export const M = (kick: number, snare: number, hats: number, perc: number, bass: number, chords: number, lead: number, arp: number, texture: number): Mix => ({ kick, snare, hats, perc, bass, chords, lead, arp, texture });
+export const M = (kick: number, snare: number, hats: number, perc: number, bass: number, chords: number, lead: number, arp: number, texture: number, rain = 0, snails = 0): Mix => ({ kick, snare, hats, perc, bass, chords, lead, arp, texture, rain, snails });
 /** What a first visit opens on. */
 export const GLADE: Preset = { title: 'Deep House Glade', style: 'house', intensity: 74, palette: 1, key: 1, mood: 0, lead: 'bell', arp: 'pluck', reverb: 40, delay: 35, tone: 58, busy: 55, mix: M(90, 75, 80, 70, 85, 80, 45, 60, 50) };
 /** A preset into the settings (it's the whole scene: everything in it is heard). */

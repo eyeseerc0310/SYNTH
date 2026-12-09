@@ -13,6 +13,11 @@
 //            further up the screen; its path traces the melody
 //   arp      fireflies blink in turn
 //   texture  leaves drift down, dew gathers on the web, gusts sway the ferns
+//   rain     each drop splashes where it lands (a ring on a puddle), in
+//            time; streaks fall between, and the light dims under the cloud
+//   snails   up to three crawl slowly, leaving a glistening trail; each
+//            sings a held note and makes for its height (higher notes
+//            further up the screen); its shell glows when the note moves
 //   build / drop / breakdown   the light brightens and the bugs gather /
 //            a burst of pollen and everything bounces / the light dims and
 //            the bugs slow and scatter
@@ -83,6 +88,15 @@ interface Firefly { x: number; y: number; ph: number; blink: number; g: number; 
 interface Leaf { x: number; y: number; z: number; d: number; spin: number; kind: number; shape: number; L: number; age: number; fall: number }
 interface Mote { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; c: RGB }
 interface Ring { x: number; y: number; age: number; life: number; R: number; moss: boolean }
+interface Splash { x: number; y: number; age: number; v: number; pud: boolean }
+interface Streak { x: number; y: number; age: number; life: number }
+const SNAIL_TRAIL = 90;
+interface Snail {
+  x: number; y: number; a: number; rank: number; g: number;
+  tx: number; ty: number; turn: number;   // where it's making for; when it picks somewhere new
+  sing: number; ph: number;               // since its note last moved
+  trail: Float32Array; ti: number; tn: number; tl: number;   // the slime: x, y, time laid; the next slot; how many; since the last one
+}
 interface Web { x: number; y: number; R: number; spokes: number; rot: number; g: number; dew: number; dewLen: number; drip: number; sx: number; sy: number; move: number }
 
 export interface Hit { kind: number; x: number; y: number }
@@ -123,6 +137,9 @@ export class Scene {
   private dust: Mote[] = [];            // pollen hanging in the air at Swarm
   private rings: Ring[] = [];
   private birds: { x: number; y: number; vx: number; vy: number; age: number }[] = [];
+  private splashes: Splash[] = [];
+  private streaks: Streak[] = [];
+  private snails: Snail[] = [];
 
   // the beat
   private time = 0;
@@ -155,7 +172,8 @@ export class Scene {
     for (const b of this.bugs) { b.x *= sx; b.y *= sy; b.tx *= sx; b.ty *= sy; b.jump = null; }
     for (const f of this.flyers) { f.x *= sx; f.y *= sy; f.tx *= sx; f.ty *= sy; f.trail = []; }
     for (const a of this.ants) a.tr = Math.min(a.tr, this.trails.length - 1);
-    this.leaves = []; this.motes = []; this.rings = [];
+    for (const sn of this.snails) { sn.x *= sx; sn.y *= sy; sn.tx *= sx; sn.ty *= sy; sn.tn = 0; }
+    this.leaves = []; this.motes = []; this.rings = []; this.splashes = []; this.streaks = [];
     this.settled = false;
   }
 
@@ -270,6 +288,15 @@ export class Scene {
       this.trails.push({ pts: Float32Array.from(pts), ang, n });
     }
     this.rootGlow = this.ground.roots.map(() => []);
+    // the snails (made once; they keep their places when the size changes)
+    if (!this.snails.length) for (let i = 0; i < 3; i++) {
+      let x = 0, y = 0;
+      for (let k = 0; k < 40; k++) {
+        x = (0.15 + 0.7 * r()) * W; y = (0.2 + 0.6 * r()) * H;
+        if (g.wetDist(x, y) > 8 && !g.stones.some(s => Math.hypot(x - s.x, y - s.y) < s.r + 6)) break;
+      }
+      this.snails.push({ x, y, a: r() * TAU, rank: [0, 0.34, 0.67][i], g: 0, tx: x, ty: y, turn: 0, sing: FAR, ph: r() * TAU, trail: new Float32Array(SNAIL_TRAIL * 3), ti: 0, tn: 0, tl: 0 });
+    }
     // the arp's fireflies keep their row
     if (!this.flies.length) for (let i = 0; i < 8; i++) this.flies.push({ x: 0, y: 0, ph: Math.random() * TAU, blink: FAR, g: 0, vx: 0, vy: 0 });
   }
@@ -394,6 +421,29 @@ export class Scene {
         break;
       }
       case 'poke': this.poked(e.idx, (e.x ?? 0.5) * this.W, (e.y ?? 0.5) * this.H, age, f); break;
+      case 'rain': {
+        // a few drops land together, all on the beat: in the puddles (a ring
+        // spreads; the plip you hear) or anywhere on the ground
+        const pd = this.ground.puddles, k = v('rain');
+        const n = (e.idx === 1 ? 2 : 1 + Math.round(2 * k));
+        for (let j = 0; j < n && this.splashes.length < 120; j++) {
+          let x = rnd(0, this.W), y = rnd(0, this.H);
+          if (e.idx === 1 && pd.length) {
+            const q = pd[Math.floor(Math.random() * pd.length)], an = Math.random() * TAU, rr = Math.sqrt(Math.random()) * 0.6;
+            x = q.x + Math.cos(an) * q.rx * rr; y = q.y + Math.sin(an) * q.ry * rr;
+          }
+          this.splashes.push({ x, y, age, v: k * rnd(0.7, 1), pud: this.ground.isWater(x, y) });
+        }
+        break;
+      }
+      case 'snail': {
+        const sn = this.snails[e.idx];
+        if (!sn) break;
+        sn.sing = age;
+        // higher notes further up the screen (as a tap on the ground plays them)
+        sn.ty = (0.86 - 0.72 * clamp(e.pitch ?? 0.5)) * this.H;
+        break;
+      }
     }
   }
 
@@ -510,7 +560,7 @@ export class Scene {
 
     // the light and the bugs' mood follow the section
     const sec = this.section;
-    const lightTo = sec === 'build' ? 1.45 : sec === 'drop' ? 1.12 : sec === 'breakdown' ? 0.62 : 1;
+    const lightTo = (sec === 'build' ? 1.45 : sec === 'drop' ? 1.12 : sec === 'breakdown' ? 0.62 : 1) * (1 - 0.22 * a.rain);
     this.light += (lightTo - this.light) * k(sec === 'build' ? 3 : 0.8);
     this.lift += ((sec === 'build' ? 0.05 : sec === 'breakdown' ? -0.07 : 0) - this.lift) * k(1.2);
     this.gather += ((sec === 'build' ? 1 : sec === 'breakdown' ? -1 : 0) - this.gather) * k(1.5);
@@ -553,6 +603,8 @@ export class Scene {
     this.updateBugs(f, first);
     this.updateFlyers(f, first);
     this.updateFireflies(f, first);
+    this.updateSnails(f, first);
+    this.updateRain(f);
 
     // leaves, specks, rings, birds
     for (const l of this.leaves) {
@@ -588,6 +640,57 @@ export class Scene {
     this.rings = this.rings.filter(r => r.age < r.life);
     for (const b of this.birds) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; }
     this.birds = this.birds.filter(b => b.x > -40 && b.x < this.W + 40 && b.age < 4);
+  }
+
+  /** Raindrops: splashes age; streaks fall between them, more the harder it rains. */
+  private updateRain(f: Frame): void {
+    const dt = f.dt;
+    for (const s of this.splashes) s.age += dt;
+    this.splashes = this.splashes.filter(s => s.age < (s.pud ? 1.2 : 1.6));
+    for (const s of this.streaks) s.age += dt;
+    this.streaks = this.streaks.filter(s => s.age < s.life);
+    let n = (f.calm ? 0.4 : 1) * f.amt.rain * (this.W * this.H) / 450 * dt;
+    while (n > 0 && this.streaks.length < 200) {
+      if (n < 1 && Math.random() > n) break;
+      n--;
+      this.streaks.push({ x: rnd(0, this.W + 6), y: rnd(-6, this.H), age: 0, life: rnd(0.09, 0.16) });
+    }
+  }
+
+  /** The snails: out of their shells as the slider rises; they crawl slowly toward their note's height, steering round the water. */
+  private updateSnails(f: Frame, first: boolean): void {
+    const dt = f.dt, amt = f.amt.snails, m = 14;
+    for (const sn of this.snails) {
+      const to = sn.rank < amt - 0.005 ? 1 : 0;
+      sn.g = first ? to : sn.g + clamp(to - sn.g, -0.35 * dt, 0.25 * dt);
+      sn.sing += dt;
+      sn.ph += dt;
+      sn.tl += dt;
+      if (sn.g <= 0) continue;
+      // somewhere new to go now and then (across), its height from its note
+      sn.turn -= dt;
+      if (sn.turn < 0 || Math.abs(sn.tx - sn.x) < 4) { sn.turn = rnd(14, 26); sn.tx = rnd(0.1, 0.9) * this.W; }
+      const out = clamp((sn.g - 0.5) * 2);
+      const sp = 2.6 * out * this.slow * (f.calm ? 0.6 : 1);
+      let head = Math.atan2(clamp(sn.ty, m, this.H - m) - sn.y, sn.tx - sn.x);
+      // keep out of the puddles and off the big stones: feel ahead, and turn away
+      const ax = sn.x + Math.cos(sn.a) * 11, ay = sn.y + Math.sin(sn.a) * 11;
+      const wet = this.ground.wetDist(ax, ay) < 3;
+      const rock = this.ground.stones.find(s => Math.hypot(ax - s.x, ay - s.y) < s.r + 3);
+      if (wet || rock) head = sn.a + (Math.sin(sn.ph * 0.3) > 0 ? 1.2 : -1.2);
+      let d = head - sn.a; d = Math.atan2(Math.sin(d), Math.cos(d));
+      sn.a += clamp(d, -0.5 * dt, 0.5 * dt) + Math.sin(sn.ph * 0.7) * 0.05 * dt;
+      sn.x = clamp(sn.x + Math.cos(sn.a) * sp * dt, m, this.W - m);
+      sn.y = clamp(sn.y + Math.sin(sn.a) * sp * dt, m, this.H - m);
+      // the slime: a point every pixel and a half it moves
+      const li = ((sn.ti + SNAIL_TRAIL - 1) % SNAIL_TRAIL) * 3;
+      if (!sn.tn || Math.hypot(sn.x - sn.trail[li], sn.y - sn.trail[li + 1]) > 1.5) {
+        const k = sn.ti * 3;
+        sn.trail[k] = sn.x - Math.cos(sn.a) * 8; sn.trail[k + 1] = sn.y - Math.sin(sn.a) * 8; sn.trail[k + 2] = this.time;
+        sn.ti = (sn.ti + 1) % SNAIL_TRAIL;
+        sn.tn = Math.min(SNAIL_TRAIL, sn.tn + 1);
+      }
+    }
   }
 
   private updateWorms(f: Frame, first: boolean): void {
@@ -864,9 +967,11 @@ export class Scene {
       else if (pb.s > 1) p.put(pb.x, y, pc[2]);
     }
 
+    this.drawRings(f);
     this.drawWorms(f);
     this.drawGrass(f, gustE);
     this.drawAnts(f);
+    this.drawSnails(f);
     this.drawBugs(f, false);
     this.drawFlowers(f);
     this.drawFerns(f, gustE);
@@ -883,6 +988,7 @@ export class Scene {
       S.put(p, s, l.x + sw - l.z * 3, l.y - l.z * 4, ink, Math.min(1, fade) * Math.min(1, l.age * 3));
     }
 
+    this.drawSplashes(f);
     this.drawFlyers(f);
     this.drawFireflies(f);
 
@@ -910,6 +1016,112 @@ export class Scene {
       p.shadow(b.x, b.y, 2.5, 1.6, 0.16);
       for (let i = 1; i <= 6; i++) for (const sd of [-1, 1]) p.tint(b.x - i * 0.6 * Math.sign(b.vx), b.y + sd * i * (0.5 + 0.6 * flap), -0.16);
     }
+  }
+
+  /**
+   * Rain on the puddles: a ring spreading from each drop (and a smaller one
+   * after it), kept to the water; its far side catches the light, its near
+   * side is in shadow, as a ripple's are.
+   */
+  private drawRings(f: Frame): void {
+    const { p } = this, pal = f.pal, c = mix(pal.sky[1], pal.light, 0.5), g = this.ground;
+    for (const s of this.splashes) {
+      if (!s.pud) continue;
+      const u = s.age / 1.2, k = 0.6 + 0.4 * s.v;
+      if (s.age < 0.08) { p.blend(s.x, s.y, c, 0.9 * k); p.tint(s.x + 1, s.y + 1, -0.3 * k); }
+      for (const [R, a] of [[1 + 8 * Math.sqrt(u) * k, 1], [Math.max(0, 5 * Math.sqrt(Math.max(0, u - 0.14)) * k), 0.6]]) {
+        if (R < 0.8) continue;
+        const al = Math.pow(1 - u, 1.4) * a * k, n = Math.ceil(R * 6.3);
+        for (let i = 0; i < n; i++) {
+          const an = (i / n) * TAU, x = s.x + Math.cos(an) * R, y = s.y + Math.sin(an) * R * 0.8;
+          if (!g.isWater(x, y)) continue;
+          if (Math.cos(an) + Math.sin(an) < 0) p.blend(x, y, [255, 255, 255], al * 0.85);
+          else p.tint(x, y, -0.5 * al);
+        }
+      }
+    }
+  }
+
+  /** Rain on the ground: a tiny crown of spray and a dark wet spot; and streaks falling between the drops. */
+  private drawSplashes(f: Frame): void {
+    const { p } = this, pal = f.pal, c = mix(pal.sky[1], pal.light, 0.3);
+    for (const s of this.splashes) {
+      if (s.pud) continue;
+      const u = s.age / 1.6;
+      const wet = -0.26 * (1 - u) * (0.5 + 0.5 * s.v);
+      p.tint(s.x, s.y, wet); p.tint(s.x + 1, s.y, wet * 0.7); p.tint(s.x, s.y + 1, wet * 0.7); p.tint(s.x + 1, s.y + 1, wet * 0.5);
+      if (s.age < 0.26) {
+        const k = s.age / 0.26, a = (1 - k) * 0.9 * (0.5 + 0.5 * s.v), r = 1 + 4.5 * k;
+        if (k < 0.3) p.blend(s.x, s.y, c, 0.9);
+        for (let j = 0; j < 6; j++) {
+          const an = (j / 6) * TAU + s.x;
+          p.blend(s.x + Math.cos(an) * r, s.y + Math.sin(an) * r * 0.8 - 2.5 * Math.sin(k * Math.PI), c, a);
+        }
+      }
+    }
+    // the falling drops: short streaks, slanting a little, shrinking as they near the ground
+    for (const s of this.streaks) {
+      const z = 1 - s.age / s.life, x = s.x + z * 3, y = s.y - z * 9;
+      p.lineA(x, y, x - 1, y - 3 - z * 2, c, 0.3 + 0.3 * (1 - z));
+    }
+  }
+
+  /** The snails: the glistening trail, the foot (its waves running forward), the eye stalks, and the shell with its spiral. */
+  private drawSnails(f: Frame): void {
+    const { p } = this, pal = f.pal, t = this.time;
+    const sheen = mix(pal.web, pal.light, 0.3);
+    const body = mix(pal.stone[2], pal.soil[4], 0.45), bodyD = mix(body, pal.soil[1], 0.5), bodyL = mix(body, pal.light, 0.4);
+    const cB = pack(body), cD = pack(bodyD), cL = pack(bodyL);
+    const sh = pal.cap[1];
+    this.snails.forEach((sn, i) => {
+      // the slime, fading over half a minute
+      for (let k = 0; k < sn.tn; k++) {
+        const j = ((sn.ti - 1 - k + SNAIL_TRAIL) % SNAIL_TRAIL) * 3;
+        const x = sn.trail[j], y = sn.trail[j + 1], age = t - sn.trail[j + 2];
+        const a = 0.26 * Math.max(0, 1 - age / 32) * (0.65 + 0.35 * Math.sin(x * 1.7 + y * 2.3 + t * 0.9));
+        if (a > 0.01) { p.blend(x, y, sheen, a); p.blend(x + 1, y, sheen, a * 0.6); p.blend(x, y + 1, sheen, a * 0.6); }
+      }
+      if (sn.g <= 0.01) return;
+      const out = clamp((sn.g - 0.5) * 2), fade = clamp(sn.g * 2);
+      const c = Math.cos(sn.a), s = Math.sin(sn.a);
+      const sing = hitEnv(sn.sing, 1.6, 0.25);
+      const note = pal.flower[(this.chord + i * 2) % pal.flower.length];
+      // the foot: out of the shell as it comes out (thin at the tail, round at the head)
+      if (out > 0.02) {
+        const L = 9.5 * out;
+        p.shadow(sn.x + 1.2, sn.y + 1.6, 2 + L * 0.6, 3, 0.12);
+        const r = (u: number) => 2.7 * (u < 0 ? 1 + u * 0.66 : 1 - 0.3 * u * u);
+        for (let u = -1; u <= 1.001; u += 0.12) { const d = u * L; p.disc(sn.x + c * d, sn.y + s * d, r(u) + 0.55, cD); }
+        for (let u = -1; u <= 1.001; u += 0.12) {
+          const d = u * L, wave = ((d - t * 3.2) % 4 + 4) % 4 < 1.3;
+          p.disc(sn.x + c * d, sn.y + s * d, r(u), wave ? cL : cB);
+        }
+        // the eye stalks, up a little more when its note moves
+        const hx = sn.x + c * (L + 1.2), hy = sn.y + s * (L + 1.2), len = (3.8 + 1.6 * sing) * out;
+        for (const sd of [-0.42, 0.42]) {
+          const ex = hx + Math.cos(sn.a + sd) * len, ey = hy + Math.sin(sn.a + sd) * len;
+          p.line(hx, hy, ex, ey, cD);
+          p.put(ex, ey, cL);
+        }
+      }
+      // the shell: shaded from the top left, a spiral groove that glows with its note
+      const R = 5.6, cx = sn.x - c * 2, cy = sn.y - s * 2 - 0.8 * out;
+      p.shadow(cx + 1.3, cy + 1.6, R + 0.4, R * 0.85, 0.2 * fade);
+      const glow = 0.12 + 0.75 * sing;
+      for (let y = Math.floor(cy - R); y <= Math.ceil(cy + R); y++) for (let x = Math.floor(cx - R); x <= Math.ceil(cx + R); x++) {
+        const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy);
+        if (d > R) continue;
+        const q = d / R;
+        let th = Math.atan2(dy, dx) - sn.a; th = ((th % TAU) + TAU) % TAU;
+        let groove = false;
+        for (let k = 0; k < 3; k++) if (Math.abs(q - (th / TAU + k) / 2.2) < 0.08) groove = true;
+        const lit = -(dx + dy) / (R * 1.5) + 0.35 - 0.3 * q * q;
+        let col = q > 0.86 ? sh[0] : lit > 0.3 ? sh[2] : lit > -0.1 ? sh[1] : sh[0];
+        if (groove) col = mix(sh[0], note, glow);
+        p.blend(x, y, col, fade);
+      }
+      if (sing > 0.02 || pal.bio > 0.3) p.glow(cx, cy, R + 3, note, (0.18 * sing + 0.08 * pal.bio) * fade);
+    });
   }
 
   private drawWorms(f: Frame): void {
@@ -1163,6 +1375,7 @@ export class Scene {
       ants: this.ants.length, beetles: this.bugs.filter(b => b.kind === BEETLE).length, ladybugs: this.bugs.filter(b => b.kind === LADY).length,
       crickets: this.bugs.filter(b => b.kind === CRICKET).length, flyers: this.flyers.length, fireflies: up(this.flies) + up(this.air),
       moss: Math.round(this.moss * 100), web: this.web && this.web.g > 0.5 ? 1 : 0,
+      snails: up(this.snails), splashes: this.splashes.length, streaks: this.streaks.length,
     };
   }
 }

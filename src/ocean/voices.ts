@@ -451,3 +451,64 @@ export function padChord(ctx: AC, dest: AudioNode, t: number, notes: number[], d
     out.done(o1);
   });
 }
+
+// ---------- the octopus, and the plankton at night ----------
+
+/**
+ * One of the octopus's arms curling: a soft, watery note that bends up into
+ * place, through a resonant filter that opens and closes like a mouth (a
+ * "bloop"), with a slow wobble as it rings away.
+ */
+export function arm(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const o = osc(ctx, 'triangle', f), sub = osc(ctx, 'sine', f / 2);
+  o.frequency.setValueAtTime(f * 0.94, t);
+  o.frequency.exponentialRampToValueAtTime(f, t + 0.08);
+  const wob = osc(ctx, 'sine', rnd(4.5, 6)), wobD = ctx.createGain();
+  wobD.gain.setValueAtTime(0, t);
+  wobD.gain.linearRampToValueAtTime(f * 0.006, t + 0.4);
+  wob.connect(wobD).connect(o.frequency);
+  const lp = filter(ctx, 'lowpass', 380, 5);
+  lp.frequency.setValueAtTime(380, t);
+  lp.frequency.exponentialRampToValueAtTime(Math.min(5000, f * 4), t + 0.06);
+  lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.3), t + 0.5);
+  const e = ctx.createGain(), se = ctx.createGain();
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(0.5, t + 0.015);
+  e.gain.setTargetAtTime(0, t + 0.03, 0.32);
+  se.gain.value = 0.25;
+  o.connect(lp);
+  sub.connect(se).connect(lp);
+  lp.connect(e).connect(out.g);
+  for (const x of [o, sub, wob]) { x.start(t); x.stop(t + 2.2); }
+  out.done(o);
+}
+
+/** The octopus puffs its ink: a deep, soft, muffled swell that sinks away. */
+export function ink(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number, brown: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const o = osc(ctx, 'sine', f);
+  o.frequency.setValueAtTime(f * 1.5, t);
+  o.frequency.exponentialRampToValueAtTime(f, t + 0.25);
+  o.frequency.exponentialRampToValueAtTime(f * 0.7, t + 2.5);
+  const e = ctx.createGain();
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(0.55, t + 0.12);
+  e.gain.setTargetAtTime(0, t + 0.2, 0.6);
+  o.connect(e).connect(out.g);
+  const n = noiseSrc(ctx, brown, 0.8), lp = filter(ctx, 'lowpass', 900, 0.7), ne = ctx.createGain();
+  lp.frequency.setValueAtTime(900, t);
+  lp.frequency.exponentialRampToValueAtTime(140, t + 2);
+  ne.gain.setValueAtTime(0, t);
+  ne.gain.linearRampToValueAtTime(0.7, t + 0.08);
+  ne.gain.setTargetAtTime(0, t + 0.12, 0.5);
+  n.connect(lp).connect(ne).connect(out.g);
+  o.start(t); o.stop(t + 4);
+  n.start(t, Math.random() * 6); n.stop(t + 4);
+  out.done(o);
+}
+
+/** A speck of plankton lighting up: a tiny, glassy twinkle, high and soft. */
+export function twinkle(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  struck(ctx, dest, t, f, [[1, 1, 0.5], [2.01, 0.3, 0.18], [3.98, 0.1, 0.08]], vel, pan, 0.003);
+}

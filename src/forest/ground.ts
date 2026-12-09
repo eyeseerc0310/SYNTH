@@ -390,6 +390,12 @@ export class Ground {
     return this.wetD[yi * W + xi] / 3;
   }
 
+  /** Is this pixel in a puddle? */
+  isWater(x: number, y: number): boolean {
+    x |= 0; y |= 0;
+    return x >= 0 && y >= 0 && x < this.W && y < this.H && this.mat[y * this.W + x] === Mat.Puddle;
+  }
+
   /** Is this pixel moss now (for the moss's pulse on the kick)? */
   isMoss(x: number, y: number, moss: number): boolean {
     x |= 0; y |= 0;

@@ -14,7 +14,7 @@ export interface ForestLook { intensity: number; palette: number; mix: Mix; bpm:
 /** A first visit: the Deep House Glade preset (what the page starts in). */
 export const FIRST: ForestLook = {
   intensity: 0.74, palette: 1, bpm: 122, bugs: 0.6,
-  mix: { kick: 0.9, snare: 0.75, hats: 0.8, perc: 0.7, bass: 0.85, chords: 0.8, lead: 0.45, arp: 0.6, texture: 0.5 },
+  mix: { kick: 0.9, snare: 0.75, hats: 0.8, perc: 0.7, bass: 0.85, chords: 0.8, lead: 0.45, arp: 0.6, texture: 0.5, rain: 0, snails: 0 },
 };
 
 export function lastForest(): ForestLook {

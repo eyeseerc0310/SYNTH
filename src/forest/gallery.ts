@@ -156,6 +156,8 @@ const ROWS: [Layer, LeadLook, string][] = [
   ['lead', 'square', 'with the square lead, the dragonfly darts instead'],
   ['arp', 'flute', 'fireflies blink in turn'],
   ['texture', 'flute', 'ferns, the web and its spider, dew gathering before a change, leaves drifting down'],
+  ['rain', 'flute', 'drops splash in time (rings on the puddles), streaks falling between them'],
+  ['snails', 'flute', 'snails crawl toward their note\'s height, a glistening trail behind; the shell glows as the note moves'],
 ];
 for (const [L, lead, note] of ROWS) {
   const row = heading(`${LAYER_NAMES[L]}${lead === 'square' ? ' (square)' : ''}`, note);

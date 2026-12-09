@@ -1,4 +1,4 @@
-// life.ts — UNDERGROWTH's nine layers. Each layer is one part of the beat
+// life.ts — UNDERGROWTH's eleven layers. Each layer is one part of the beat
 // AND the life on the forest floor that belongs to it (turn up Hats: ants
 // march in, one step per hat). Each layer's slider says how much of it there
 // is; 0 means none at all. The master Intensity says how far into the groove
@@ -8,15 +8,17 @@
 //   Grow   20–49  kick and bass: mushrooms push up, worms in the soil
 //   Bloom  50–79  hats and perc, then the snare: ants, crickets, beetles
 //   Swarm  80+    the arp, then the lead: fireflies, butterflies, pollen
+//
+// Rain and Snails aren't staged: they're there as soon as their slider is up.
 
-export const LAYERS = ['kick', 'snare', 'hats', 'perc', 'bass', 'chords', 'lead', 'arp', 'texture'] as const;
+export const LAYERS = ['kick', 'snare', 'hats', 'perc', 'bass', 'chords', 'lead', 'arp', 'texture', 'rain', 'snails'] as const;
 export type Layer = (typeof LAYERS)[number];
 export type Mix = Record<Layer, number>;
 
 /** Each layer named for what you see of it (what it plays is for you to find out). */
 export const LAYER_NAMES: Record<Layer, string> = {
   kick: 'Shrooms', snare: 'Beetles', hats: 'Ants', perc: 'Crickets', bass: 'Worms',
-  chords: 'Flowers', lead: 'Wings', arp: 'Firefly', texture: 'Breeze',
+  chords: 'Flowers', lead: 'Wings', arp: 'Firefly', texture: 'Breeze', rain: 'Rain', snails: 'Snails',
 };
 
 /** 0 below a, 1 above b, smooth in between. */
@@ -31,6 +33,7 @@ export const COMES_IN: Record<Layer, [number, number]> = {
   kick: [0.19, 0.3], bass: [0.24, 0.38],
   hats: [0.48, 0.58], perc: [0.53, 0.64], snare: [0.6, 0.72],
   arp: [0.78, 0.86], lead: [0.84, 0.94],
+  rain: [0, 0.02], snails: [0, 0.02],
 };
 
 /** How much of each layer is there, 0–1: its slider, brought in by Intensity. */
@@ -53,7 +56,7 @@ export type Section = 'intro' | 'groove' | 'build' | 'drop' | 'breakdown';
  */
 export type EventType =
   | 'kick' | 'snare' | 'clap' | 'rim' | 'ghost' | 'hat' | 'ohat' | 'perc'
-  | 'bass' | 'chord' | 'lead' | 'arp' | 'fx' | 'leaf' | 'gust' | 'bird' | 'cricket'
+  | 'bass' | 'chord' | 'lead' | 'arp' | 'fx' | 'leaf' | 'gust' | 'bird' | 'cricket' | 'rain' | 'snail'
   | 'fill' | 'build' | 'drop' | 'breakdown' | 'groove' | 'bar' | 'touch' | 'poke';
 export interface BeatEvent {
   t: number;
@@ -73,4 +76,5 @@ export const EVENT_LAYER: Partial<Record<EventType, Layer>> = {
   kick: 'kick', snare: 'snare', clap: 'snare', rim: 'snare', ghost: 'snare',
   hat: 'hats', ohat: 'hats', perc: 'perc', fill: 'perc', bass: 'bass', chord: 'chords',
   lead: 'lead', arp: 'arp', fx: 'texture', leaf: 'texture', gust: 'texture', bird: 'texture', cricket: 'texture',
+  rain: 'rain', snail: 'snails',
 };
