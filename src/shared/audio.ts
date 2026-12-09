@@ -19,3 +19,14 @@ export function unlockAudio(): AudioContext {
 
 /** The context if there is one yet (never makes one). */
 export const audioContext = (): AudioContext | null => ctx;
+
+/**
+ * A place's own sound, played on the front page while its card is pointed at
+ * (made by the place itself: tasteOcean, tasteForest, tasteHome).
+ */
+export interface Taste {
+  /** Start it (the first time) or carry on (with the settings as they are now). */
+  play(): void;
+  /** Rest: silent, nothing scheduled. */
+  rest(): void;
+}

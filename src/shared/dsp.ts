@@ -49,6 +49,9 @@ export function noiseBuffer(ctx: BaseAudioContext, kind: 'brown' | 'pink' | 'whi
   return buf;
 }
 
+/** A breath between pieces of long work: the page gets to draw a frame. */
+export const nextTask = () => new Promise<void>(r => setTimeout(r, 0));
+
 /** A hall: decaying stereo noise that darkens as it fades (`dark` 0–1: how quickly). */
 export function hall(ctx: BaseAudioContext, seconds: number, dark = 0.55): AudioBuffer {
   const len = Math.floor(ctx.sampleRate * seconds);

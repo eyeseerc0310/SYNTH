@@ -31,7 +31,7 @@ import { Tide, breath, smooth, swellPeriod } from './tide';
 import { LAYERS, POKE, amounts, type EventType, type Layer, type Mix, type OceanEvent } from './life';
 import { KEYS, chordNotes, midiHz, pick, scaleNotes } from './music';
 import * as V from './voices';
-import { hall, loopFold, loopTail, noiseBuffer } from '../shared/dsp';
+import { hall, loopFold, loopTail, nextTask, noiseBuffer } from '../shared/dsp';
 
 export interface OceanParams {
   intensity: number;  // 0–1, the master
@@ -84,6 +84,7 @@ export class OceanAudio {
   private rustleFilter!: BiquadFilterNode;  // water moving through the seagrass
   private rustleGain!: GainNode;
   private buf = {} as Record<'brown' | 'pink' | 'rain', AudioBuffer>;
+  private room: ConvolverNode | null = null;   // the hall (made ahead by warm(), or at the start)
   private timer = 0;
   private events: OceanEvent[] = [];
   paused = false;
@@ -118,8 +119,9 @@ export class OceanAudio {
    * the Start press). Reached from the front page it's handed the site's
    * context, already unlocked by the click on its card: then pausing only
    * silences SHALLOWS (the context carries on for the front page's wind).
+   * `out`: where it plays (the speakers, unless it's the front page's taste of it).
    */
-  async start(sceneNow: number, shared?: AudioContext): Promise<void> {
+  async start(sceneNow: number, shared?: AudioContext, out?: AudioNode): Promise<void> {
     if (this.ctx) return;
     // iPad/iPhone: play like music, even in silent mode
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
@@ -130,9 +132,9 @@ export class OceanAudio {
     const g = (v = 1) => { const n = ctx.createGain(); n.gain.value = v; return n; };
     const flt = (type: BiquadFilterType, f: number, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
 
-    this.buf.brown = noiseBuffer(ctx, 'brown', 12);
-    this.buf.pink = noiseBuffer(ctx, 'pink', 9);
-    this.buf.rain = this.rain(ctx, 8);
+    this.buf.brown ??= noiseBuffer(ctx, 'brown', 12);
+    this.buf.pink ??= noiseBuffer(ctx, 'pink', 9);
+    this.buf.rain ??= this.rain(ctx, 8);
 
     // --- master: volume and fade, a gentle limiter, a tap for the picture ---
     this.master = g(0);
@@ -142,15 +144,15 @@ export class OceanAudio {
     limiter.ratio.value = 6;
     limiter.attack.value = 0.02;
     limiter.release.value = 0.4;
-    this.master.connect(limiter).connect(ctx.destination);
+    this.master.connect(limiter).connect(out ?? ctx.destination);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     limiter.connect(this.analyser);
 
     // --- reverb: a long, dark generated hall ---
     const wet = g(1);
-    const conv = ctx.createConvolver();
-    conv.buffer = hall(ctx, 7);
+    const conv = this.room ?? ctx.createConvolver();
+    conv.buffer ??= hall(ctx, 7);
     this.wetReturn = g(0);
     wet.connect(conv).connect(this.wetReturn).connect(this.master);
 
@@ -803,6 +805,21 @@ export class OceanAudio {
   }
 
   // ---------- generated buffers (the noises and the hall: shared/dsp.ts) ----------
+
+  /**
+   * Make the long buffers ahead, one at a time with a breath between, so a
+   * busy page (the front page's sky) keeps its frames; start() then uses them.
+   */
+  async warm(ctx: AudioContext): Promise<void> {
+    this.buf.brown ??= noiseBuffer(ctx, 'brown', 12); await nextTask();
+    this.buf.pink ??= noiseBuffer(ctx, 'pink', 9); await nextTask();
+    this.buf.rain ??= this.rain(ctx, 8); await nextTask();
+    if (!this.room) {
+      const buf = hall(ctx, 7); await nextTask();
+      this.room = ctx.createConvolver();
+      this.room.buffer = buf; await nextTask();   // (the browser readies the echo here)
+    }
+  }
 
   /** Rain on water: many tiny droplet "ticks" over a soft hiss. */
   private rain(ctx: AudioContext, seconds: number): AudioBuffer {
