@@ -85,10 +85,10 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // presets: a whole scene at once
   interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
   const PRESETS: Record<string, Preset | (() => Preset)> = {
-    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, chimes: 50, fish: 80, turtle: 60, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0, octopus: 0 } },
+    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, chimes: 50, fish: 80, turtle: 60, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0, octopus: 0, bubbles: 0 } },
     Reef: { ...REEF, mix: { ...REEF.mix } },
-    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, chimes: 65, fish: 45, turtle: 25, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0, octopus: 0 } },
-    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, chimes: 45, fish: 35, turtle: 0, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100, octopus: 0 } },
+    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, chimes: 65, fish: 45, turtle: 25, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0, octopus: 0, bubbles: 0 } },
+    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, chimes: 45, fish: 35, turtle: 0, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100, octopus: 0, bubbles: 0 } },
     Shuffle: () => {
       const r = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
       const m = Object.fromEntries(LAYERS.map(L => [L, Math.random() < 0.15 ? 0 : r(25, 100)])) as Mix;
@@ -172,7 +172,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // LAYERS: one slider per layer, each with a light that blinks when the layer plays
   const LED: Record<Layer, string> = {
     waves: '#9fe3ff', music: '#c9a7ff', chimes: '#fff3b0', fish: '#ff9a5a', turtle: '#b9c46a',
-    coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff', octopus: '#e0845a',
+    coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff', octopus: '#e0845a', bubbles: '#bff4ff',
   };
   // Each row: its light (tap to mute: the light goes hollow), the name and the
   // slider. A muted layer fades away in sound and picture alike; its slider

@@ -11,6 +11,8 @@
 //   3. the water's life: turtles, three schools of fish, jellyfish (a
 //      turtle that meets one eats it, bite by bite), bubbles
 //   4. the surface: foam lines, rings from rain and bowls, sparkles
+//   (a crack in the sand streams bubbles with the Bubbles layer; each pops
+//   on its note with a little ring on the water)
 //   (the octopus, octopus.ts, lives under a rock on the sand and now and
 //   then swims to another; its ink clouds the water; at night your finger
 //   leaves a trail of plankton glowing and twinkling a while behind it)
@@ -68,7 +70,16 @@ const CW = 32;
 interface Jelly { x: number; y: number; vx: number; vy: number; r: number; ang: number; vis: number; kick: number; flash: number; bites: number[]; left: number; held: number }
 /** A shred of jellyfish, torn off by a turtle: it drifts and fades. */
 interface Crumb { x: number; y: number; vx: number; vy: number; life: number; max: number }
-interface Bubble { x: number; y: number; vx: number; vy: number; life: number; max: number }
+/** A bubble rising toward us. One from the vent has a number (its pop comes with the sound's 'bloop' of the same number), a size and how long it rises. */
+interface Bubble { x: number; y: number; vx: number; vy: number; life: number; max: number; id?: number; size?: number; rise?: number }
+/**
+ * The crack in the sand the Bubbles layer streams from (u, v: where, 0–1 on
+ * the screen): `cells` are its pixels from its middle, each with how deep
+ * the crack is there (2: its dark heart, 1: its edge), `rim` the sand
+ * heaped up along it, lit on one side (1) and shaded on the other (−1;
+ * ±0.5 a little further out), and a few pebbles by it.
+ */
+interface Vent { u: number; v: number; ang: number; len: number; x: number; y: number; vis: number; cells: [number, number, number][]; rim: [number, number, number][]; pebbles: [number, number][] }
 interface Spark { x: number; y: number; life: number; max: number; b: number }
 interface Speck { x: number; y: number; vx: number; vy: number; a: number; vis: number }
 /** A ring on the water: a raindrop, a touch, a singing bowl. */
@@ -196,6 +207,7 @@ export class Scene implements Surface {
   private lastStir: { x: number; y: number; t: number; ring: number } | null = null;
   private rocks: Rock[] = [];
   private giant: Giant | null = null;
+  private vent: Vent | null = null;
   private nextRay = -1;   // when the next ray may come (first set on the first update)
   private prevBreath = 0;
   private rand = rng(7);
@@ -280,8 +292,64 @@ export class Scene implements Surface {
     }
     this.life.layout(this.rocks);
     this.octo.layout(this.rocks);
+    this.layoutVent();
     this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0, bites: [], left: 1, held: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
+  }
+
+  /**
+   * Where the bubble vent is: a crack out on the open sand, toward the middle
+   * of the screen (clear of the side panel), away from the rocks, the reef,
+   * the kelp and the Shells layer's clam and shells. Its own random numbers,
+   * so the rest of the sea is as it was.
+   */
+  private layoutVent(): void {
+    const r = rng(14), lf = this.life;
+    const things = [
+      ...this.rocks.map((k, i) => ({ u: k.u, v: k.v, m: k.r * (i < 4 ? 2.6 : 1.6) + 0.05 })),
+      ...lf.coral.map(c => ({ u: c.u + c.ox, v: c.v + c.oy / 0.56, m: 0.05 })),
+      ...lf.plants.filter(p => p.kind === 'kelp').map(p => ({ u: p.u, v: p.v, m: 0.06 })),
+      ...lf.shells.map(s => ({ u: s.u, v: s.v, m: 0.04 })),
+      ...(lf.clam ? [{ u: lf.clam.u, v: lf.clam.v, m: 0.07 }] : []),
+    ];
+    let best = { u: 0.4, v: 0.5 }, bestD = -1;
+    for (let k = 0; k < 80; k++) {
+      const u = 0.22 + r() * 0.4, v = 0.3 + r() * 0.4;
+      const d = Math.min(...things.map(t => Math.hypot(u - t.u, (v - t.v) * 0.56) - t.m));
+      if (d > bestD) { bestD = d; best = { u, v }; }
+      if (d > 0) break; // (else the clearest spot tried)
+    }
+    // the crack: a jagged line, widest in its middle; the sand heaped along it
+    const ang = r() * Math.PI, len = 13 + r() * 4;
+    const cells = new Map<string, [number, number, number]>();
+    for (let s = -len / 2; s <= len / 2; s += 0.5) {
+      const off = (Math.sin(s * 0.9 + 1.3) + Math.sin(s * 2.3)) * 0.55;
+      const cx = Math.cos(ang) * s - Math.sin(ang) * off, cy = Math.sin(ang) * s + Math.cos(ang) * off;
+      const wide = Math.abs(s) < len * 0.32;
+      for (const [dx, dy] of wide ? [[0, 0], [0.6, 0.6], [-0.6, 0.6], [0.6, -0.6]] : [[0, 0]]) {
+        const x = Math.round(cx + dx), y = Math.round(cy + dy), key = x + ',' + y;
+        const deep = wide && dx === 0 ? 2 : 1;
+        const was = cells.get(key);
+        if (!was || was[2] < deep) cells.set(key, [x, y, deep]);
+      }
+    }
+    const rim = new Map<string, [number, number, number]>();
+    for (const ring of [1, 2]) {
+      for (const [x, y] of [...(ring === 1 ? cells : rim).values()]) {
+        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]]) {
+          const key = x + dx + ',' + (y + dy);
+          if (cells.has(key) || rim.has(key)) continue;
+          rim.set(key, [x + dx, y + dy, (dx + dy < 0 ? 1 : -1) / ring]); // (lit from the top left)
+        }
+      }
+    }
+    // a few pebbles by it, near its ends
+    const pebbles: [number, number][] = [];
+    for (let i = 0; i < 4; i++) {
+      const s = (i % 2 ? 1 : -1) * len * (0.45 + r() * 0.2), o = (r() < 0.5 ? -1 : 1) * (3 + r() * 2);
+      pebbles.push([Math.round(Math.cos(ang) * s - Math.sin(ang) * o), Math.round(Math.sin(ang) * s + Math.cos(ang) * o)]);
+    }
+    this.vent = { ...best, ang, len, x: 0, y: 0, vis: 0, cells: [...cells.values()], rim: [...rim.values()], pebbles };
   }
 
   /** New size (the window changed): rebuild the seabed, keep the creatures where they were. */
@@ -320,6 +388,7 @@ export class Scene implements Surface {
     this.rowS = this.k.map(() => new Float32Array(H));
     this.rowC = this.k.map(() => new Float32Array(H));
     this.buildSeabed();
+    if (this.vent) { this.vent.x = Math.round(this.vent.u * W); this.vent.y = Math.round(this.vent.v * H); }
     this.floor.size(W, H, U);
     this.life.resize(this, first ? 1 : sx, first ? 1 : sy); // after the seabed: things on it are sized for its depth
   }
@@ -511,6 +580,9 @@ export class Scene implements Surface {
     }
     this.crumbs = this.crumbs.filter(c => c.life < c.max);
 
+    // the vent opens with the Bubbles layer (and closes again without it)
+    if (this.vent) this.vent.vis = ease(this.vent.vis, smooth(0.005, 0.12, a.bubbles), 1.2);
+
     // bubbles rise toward us, drift with the current, and pop
     for (const b of this.bubbles) {
       b.life += dt;
@@ -667,7 +739,7 @@ export class Scene implements Surface {
         const px = (e.x ?? 0.5) * W, py = (e.y ?? 0.5) * H, who = e.who ?? 0;
         if (e.idx === POKE.jelly) { const j = this.jellies[who]; if (j) { j.flash = Math.min(1.5, j.flash + 1); j.kick = 1; } }
         else if (e.idx === POKE.coral) this.bubble(px + (r() - 0.5) * 4, py + (r() - 0.5) * 4); // a bubble on each note
-        else if (e.idx === POKE.crab || e.idx === POKE.turtle) this.life.poke(e.idx, who, px, py);
+        else if (e.idx === POKE.crab || e.idx === POKE.turtle || e.idx === POKE.puffer) this.life.poke(e.idx, who, px, py);
         else if (e.idx === POKE.star) {
           for (let i = 0; i < 8; i++) {
             const a = (i / 8) * Math.PI * 2;
@@ -700,6 +772,22 @@ export class Scene implements Surface {
         this.octo.ink();
         const at = this.octo.state;
         for (let i = 0; i < 3; i++) this.bubble(at.x + (r() - 0.5) * 6, at.y + (r() - 0.5) * 6);
+        break;
+      }
+      case 'vent': { // a bubble leaves the crack in the sand (from somewhere along it); the low notes are the big ones
+        const v = this.vent;
+        if (!v) break;
+        const s = (r() - 0.5) * v.len * 0.7, rise = e.dur ?? 2;
+        const size = 0.75 + 0.6 * Math.max(0, Math.min(1, (93 - e.note) / 23));
+        this.bubbles.push({ x: v.x + Math.cos(v.ang) * s, y: v.y + Math.sin(v.ang) * s, vx: 0, vy: 0, life: Math.max(0, f.t - e.t), max: rise + 0.5, id: e.idx, size, rise });
+        break;
+      }
+      case 'bloop': { // … and pops on its note, with a little ring on the water
+        const b = this.bubbles.find(b => b.id === e.idx);
+        if (b && b.life < b.max) {
+          b.max = b.life;
+          this.rings.push({ x: b.x, y: b.y, life: 0, max: 0.8, r: 2.5 * (b.size ?? 1), a: 0.22, glow: f.pal.bio > 0.5 });
+        }
         break;
       }
       case 'thunder': // lightning: the sky glows, and again more faintly; everything startles
@@ -897,6 +985,7 @@ export class Scene implements Surface {
     const lf = this.lifeFrame(f);
     this.floor.clear();
     this.octo.draw(this.floor, f.pal, false);   // near its den: under the rocks
+    this.drawVent(f.pal);
     this.life.drawFloor(this.floor, lf);
     this.octo.draw(this.floor, f.pal, true);    // the rest (swimming over the other rocks)
     this.water(f);
@@ -1277,16 +1366,35 @@ export class Scene implements Surface {
     }
     // bubbles: they grow as they rise toward us, then pop
     for (const b of this.bubbles) {
-      const k = b.life / b.max;
-      if (k >= 1) { // pop
-        for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) this.blend(b.x + dx, b.y + dy, pal.bubble, 0.5);
+      const sz = b.size ?? 1;
+      if (b.life >= b.max) { // pop
+        const d = Math.round(2 * sz);
+        for (const [dx, dy] of [[-d, 0], [d, 0], [0, -d], [0, d]]) this.blend(b.x + dx, b.y + dy, pal.bubble, 0.5);
         continue;
       }
-      const r = 0.4 + k * 1.8;
+      const k = Math.min(1, b.life / (b.rise ?? b.max));
+      const r = (0.4 + k * 1.8) * sz;
       if (r < 1) { this.blend(b.x, b.y, pal.bubble, 0.55); continue; }
       const n = Math.ceil(r * 6);
       for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; this.blend(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r, pal.bubble, 0.6); }
       this.blend(b.x - r * 0.4, b.y - r * 0.4, [255, 255, 255], 0.7);
+    }
+  }
+
+  /** The bubble vent: a dark crack in the sand, the sand heaped along it (lit on one side, shaded on the other). */
+  private drawVent(pal: Palette): void {
+    const v = this.vent;
+    if (!v || v.vis < 0.02) return;
+    const a = v.vis, fl = this.floor;
+    for (const [dx, dy, side] of v.rim) {
+      if (side > 0) fl.blend(v.x + dx, v.y + dy, pal.ramp[8], 0.4 * side * a);
+      else fl.darken(v.x + dx, v.y + dy, 1 + 0.26 * side * a);
+    }
+    for (const [dx, dy, deep] of v.cells) fl.darken(v.x + dx, v.y + dy, 1 - (deep === 2 ? 0.75 : 0.5) * a);
+    for (const [dx, dy] of v.pebbles) {
+      fl.darken(v.x + dx + 1, v.y + dy + 1, 1 - 0.3 * a);
+      fl.blend(v.x + dx, v.y + dy, pal.rock[1], a);
+      fl.blend(v.x + dx + 1, v.y + dy, pal.rock[2], a);
     }
   }
 

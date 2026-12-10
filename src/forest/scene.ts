@@ -67,7 +67,7 @@ export interface Frame {
 }
 
 // ---------- the things ----------
-interface Mush { x: number; y: number; R: number; kind: number; rank: number; g: number; hit: number; v: number; cl: number }
+interface Mush { x: number; y: number; R: number; kind: number; rank: number; g: number; hit: number; v: number; cl: number; p: number }   // p: its note, 0 the biggest (lowest) … 1 the smallest
 interface Cluster { x: number; y: number; r: number }
 interface Flower { x: number; y: number; n: number; L: number; rot: number; hue: number; rank: number; g: number; open: number; col: RGB; age: number; rel: number; hit: number }
 interface Fern { x: number; y: number; fronds: { a: number; L: number; bend: number }[]; rank: number; g: number; ph: number }
@@ -107,7 +107,7 @@ interface Snail {
 }
 interface Web { x: number; y: number; R: number; spokes: number; rot: number; g: number; dew: number; dewLen: number; drip: number; sx: number; sy: number; move: number }
 
-export interface Hit { kind: number; x: number; y: number }
+export interface Hit { kind: number; x: number; y: number; p?: number }
 
 export class Scene {
   W = 0;
@@ -157,6 +157,9 @@ export class Scene {
   private section: Section = 'groove';
   private light = 1;
   private lift = 0;
+  /** The puddles: how full the hollows are (0–1), and how far the wet mud still reaches (it dries after). */
+  private water = 0;
+  private mud = 0;
   private flash = 0;
   private gather = 0;   // build: bugs gather (+1); breakdown: they scatter (-1)
   private slow = 1;
@@ -192,7 +195,7 @@ export class Scene {
     const ok = (x: number, y: number, rr: number) => {
       if (x < 3 || y < 3 || x > W - 3 || y > H - 3) return false;
       for (const s of g.stones) if (Math.hypot(x - s.x, y - s.y) < s.r * 1.2 + rr) return false;
-      if (g.wetDist(x, y) < rr + 2) return false;
+      if (g.dryDist(x, y) < rr + 2) return false;   // (clear of the hollows, even full)
       for (const t of taken) if (Math.hypot(x - t.x, y - t.y) < t.r + rr) return false;
       return true;
     };
@@ -215,9 +218,11 @@ export class Scene {
       const R0 = 7 + r() * 3.5, a0 = r() * TAU;
       for (let i = 0; i < n; i++) {
         const R = i === 0 ? R0 : 3.4 + r() * 2.6, a = a0 + i * 2.1 + r() * 0.5, d = i === 0 ? 0 : R0 + R * 0.8 + 0.5;
-        this.mush.push({ x: at[0] + Math.cos(a) * d, y: at[1] + Math.sin(a) * d, R, kind, rank: (c + 0.15 + i * 0.12 + r() * 0.1) / nc, g: 0, hit: FAR, v: 0, cl: ci });
+        this.mush.push({ x: at[0] + Math.cos(a) * d, y: at[1] + Math.sin(a) * d, R, kind, rank: (c + 0.15 + i * 0.12 + r() * 0.1) / nc, g: 0, hit: FAR, v: 0, cl: ci, p: 0 });
       }
     }
+    // each cap is a note, like a xylophone's bars: the biggest the lowest, the smallest the highest
+    [...this.mush].sort((a, b) => b.R - a.R).forEach((m, i, all) => { m.p = all.length > 1 ? i / (all.length - 1) : 0.5; });
     this.mush.sort((a, b) => a.y - b.y);
     // ferns: big, few
     this.ferns = [];
@@ -286,7 +291,7 @@ export class Scene {
         let lx = raw[0], ly = raw[1], w = 0;
         for (let k = 2; k < raw.length; k += 2) {
           const d = Math.hypot(raw[k] - lx, raw[k + 1] - ly);
-          if (d >= 1) { lx = raw[k]; ly = raw[k + 1]; way.push(lx, ly); if (g.wetDist(lx, ly) < 2) w++; }
+          if (d >= 1) { lx = raw[k]; ly = raw[k + 1]; way.push(lx, ly); if (g.dryDist(lx, ly) < 2) w++; }
         }
         if (w < wet) { wet = w; pts = way; }
       }
@@ -300,7 +305,7 @@ export class Scene {
       let x = 0, y = 0;
       for (let k = 0; k < 40; k++) {
         x = ((i + 0.2 + 0.6 * r()) / 3) * W; y = (0.2 + 0.6 * r()) * H;   // each in its own third
-        if (g.wetDist(x, y) > 8 && !g.stones.some(s => Math.hypot(x - s.x, y - s.y) < s.r + 6)) break;
+        if (g.dryDist(x, y) > 8 && !g.stones.some(s => Math.hypot(x - s.x, y - s.y) < s.r + 6)) break;
       }
       this.snails.push({ x, y, a: r() * TAU, rank: [0, 0.34, 0.67][i], g: 0, tx: x, ty: y, turn: 0, sing: FAR, ph: r() * TAU, st: r() * TAU, side: i % 2 ? 1 : -1, trail: new Float32Array(SNAIL_TRAIL * 3), ti: 0, tn: 0, tl: 0 });
     }
@@ -432,12 +437,9 @@ export class Scene {
         // a drop you hear: it's handed over while still falling, and lands as
         // it's heard, in a puddle (the plip; a ring spreads) or anywhere on
         // the ground (before Start there's no sound: it just falls)
-        const pd = this.ground.puddles;
         let x = rnd(4, this.W - 4), y = rnd(4, this.H - 4);
-        if (e.idx === 1 && pd.length) {
-          const q = pd[Math.floor(Math.random() * pd.length)], an = Math.random() * TAU, rr = Math.sqrt(Math.random()) * 0.6;
-          x = q.x + Math.cos(an) * q.rx * rr; y = q.y + Math.sin(an) * q.ry * rr;
-        }
+        const at = e.idx === 1 ? this.ground.waterSpot() : null;
+        if (at) [x, y] = at;
         const lead = e.t - f.now;
         this.rainDrop(x, y, lead > 0.01 ? Math.min(lead, RAIN_FALL) : RAIN_FALL, RAIN_FALL, v('rain') * rnd(0.75, 1), true);
         break;
@@ -604,6 +606,7 @@ export class Scene {
       if (w.move < 0) { w.move = rnd(5, 12); const ang = Math.random() * TAU, d = Math.random() < 0.5 ? 0 : rnd(2, w.R * 0.6); w.sx = Math.cos(ang) * d; w.sy = Math.sin(ang) * d; }
     }
 
+    this.updateWater(f, first);
     this.updateWorms(f, first);
     this.updateAnts(f, first);
     this.updateBugs(f, first);
@@ -646,6 +649,20 @@ export class Scene {
     this.rings = this.rings.filter(r => r.age < r.life);
     for (const b of this.birds) { b.age += dt; b.x += b.vx * dt; b.y += b.vy * dt; }
     this.birds = this.birds.filter(b => b.x > -40 && b.x < this.W + 40 && b.age < 4);
+  }
+
+  /**
+   * The puddles fill as it rains: the harder it rains, the fuller they get,
+   * and the sooner. Once the rain stops (or eases) they go down slowly, and
+   * the wet mud round them dries after them.
+   */
+  private updateWater(f: Frame, first: boolean): void {
+    const rain = f.amt.rain, want = rain > 0.005 ? Math.pow(rain, 0.8) : 0;
+    if (first) this.water = this.mud = want;
+    else if (want > this.water) this.water = Math.min(want, this.water + (0.012 + 0.05 * rain) * f.dt);
+    else this.water = Math.max(want, this.water - 0.022 * f.dt);
+    this.mud = Math.max(this.water, this.mud - 0.016 * f.dt);
+    this.ground.setWater(this.water, this.mud);
   }
 
   /** A raindrop, `left` seconds from landing at (x, y) after falling for `fall`; `big`: one you hear. */
@@ -1449,13 +1466,13 @@ export class Scene {
   hit(u: number, v: number, r: number): Hit | null {
     const x = u * this.W, y = v * this.H;
     let best: Hit | null = null, bd = r;
-    const consider = (kind: number, qx: number, qy: number, reach = 0) => {
+    const consider = (kind: number, qx: number, qy: number, reach = 0, p?: number) => {
       const d = Math.hypot(qx - x, qy - y) - reach;
-      if (d < bd) { bd = d; best = { kind, x: qx, y: qy }; }
+      if (d < bd) { bd = d; best = { kind, x: qx, y: qy, p }; }
     };
     for (const b of this.bugs) if (b.fly < 0) consider(b.kind === BEETLE ? POKE.beetle : b.kind === LADY ? POKE.ladybug : POKE.cricket, b.x, b.y, 1);
     for (const a of this.ants) { const [ax, ay] = this.antAt(a); consider(POKE.ants, ax, ay); }
-    if (!best) for (const m of this.mush) if (m.g > 0.4) consider(POKE.mushroom, m.x, m.y, m.R * m.g);
+    if (!best) for (const m of this.mush) if (m.g > 0.4) consider(POKE.mushroom, m.x, m.y, m.R * m.g, m.p);
     return best;
   }
 
