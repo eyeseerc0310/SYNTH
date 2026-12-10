@@ -77,8 +77,12 @@ interface Pebble { x: number; y: number; s: number; hit: number }
 const WORM_SEGS = 26, WORM_GAP = 1.5;
 interface Worm { seg: [number, number][]; a: number; ph: number; rank: number; g: number; rip: { age: number; v: number }[] }
 interface Trail { pts: Float32Array; ang: Float32Array; n: number }
-interface Ant { tr: number; s: number; to: number; side: number; f: number; scx: number; scy: number; sc: number }
+interface Ant { tr: number; s: number; to: number; side: number; f: number; scx: number; scy: number; sc: number; run: number; rt: number; walk: number }  // run: 0 marching, ±1 rushing off along the trail (−1: back the way it came)
 const BEETLE = 0, LADY = 1, CRICKET = 2;
+/** How fast an ant rushes off when there are too many (pixels a second). */
+const ANT_RUSH = 70;
+/** Bugs leaving head this far past the edge: beyond where they're dropped (20), so none can stop, or turn back, at the edge. */
+const EXIT = 30;
 interface Bug {
   kind: number; x: number; y: number; a: number; tx: number; ty: number; wait: number;
   leaving: boolean; runner: boolean;
@@ -497,7 +501,7 @@ export class Scene {
     const left = Math.random() < 0.5, y = rnd(0.15, 0.85) * this.H;
     const b = this.newBug(LADY, left ? -6 : this.W + 6, y);
     b.runner = true;
-    b.tx = left ? this.W + 10 : -10; b.ty = y + rnd(-0.2, 0.2) * this.H;
+    b.tx = left ? this.W + EXIT : -EXIT; b.ty = y + rnd(-0.2, 0.2) * this.H;
     b.a = Math.atan2(b.ty - y, b.tx - b.x);
     this.bugs.push(b);
   }
@@ -773,27 +777,40 @@ export class Scene {
     const per = Math.round(15 * f.amt.hats * f.bugs * 1.6 * Math.sqrt(this.area));
     for (let tr = 0; tr < this.trails.length; tr++) {
       const t = this.trails[tr];
-      const mine = this.ants.filter(q => q.tr === tr);
+      const mine = this.ants.filter(q => q.tr === tr && !q.run);
       if (first && mine.length < per) {
-        for (let i = mine.length; i < per; i++) this.ants.push({ tr, s: t.n * ((i + 0.5) / per), to: 0, side: rnd(-0.7, 0.7), f: i, scx: 0, scy: 0, sc: FAR });
+        for (let i = mine.length; i < per; i++) this.ants.push({ tr, s: t.n * ((i + 0.5) / per), to: 0, side: rnd(-0.7, 0.7), f: i, scx: 0, scy: 0, sc: FAR, run: 0, rt: 0, walk: 0 });
         for (const q of this.ants) q.to = q.s;
         continue;
       }
       const surplus = mine.length - per;
       // a new ant comes in at the start, once there's room behind the last
-      if (surplus < 0 && !mine.some(q => q.s < 5)) this.ants.push({ tr, s: 0, to: 0, side: rnd(-0.7, 0.7), f: 0, scx: 0, scy: 0, sc: FAR });
+      if (surplus < 0 && !mine.some(q => q.s < 5)) this.ants.push({ tr, s: 0, to: 0, side: rnd(-0.7, 0.7), f: 0, scx: 0, scy: 0, sc: FAR, run: 0, rt: 0, walk: 0 });
+      // too many: the ones nearest an end rush off that way (turning back, if the start is nearer)
+      if (surplus > 0) {
+        const end = (q: Ant) => Math.min(q.s, t.n - 1 - q.s);
+        for (const q of [...mine].sort((a, b) => end(a) - end(b)).slice(0, surplus)) q.run = q.s < (t.n - 1) / 2 ? -1 : 1;
+      }
       for (const q of mine) {
-        if (surplus > 0) q.to += 6 * dt;                 // too many: they walk on and off by themselves
+        if (q.run) continue;
         q.s += (q.to - q.s) * (1 - Math.exp(-dt / 0.035));
         q.sc += dt;
       }
     }
-    // at the end of the trail: round again (out of sight), or gone if there are too many
-    const counts = this.trails.map((_, tr) => this.ants.filter(q => q.tr === tr).length);
+    for (const q of this.ants) {
+      if (!q.run) continue;
+      // a scurry: quick to get going, legs going all the way
+      q.rt += dt;
+      const go = ANT_RUSH * Math.min(1, q.rt / 0.25) * dt;
+      q.s += q.run * go; q.to = q.s; q.sc += dt;
+      q.walk += go;
+      while (q.walk >= 2.4) { q.walk -= 2.4; q.f++; }
+    }
+    // at an end of the trail: a marching one goes round again (out of sight); one rushing off is gone
     this.ants = this.ants.filter(q => {
       const t = this.trails[q.tr];
+      if (q.run) return q.s > 0 && q.s < t.n - 1;
       if (q.s < t.n - 1) return true;
-      if (counts[q.tr] > per) { counts[q.tr]--; return false; }
       q.s -= t.n - 1; q.to -= t.n - 1;
       return true;
     });
@@ -836,7 +853,7 @@ export class Scene {
         // the newest leave first, by the nearest edge
         const b = here[here.length - 1];
         b.leaving = true;
-        const ex = b.x < W / 2 ? -12 : W + 12, ey = b.y < H / 2 ? -12 : H + 12;
+        const ex = b.x < W / 2 ? -EXIT : W + EXIT, ey = b.y < H / 2 ? -EXIT : H + EXIT;
         if (Math.abs(ex - b.x) < Math.abs(ey - b.y)) { b.tx = ex; b.ty = b.y; } else { b.tx = b.x; b.ty = ey; }
         b.wait = 0;
       }
@@ -861,11 +878,16 @@ export class Scene {
       if (b.flip < 1.6) continue;   // on its back, legs going
       if (b.wait > 0) { b.wait -= dt * this.slow; continue; }
       const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy);
-      const speed = (b.runner ? W / 1.5 : b.kind === BEETLE ? 2.6 : b.kind === LADY ? 11 : 0) * (b.runner ? 1 : this.slow);
+      const speed = b.runner ? W / 1.5 : b.leaving ? (b.kind === BEETLE ? 14 : 28) : (b.kind === BEETLE ? 2.6 : b.kind === LADY ? 11 : 0) * this.slow;   // (leaving, they hurry)
       if (b.kind === CRICKET) {
-        // crickets don't walk: they jump (in, out, or now and then)
-        if (b.leaving && Math.random() < dt * 2.5) this.leap(b, 14, 0.3, [b.tx, b.ty]);
-        else if (!b.leaving && Math.random() < dt * 0.05 * this.slow) this.leap(b, 6, 0.25);
+        // crickets don't walk: they jump. In, hop after hop to their spot; out,
+        // in quick long hops; and once home, a little one now and then
+        if (b.leaving) { if (Math.random() < dt * 6) this.leap(b, 20, 0.3, [b.tx, b.ty]); }
+        else if (d > 8) { if (Math.random() < dt * 4) this.leap(b, Math.min(14, d), 0.3, [b.tx, b.ty]); }
+        else {
+          b.tx = b.x; b.ty = b.y;   // (home is where it is)
+          if (Math.random() < dt * 0.05 * this.slow) this.leap(b, 6, 0.25);
+        }
         continue;
       }
       if (d < 1.5) {
@@ -1250,7 +1272,7 @@ export class Scene {
     for (const a of this.ants) {
       const [x, y, ang] = this.antAt(a);
       const sc = a.sc < 2 ? a.sc : FAR;
-      const d = S.dir16(sc < 1.8 && (a.scx || a.scy) ? Math.atan2(a.scy, a.scx) : ang);
+      const d = S.dir16(sc < 1.8 && (a.scx || a.scy) ? Math.atan2(a.scy, a.scx) : a.run < 0 ? ang + Math.PI : ang);
       S.put(this.p, S.ant(d, a.f), x, y, ink);
       if (glint > 0.04) this.p.blend(x, y, f.pal.light, glint);
     }
