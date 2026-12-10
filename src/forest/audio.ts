@@ -82,7 +82,19 @@ const SECTION_LEN: Record<Section, number> = { intro: 4, groove: 16, build: 4, d
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
-interface LeadNote { s: number; len: number; deg: number; strong: boolean }
+/** One of the dragonfly's notes: its step in the two bars, how long, its place in the key, and whether it slides in. */
+interface LeadNote { s: number; len: number; deg: number; strong: boolean; glide: boolean }
+/** A half-bar rhythm (X a note, - held, . a rest) as notes from step `at`. */
+const rhythmAt = (cell: string, at: number): { s: number; len: number }[] => {
+  const out: { s: number; len: number }[] = [];
+  for (let i = 0; i < cell.length; i++) if (cell[i] === 'X') {
+    let len = 1;
+    while (cell[i + len] === '-') len++;
+    out.push({ s: at + i, len });
+  }
+  return out;
+};
+const pickOf = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 
 /** How much each 16th of a bar wants a raindrop: the beats most, then the eighths. */
 const RAIN_W = [1, 0.3, 0.62, 0.38, 0.9, 0.3, 0.62, 0.42, 1, 0.3, 0.62, 0.38, 0.9, 0.34, 0.68, 0.48];
@@ -146,6 +158,8 @@ export class BeatAudio {
   private bassFrom: number | undefined;
   private call: LeadNote[] = [];
   private answer: LeadNote[] = [];
+  private leadLast = 0;      // the dragonfly's last note, and when it ended (for its slides)
+  private leadEnd = -1;
   private arpShape = 0;
   private birdAt = -1;
   private birdNotes: number[] = [];
@@ -363,23 +377,50 @@ export class BeatAudio {
     this.patBar = 0;
   }
 
-  /** A new melody for the lead: a two-bar call (kept), and an answer that comes home. */
+  /**
+   * A new tune for the dragonfly: a two-bar call and a two-bar answer, made of
+   * the style's half-bar rhythms. The first rhythm comes back (the second time
+   * a step or two away), so it's a tune you could hum rather than a wander. The
+   * line moves mostly by steps, turns back after a leap, and each phrase ends on
+   * a held note: the call on the chord's 3rd or 5th (a question), the answer on
+   * the root (home). The answer's first bar is the call's.
+   */
   private makePhrase(): void {
-    const notes: LeadNote[] = [];
-    let s = Math.random() < 0.5 ? 0 : 2;
-    let deg = Math.floor(rnd(2, 6));
-    const lens = [2, 2, 3, 4, 4, 6, 8];
-    while (s < 28) {
-      const len = lens[Math.floor(Math.random() * lens.length)];
-      notes.push({ s, len: Math.min(len, 32 - s), deg, strong: s % 4 === 0 });
-      deg = Math.max(-1, Math.min(9, deg + Math.round(rnd(-2.4, 2.4))));
-      s += len + (Math.random() < 0.3 ? 2 : 0);   // now and then a breath
-    }
-    this.call = notes;
-    // the answer: the same rhythm; its second half goes another way and lands on the chord's root
-    this.answer = notes.map((n, i) => (i < notes.length / 2 ? { ...n } : { ...n, deg: n.deg - 2 + (i % 2) }));
-    const last = this.answer[this.answer.length - 1];
-    if (last) { last.deg = 0; last.strong = true; }
+    const cells = this.style.lead;
+    const ends = cells.filter(c => c.split('X').length === 2);   // one held note: how a phrase ends
+    const a = pickOf(cells);
+    const rhythm = [a, Math.random() < 0.6 ? a : pickOf(cells), Math.random() < 0.35 ? a : pickOf(cells), ends.length ? pickOf(ends) : 'X-------'];
+    let deg = Math.random() < 0.5 ? 2 : 4, leap = 0;
+    const step = () => {
+      let i = leap >= 3 ? -1 : leap <= -3 ? 1 : pickOf([0, 1, -1, 1, -1, 1, -1, 2, -2, 2, -2, 3, -3, 4]);
+      if ((deg > 5 && i > 0) || (deg < 1 && i < 0)) i = -i;      // stay in the middle of its range
+      deg = Math.max(-2, Math.min(8, deg + i));
+      leap = i;
+    };
+    const half = (h: number, cell: string, first: LeadNote[] | null, last: boolean, home: number): LeadNote[] => {
+      const shift = pickOf([-2, -1, 1, 2]);
+      const ns = rhythmAt(cell, h * 8);
+      return ns.map((n, i) => {
+        if (first?.[i]) deg = Math.max(-2, Math.min(8, first[i].deg + shift));   // the same rhythm again: the same shape, moved
+        else if (h + i > 0) step();
+        if (last && i === ns.length - 1) deg = [home, home + 7, home - 7].filter(x => x >= -2 && x <= 8).reduce((b, x) => (Math.abs(x - deg) < Math.abs(b - deg) ? x : b));
+        return { ...n, deg, strong: n.s % 4 === 0 || n.len >= 4, glide: false };
+      });
+    };
+    const h0 = half(0, rhythm[0], null, false, 0);
+    const h1 = half(1, rhythm[1], rhythm[1] === rhythm[0] ? h0 : null, false, 0);
+    const at = { deg, leap };
+    // it darts: now and then a note slides in from the one before (a step or two, straight after it)
+    const glides = (ph: LeadNote[], from: number) => ph.forEach((n, i) => {
+      const p = ph[i - 1];
+      if (i >= from) n.glide = !!p && p.s + p.len === n.s && Math.abs(n.deg - p.deg) >= 1 && Math.abs(n.deg - p.deg) <= 2 && Math.random() < 0.4;
+    });
+    this.call = [...h0, ...h1, ...half(2, rhythm[2], null, false, 0), ...half(3, rhythm[3], null, true, Math.random() < 0.5 ? 2 : 4)];
+    glides(this.call, 0);
+    deg = at.deg; leap = at.leap;
+    const first = h0.length + h1.length;
+    this.answer = [...this.call.slice(0, first).map(n => ({ ...n })), ...half(2, rhythm[2], null, false, 0), ...half(3, rhythm[3], null, true, 0)];
+    glides(this.answer, first);
   }
 
   private newBar(t: number): void {
@@ -614,7 +655,7 @@ export class BeatAudio {
     if (leadBusy && leadBars) {
       const phrase = cyc >= 4 ? this.answer : this.call;
       const at = (cyc % 2) * 16 + sib;
-      for (const n of phrase) if (n.s === at) this.leadNote(n, t);
+      phrase.forEach((n, i) => { if (n.s === at) this.leadNote(phrase, i, t); });
     }
     if (arpBusy) {
       const thin = leadBusy && leadBars;              // the lead is singing: the arp stays out of its way
@@ -676,16 +717,30 @@ export class BeatAudio {
     }
   }
 
-  /** One of the lead's notes: on the beat it's a chord tone, between them any note of the key. */
-  private leadNote(n: LeadNote, t: number): void {
-    const base = tonicFrom(this.key, 67);
-    let note = degreeNote(this.key, n.deg, base);
-    if (n.strong) {
-      const tones = chordTones(this.chord, 62, 90);
-      note = tones.reduce((best, x) => (Math.abs(x - note) < Math.abs(best - note) ? x : best), tones[0] ?? note);
+  /** Where one of the dragonfly's notes falls: a strong one (on a beat, or held) on the chord's own notes (a long one on its triad), the others on the key. */
+  private leadPitch(n: LeadNote, chord: Chord): number {
+    const note = degreeNote(this.key, n.deg, tonicFrom(this.key, 67));
+    if (!n.strong) return note;
+    const pcs = chord.tones.slice(0, n.len >= 6 ? 3 : 4);
+    let best = note, bd = 99;
+    for (let x = 62; x <= 90; x++) if (pcs.includes(x % 12) && Math.abs(x - note) < bd) { bd = Math.abs(x - note); best = x; }
+    return best;
+  }
+
+  /** One of the dragonfly's notes. A quick one just before a strong one leans into it from a step away (from the side it came from). */
+  private leadNote(ph: LeadNote[], i: number, t: number): void {
+    const n = ph[i], next = ph[i + 1];
+    let note = this.leadPitch(n, this.chord);
+    if (!n.strong && next && next.s - (n.s + n.len) <= 1) {
+      const to = this.leadPitch(next, Math.floor(next.s / 16) === Math.floor(n.s / 16) ? this.chord : this.nextChord);
+      const sc = scaleNotes(this.key, to - 5, to + 5), j = sc.indexOf(to);
+      if (j > 0 && j < sc.length - 1 && Math.abs(note - to) !== 1 && Math.abs(note - to) !== 2) note = this.leadLast > to ? sc[j + 1] : sc[j - 1];
     }
     const dur = n.len * this.stepDur * 0.92;
-    V.lead(this.ctx!, this.inp.lead, t, dur, note, n.strong ? 0.9 : 0.75, this.p.lead, this.p.tone, this.bank);
+    const from = n.glide && this.leadEnd > t - 0.04 && note !== this.leadLast && Math.abs(note - this.leadLast) <= 5 ? this.leadLast : null;
+    const v = n.s % 16 === 0 ? 1 : n.strong ? 0.9 : 0.74;
+    V.lead(this.ctx!, this.inp.lead, t, dur, note, v, this.p.lead, this.p.tone, this.bank, from);
+    this.leadLast = note; this.leadEnd = t + dur;
     this.emit('lead', t, this.amt.lead, note, (note - 60) / 30, dur);
   }
 

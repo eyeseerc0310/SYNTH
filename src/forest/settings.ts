@@ -33,17 +33,17 @@ const DEFAULT_MIX: Mix = { kick: 80, snare: 70, hats: 70, perc: 65, bass: 80, ch
 const defaults = (): Settings => ({
   intensity: 58, volume: 75, mix: { ...DEFAULT_MIX }, muted: [], solo: null,
   style: 'lofi', bpm: STYLES.lofi.bpm, swing: STYLES.lofi.swing, kit: STYLES.lofi.kit, bassSound: STYLES.lofi.bass, busy: 45, auto: true,
-  key: 0, mood: 1, lead: 'flute', arp: 'pluck', reverb: 45, delay: 30, tone: 40,
+  key: 0, mood: 1, lead: 'dragonfly', arp: 'pluck', reverb: 45, delay: 30, tone: 40,
   palette: 1, bugs: 60, motion: 0, sleep: 0,
   sheet: 'peek', sideOpen: window.innerWidth >= 1100, pinned: true,
-  scene: '', sceneSig: '', version: 1,
+  scene: '', sceneSig: '', version: 2,
 });
 export const STYLE_IDS = Object.keys(STYLES) as StyleId[];
 // (kit, bass, lead, arp, chords, swing, busyness and tone aren't in the panel:
 // the style and the presets set them)
 const KITS: Kit[] = ['soft', 'punchy', 'dusty', 'electronic'];
 const BASSES: BassSound[] = ['sub', 'pluck', 'acid'];
-const LEADS: LeadSound[] = ['flute', 'square', 'bell'];
+const LEADS: LeadSound[] = ['dragonfly', 'flute', 'square', 'bell'];
 const ARPS: ArpSound[] = ['pluck', 'bell', 'glass'];
 export const SLEEPS = [0, 15, 30, 60, 90];
 
@@ -65,7 +65,7 @@ export function load(): Settings {
     s.bassSound = one(saved.bassSound, BASSES, STYLES[s.style].bass);
     s.key = num(saved.key, 0, KEYS.length - 1);
     s.mood = num(saved.mood, 1, MOODS.length - 1);
-    s.lead = one(saved.lead, LEADS, 'flute');
+    s.lead = saved.version >= 2 ? one(saved.lead, LEADS, 'dragonfly') : 'dragonfly';   // (before version 2, every lead becomes the dragonfly's own sound)
     s.arp = one(saved.arp, ARPS, 'pluck');
     s.palette = num(saved.palette, DEFAULTS.palette, LIVE);
     if (s.palette === 0) s.palette = 1;   // (Morning is no longer offered: Day)
@@ -85,7 +85,7 @@ export interface Preset {
 }
 export const M = (kick: number, snare: number, hats: number, perc: number, bass: number, chords: number, lead: number, arp: number, texture: number, rain = 0, snails = 0): Mix => ({ kick, snare, hats, perc, bass, chords, lead, arp, texture, rain, snails });
 /** What a first visit opens on. */
-export const GLADE: Preset = { title: 'Deep House Glade', style: 'house', intensity: 74, palette: 1, key: 1, mood: 0, lead: 'bell', arp: 'pluck', reverb: 40, delay: 35, tone: 58, busy: 55, mix: M(90, 75, 80, 70, 85, 80, 45, 60, 50) };
+export const GLADE: Preset = { title: 'Deep House Glade', style: 'house', intensity: 74, palette: 1, key: 1, mood: 0, lead: 'dragonfly', arp: 'pluck', reverb: 40, delay: 35, tone: 58, busy: 55, mix: M(90, 75, 80, 70, 85, 80, 45, 60, 50) };
 /** A preset into the settings (it's the whole scene: everything in it is heard). */
 export function setPreset(s: Settings, v: Preset): void {
   const st = STYLES[v.style];
