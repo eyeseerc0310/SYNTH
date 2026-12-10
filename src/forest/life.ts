@@ -6,8 +6,9 @@
 //
 //   Sprout 0–19   the forest's sounds and soft chords; moss, leaves, stones
 //   Grow   20–49  kick and bass: mushrooms push up, worms in the soil
-//   Bloom  50–79  hats and perc, then the snare: ants, crickets, beetles
-//   Swarm  80+    the arp, then the lead: fireflies, butterflies, pollen
+//   Bloom  50–79  hats and perc, the lead, then the snare: ants, crickets,
+//                 the dragonfly, beetles
+//   Swarm  80+    the arp: fireflies, pollen
 //
 // Rain and Snails aren't staged: they're there as soon as their slider is up.
 
@@ -35,7 +36,7 @@ export const COMES_IN: Record<Layer, [number, number]> = {
   texture: [0, 0.08], chords: [0.03, 0.17],
   kick: [0.19, 0.3], bass: [0.24, 0.38],
   hats: [0.48, 0.58], perc: [0.53, 0.64], snare: [0.6, 0.72],
-  arp: [0.78, 0.86], lead: [0.84, 0.94],
+  lead: [0.48, 0.6], arp: [0.78, 0.86],
   rain: [0, 0.02], snails: [0, 0.02],
 };
 
