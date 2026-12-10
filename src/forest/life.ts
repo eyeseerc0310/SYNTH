@@ -19,7 +19,7 @@ export type Mix = Record<Layer, number>;
 /** Each layer named for what you see of it (what it plays is for you to find out). */
 export const LAYER_NAMES: Record<Layer, string> = {
   kick: 'Shrooms', snare: 'Beetles', hats: 'Ants', perc: 'Crickets', bass: 'Worms',
-  chords: 'Flowers', lead: 'Dragonfly', arp: 'Firefly', texture: 'Breeze', rain: 'Rain', snails: 'Snails',
+  chords: 'Flowers', lead: 'Darner', arp: 'Firefly', texture: 'Breeze', rain: 'Rain', snails: 'Snails',
 };
 
 /** The sliders' order in the panel: the weather, then what grows, then the animals (on the ground, then flying). */

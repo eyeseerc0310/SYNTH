@@ -290,6 +290,17 @@ export class Scene implements Surface {
       }
       n++;
     }
+    // and two big ones: toward the top left, and low down right of the middle
+    // (moved a little if another rock is in the way)
+    const r3 = rng(15);
+    for (const [u0, v0, rr] of [[0.13, 0.22, 0.058], [0.64, 0.8, 0.066]]) {
+      for (let tries = 0; tries < 60; tries++) {
+        const u = u0 + (r3() - 0.5) * 0.06 * Math.min(1, tries / 5), v = v0 + (r3() - 0.5) * 0.08 * Math.min(1, tries / 5);
+        if (tries < 59 && !this.rocks.every(k => Math.hypot(k.u - u, (k.v - v) * 0.6) > (k.r + rr) * 1.25)) continue;
+        this.rocks.push({ u, v, r: rr });
+        break;
+      }
+    }
     this.life.layout(this.rocks);
     this.octo.layout(this.rocks);
     this.layoutVent();
@@ -537,6 +548,15 @@ export class Scene implements Surface {
     for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
     this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
     this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY, this.life.turtles);
+    // a pufferfish puffs up at the octopus coming too close (out on the sand, or swimming by), and it goes back to hide
+    const os = this.octo.state;
+    if (os.vis > 0.5 && (os.swim || os.out > 0.3)) {
+      for (const p of this.life.puffers) {
+        if (p.out || p.calm > 0 || p.hold > 0 || Math.hypot(p.x - os.x, p.y - os.y) > 14 + 3 * p.puff) continue;
+        this.life.startle(p);
+        this.octo.shy(p.x, p.y);
+      }
+    }
     // the plankton your finger lit: carried along a moment, then drifting with the current
     for (const p of this.glims) {
       p.life += dt;
