@@ -277,6 +277,27 @@ export class Octopus {
     this.go(ways[best], true);
   }
 
+  /**
+   * A pufferfish blew itself up at it, at (x, y): out at home, it darts in
+   * under its rock and stays in a while; swimming, it makes for the nearest
+   * rock that isn't back past the pufferfish, to hide there.
+   */
+  shy(x: number, y: number): void {
+    if (this.vis < 0.5) return;
+    if (!this.swim) { this.hide = Math.max(this.hide, 4); return; }
+    const near = Math.hypot(x - this.hx, y - this.hy);
+    let best = -1, bd = Infinity;
+    this.homes.forEach((r, i) => {
+      const q = this.rockAt(r);
+      const d = Math.hypot(q.x - this.hx, q.y - this.hy) + (Math.hypot(q.x - x, q.y - y) < near + q.r ? 1e4 : 0); // (not past it)
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best < 0) return;
+    const back = this.a;
+    this.den = this.homes[best];
+    this.go(this.plan(this.den, this.hx, this.hy, back + Math.PI), true);
+  }
+
   /** Its way to a rock (x, y, distance along, at points along it): from (sx, sy) heading `dir`, in from the open water. */
   private plan(to: Rock, sx: number, sy: number, dir: number): Float32Array {
     const [ex, ey, eFace] = this.homeAt(ARRIVE, to);

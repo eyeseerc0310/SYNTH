@@ -63,6 +63,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const scene = new Scene();
   const audio = new OceanAudio(params());
   scene.octo.onInk = () => audio.inkNow(); // a turtle came too close: the ink's sound
+  scene.life.onPuff = x => audio.puffNow(x / scene.W); // a pufferfish puffed up at a turtle or the octopus: its bwoop
   audio.set(params());
   const body = document.body;
   /** Something changed: the sound glides to it, and it's remembered. */

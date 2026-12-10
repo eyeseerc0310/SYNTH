@@ -206,11 +206,28 @@ export class Scene {
       }
       return null;
     };
-    // mushrooms in clusters; a cluster pushes up together, the next one after it
+    // mushrooms in clusters, spread over the whole floor: each one goes where
+    // it's furthest from the others and the edges (the best of a few tries;
+    // clear of the stones and the corners' buttons), anywhere, puddles or not:
+    // the floor is raised under it, so the water goes round it. A cluster
+    // pushes up together, the next one after it.
     this.mush = []; this.clusters = [];
     const nc = Math.max(2, Math.round(5.5 * A));
+    const spread = (rr: number): [number, number] | null => {
+      let best: [number, number] | null = null, bd = -Infinity;
+      for (let i = 0; i < 60; i++) {
+        const x = rr + r() * (W - 2 * rr), y = rr + r() * (H - 2 * rr);
+        if ((y < 20 && (x < 40 || x > W - 24)) || g.stones.some(s => Math.hypot(x - s.x, y - s.y) < s.r * 1.2 + rr)) continue;
+        let d = Math.min(x, W - x, y, H - y) * 2;
+        for (const c of this.clusters) d = Math.min(d, Math.hypot(x - c.x, y - c.y));
+        for (const t of taken) d = Math.min(d, Math.hypot(x - t.x, y - t.y) - t.r);
+        if (d > bd) { bd = d; best = [x, y]; }
+      }
+      if (best) taken.push({ x: best[0], y: best[1], r: rr });
+      return best;
+    };
     for (let c = 0; c < nc; c++) {
-      const at = place(14);
+      const at = spread(14);
       if (!at) continue;
       const kind = c % 3, n = 2 + Math.floor(r() * 4), ci = this.clusters.length;
       this.clusters.push({ x: at[0], y: at[1], r: 9 });
@@ -221,6 +238,7 @@ export class Scene {
         this.mush.push({ x: at[0] + Math.cos(a) * d, y: at[1] + Math.sin(a) * d, R, kind, rank: (c + 0.15 + i * 0.12 + r() * 0.1) / nc, g: 0, hit: FAR, v: 0, cl: ci, p: 0 });
       }
     }
+    g.keepDry(this.clusters.map(c => ({ x: c.x, y: c.y, r: 17 })));
     // each cap is a note, like a xylophone's bars: the biggest the lowest, the smallest the highest
     [...this.mush].sort((a, b) => b.R - a.R).forEach((m, i, all) => { m.p = all.length > 1 ? i / (all.length - 1) : 0.5; });
     this.mush.sort((a, b) => a.y - b.y);

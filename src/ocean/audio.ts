@@ -671,6 +671,13 @@ export class OceanAudio {
     V.ink(this.ctx!, this.bus.octopus, t, hz(root), 0.9, rnd(-0.3, 0.3), this.buf.brown);
   }
 
+  /** A pufferfish blew itself up by itself (a turtle or the octopus came too close), at u across: its "bwoop". */
+  puffNow(u: number): void {
+    if (!this.running || this.amt.fish < 0.05) return;
+    const note = pick(chordNotes(this.chordNow, 60, 70));
+    V.bwoop(this.ctx!, this.bus.fish, this.ctx!.currentTime + 0.02, hz(note), 0.85, Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4)));
+  }
+
   // ---------- for the picture ----------
 
   /**

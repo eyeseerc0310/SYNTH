@@ -73,14 +73,15 @@ export interface Turtle {
   food?: { x: number; y: number; gap: number; held: boolean }; bite?: number; meal?: number; chew?: number; rest?: number;
 }
 /**
- * A pufferfish (the Fish layer: one past 70, a second past 90). It potters
+ * A pufferfish (the Fish layer: two past 70, a third past 90). It potters
  * about on its own, slowly, fins whirring, toward one spot and then another.
- * Touch it and it blows itself up into a spiky ball (`puff` 0 → 1), floats
- * a moment, then slowly lets the water out and swims on. `hold`: how long
- * it stays blown up; `goal`: where it's pottering to; `next`: when it picks
- * another.
+ * Touch it, or let a turtle or the octopus come too close, and it blows
+ * itself up into a spiky ball (`puff` 0 → 1), floats a moment, then slowly
+ * lets the water out and swims on. `hold`: how long it stays blown up;
+ * `calm`: till it can be startled again; `gx`, `gy`: where it's pottering
+ * to; `next`: when it picks another.
  */
-interface Puffer { x: number; y: number; a: number; ph: number; out: boolean; puff: number; hold: number; gx: number; gy: number; next: number }
+export interface Puffer { x: number; y: number; a: number; ph: number; out: boolean; puff: number; hold: number; calm: number; gx: number; gy: number; next: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 /** A shell of the Shells layer, out on the open sand: it glints when it rings. */
@@ -107,6 +108,8 @@ export class Life {
   details: Detail[] = [];
   shells: Shell[] = [];
   clam: Clam | null = null;
+  /** A pufferfish blew itself up by itself (at a turtle or the octopus): for its sound. */
+  onPuff?: (x: number, y: number) => void;
   /** The wind's run along the shells: when its last note was, on which shell, which way it's going. */
   private run: { t: number; at: Shell | null; dir: number } = { t: -9, at: null, dir: 1 };
   private r: () => number;
@@ -294,7 +297,7 @@ export class Life {
   hits(offer: (kind: number, who: number, x: number, y: number, size: number) => void): void {
     this.coral.forEach((c, i) => { if (c.g > 0.4) offer(POKE.coral, i, c.x, c.y, 4); });
     this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 7); });
-    this.puffers.forEach((p, i) => { if (!p.out) offer(POKE.puffer, i, p.x, p.y, 4 + 2 * p.puff); });
+    this.puffers.forEach((p, i) => { if (!p.out) offer(POKE.puffer, i, p.x, p.y, 5 + 3 * p.puff); });
     this.crabs.forEach((c, i) => { if (c.on && c.vis > 0.5) offer(POKE.crab, i, c.x, c.y, 3); });
     this.details.forEach((d, i) => { if (d.vis > 0.5) offer(POKE.star, i, d.x, d.y, 2); });
     this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
@@ -311,7 +314,7 @@ export class Life {
   poke(kind: number, who: number, x: number, y: number): void {
     if (kind === POKE.puffer) {
       const p = this.puffers[who];
-      if (p) p.hold = 2.2 + this.r() * 0.8;
+      if (p) { p.hold = 2.2 + this.r() * 0.8; p.calm = 5; }
     } else if (kind === POKE.crab) {
       const c = this.crabs[who];
       if (!c) return;
@@ -449,13 +452,14 @@ export class Life {
     }
     this.turtles = this.turtles.filter(t => !Number.isNaN(t.x));
 
-    // pufferfish: one past 70 on the Fish layer, a second past 90
-    const puffers = (f.amt.fish > 0.7 ? 1 : 0) + (f.amt.fish > 0.9 ? 1 : 0);
+    // pufferfish: two past 70 on the Fish layer, a third past 90
+    const puffers = (f.amt.fish > 0.7 ? 2 : 0) + (f.amt.fish > 0.9 ? 1 : 0);
     const pStay = this.puffers.filter(p => !p.out);
     if (pStay.length < puffers) this.puffers.push(this.newPuffer(W, H, f.t));
     else for (const p of pStay.slice(puffers)) p.out = true;
     for (const p of this.puffers) {
       // blown up: it swells fast (with its "bwoop"), holds a moment, then lets the water out slowly
+      p.calm = Math.max(0, p.calm - dt);
       if (p.hold > 0) { p.puff = Math.min(1, p.puff + dt / 0.38); if (p.puff >= 1) p.hold -= dt; }
       else p.puff = Math.max(0, p.puff - dt * 0.22);
       p.ph += dt * (9 + 5 * p.puff); // the fins whir (faster, keeping its place, when it's a ball)
@@ -478,10 +482,19 @@ export class Life {
       }
     }
     this.puffers = this.puffers.filter(p => !Number.isNaN(p.x));
-    // two pufferfish keep a little apart
+    // the pufferfish keep a little apart
     for (let i = 0; i < this.puffers.length; i++) for (let j = i + 1; j < this.puffers.length; j++) {
       const p = this.puffers[i], q = this.puffers[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
-      if (d < 16) { const push = (16 - d) * 0.5 * Math.min(1, dt * 2); p.x -= dx / d * push; p.y -= dy / d * push; q.x += dx / d * push; q.y += dy / d * push; }
+      if (d < 22) { const push = (22 - d) * 0.5 * Math.min(1, dt * 2); p.x -= dx / d * push; p.y -= dy / d * push; q.x += dx / d * push; q.y += dy / d * push; }
+    }
+    // … and puff up at a turtle that comes too close (it turns away and paddles off)
+    for (const p of this.puffers) {
+      if (p.out || p.calm > 0 || p.hold > 0) continue;
+      this.turtles.forEach((t, i) => {
+        if (t.out || p.calm > 0 || turtleGap(t, p.x, p.y) > 15 + 3 * p.puff) return;
+        this.startle(p);
+        this.poke(POKE.turtle, i, p.x, p.y);
+      });
     }
 
     // crabs: scuttle sideways by their rocks, pause, scuttle again
@@ -531,10 +544,17 @@ export class Life {
     return { x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ph: r() * TAU, flash: 0, out: false, col: r() < 0.7 ? 0 : 1 };
   }
 
+  /** Something came too close to a pufferfish: it blows itself up (with its sound), and won't again for a few seconds. */
+  startle(p: Puffer): void {
+    p.hold = 2.2 + this.r() * 0.8;
+    p.calm = 6;
+    this.onPuff?.(p.x, p.y);
+  }
+
   private newPuffer(W: number, H: number, t: number): Puffer {
     const r = this.r;
     const left = r() < 0.5, y = H * (0.25 + r() * 0.5);
-    return { x: left ? -10 : W + 10, y, a: left ? 0 : Math.PI, ph: r() * TAU, out: false, puff: 0, hold: 0, gx: W * (0.25 + r() * 0.5), gy: H * (0.25 + r() * 0.5), next: t + 6 + r() * 8 };
+    return { x: left ? -12 : W + 12, y, a: left ? 0 : Math.PI, ph: r() * TAU, out: false, puff: 0, hold: 0, calm: 0, gx: W * (0.25 + r() * 0.5), gy: H * (0.25 + r() * 0.5), next: t + 6 + r() * 8 };
   }
 
   private newTurtle(W: number, H: number): Turtle {
@@ -783,7 +803,7 @@ export class Life {
     }
     // a pufferfish's round shadow, near it (it swims low)
     for (const p of this.puffers) {
-      const R = 3 + 2.6 * p.puff, cx = p.x + 2, cy = p.y + 3;
+      const R = 4.2 + 4 * p.puff, cx = p.x + 2, cy = p.y + 3;
       for (let dy = -Math.ceil(R); dy <= R; dy++) for (let dx = -Math.ceil(R); dx <= R; dx++) if (dx * dx + dy * dy <= R * R) s.darken(cx + dx, cy + dy, 0.84);
     }
     // a turtle swims well above the sand: its shadow falls further off, and
@@ -841,51 +861,64 @@ export class Life {
   }
 
   /**
-   * A pufferfish from above: a stout body, blunt in front, with big eyes on
-   * top, dark spots down its back, little fins whirring at its sides and a
-   * small fan of a tail. Blown up, it's a round ball, the spots spread out,
-   * with spines standing out all round. Lit from the top left, a dark
-   * outline all round.
+   * A pufferfish from above: a chubby body, widest behind its head, with big
+   * bulging eyes standing out at its sides, its pale belly showing round its
+   * edge, dark spots over its back, tiny spines, a small beak, little fins
+   * whirring behind its eyes and a fan of a tail. Blown up, it's a round
+   * ball: the spots spread out and the spines stand out all round. Lit from
+   * the top left, a dark outline all round.
    */
   private drawPuffer(s: Surface, p: Puffer, pal: Palette): void {
     const ca = Math.cos(p.a), sa = Math.sin(p.a), k = p.puff;
     const [body, dark] = pal.puffer;
-    const lit = shade(body, 0.25), dim = shade(body, -0.2), fin = shade(body, 0.12), eye = shade(dark, -0.5), spot = mixRGB(body, dark, 0.6);
-    const L = 4.2 + 1.3 * k, B = 2.7 + 2.8 * k;  // half its length and its width (a ball when blown up)
-    const R = 11, N = R * 2 + 1;
+    const lit = shade(body, 0.22), dim = shade(body, -0.22), belly = mixRGB(body, [255, 250, 232], 0.6 - 0.25 * pal.bio);
+    const spot = mixRGB(body, dark, 0.75), fin = mixRGB(body, belly, 0.4), finD = shade(body, -0.1), eyeW = mixRGB(belly, [255, 255, 250], 0.6), eyeP = shade(dark, -0.6), eyeR = shade(dark, -0.2);
+    const L = 6 + 2.6 * k, B = 4.4 + 4.2 * k;  // half its length and its width (a ball when blown up)
+    const ER = 1.9;                            // its eyes' radius (a dark ring round a white with a big pupil)
+    const eu = L * (0.36 - 0.06 * k), ev = B * 0.8; // where they are
+    const R = 15, N = R * 2 + 1;
     const x0 = Math.floor(p.x) - R, y0 = Math.floor(p.y) - R;
     const grid: (RGB | null)[] = new Array(N * N).fill(null);
-    const whir = Math.sin(p.ph);
+    const whir = Math.sin(p.ph), sway = (1 - k) * Math.sin(p.ph * 0.5) * 0.5;
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const dx = x0 + i + 0.5 - p.x, dy = y0 + j + 0.5 - p.y;
         const u = dx * ca + dy * sa, v = -dx * sa + dy * ca; // u: along it (head at +), v: across
         let c: RGB | null = null;
-        // the body: blunter in front, a little narrower behind
-        const bu = u / L, bv = v / (B * (u < 0 ? 1 - 0.18 * (1 - k) * Math.min(1, -bu) : 1));
-        const q = bu * bu + bv * bv;
-        if (q <= 1) {
-          const hl = -(dx * 0.6 + dy * 0.8) / (B + 1);
-          c = hl > 0.45 ? lit : hl < -0.5 ? dim : body;
-          // spots on its back (they spread as it swells)
-          const su = Math.round(u / (1 + 0.45 * k)), sv = Math.round(v / (1 + 0.45 * k));
-          if (Math.abs(sv) <= 1 && u < L * 0.55 && ((su * 3 + sv * 5 + 21) % 4 === 0)) c = spot;
-          // the eyes, on top toward the front
-          if (Math.abs(u - L * 0.5) < 0.9 && Math.abs(Math.abs(v) - B * 0.62) < 0.8) c = eye;
+        // the body: rounded in front, tapering behind (round all over when blown up)
+        const taper = u < 0 ? 1 - (1 - k) * 0.42 * Math.min(1, -u / L) ** 1.4 : 1;
+        const q = (u / L) ** 2 + (v / (B * taper)) ** 2;
+        // the eyes: big and bulging, out at its sides, looking forward
+        const ed = Math.hypot(u - eu, Math.abs(v) - ev);
+        if (ed <= ER) c = ed > ER - 0.55 ? eyeR : ed <= 0.85 && u - eu > -0.3 ? eyeP : eyeW;
+        else if (q <= 1) {
+          if (q > 0.72 - 0.12 * k) c = belly;  // its pale belly, showing round its edge
+          else {
+            const hl = -(dx * 0.6 + dy * 0.8) / (B + 1);
+            c = hl > 0.45 ? lit : hl < -0.45 ? dim : body;
+            // spots on its back (they spread as it swells)
+            const su = (u + 20) / (1.9 + 1.1 * k), sv = (v + 20) / (1.9 + 1.1 * k);
+            const fu = su - Math.round(su), fv = sv - Math.round(sv) - (Math.round(su) % 2 ? 0.5 : 0);
+            if (fu * fu + (fv - Math.round(fv)) ** 2 < 0.07 && u < L * 0.55) c = spot;
+          }
+          // its beak: a small pale snout at the front
+          if (u > L - 1.2 && Math.abs(v) < 1.1) c = Math.abs(v) < 0.4 && u > L - 0.6 ? dark : belly;
         } else {
-          // the tail: a small fan behind
-          const tu = u + L + 0.6, tv = v + (1 - k) * 0.5 * whir * 0.6;
-          if (tu < 0 && tu > -2.6 && Math.abs(tv) <= 0.6 - tu * 0.45) c = fin;
+          const rr = Math.hypot(u / L, v / (B * taper));
+          // the tail: a fan behind, swinging a little
+          const tu = u + L * 0.92, tv = v - sway * (-tu);
+          if (tu < 0 && tu > -3.4 + k && Math.abs(tv) <= 0.7 - tu * 0.55) c = Math.abs(tv) < 0.5 && tu < -1.5 ? finD : fin;
           // the side fins, whirring, just behind the eyes
           else for (const side of [-1, 1]) {
-            const fu = u - L * 0.15, fv = v - side * (B + 0.5);
-            if (fu > -1.6 + 0.8 * whir * side && fu < 0.6 && Math.abs(fv) < 1.1) { c = fin; break; }
+            const fu = u - (eu - 2.4), fv = v - side * (B * taper + 0.6);
+            if (fu > -1.4 + 0.9 * whir * side && fu < 0.7 && Math.abs(fv) < 1.3) { c = fin; break; }
           }
-          // spines, standing out as it swells
-          if (!c && k > 0.35) {
-            const ang = Math.atan2(v, u), rr = Math.hypot(u, v);
-            const near = Math.abs(((ang / TAU) * 16 % 1 + 1) % 1 - 0.5) > 0.36; // on one of 16 spokes
-            if (near && rr > Math.max(L, B) && rr < Math.max(L, B) + 1.2 + 0.8 * k) c = rr > Math.max(L, B) + 0.9 ? dim : body;
+          // spines: tiny prickles at rest, standing right out when it's blown up
+          if (!c) {
+            const ang = Math.atan2(v / (B * taper), u / L), sp = ((ang / TAU) * 22 % 1 + 1) % 1;
+            const on = Math.abs(sp - 0.5) > 0.38;
+            const reach = 0.35 + 0.33 * k * k;   // how far they stand out (in its size)
+            if (on && rr < 1 + reach && (k > 0.25 || u < L * 0.2)) c = rr > 1 + reach * 0.55 ? belly : dim;
           }
         }
         grid[j * N + i] = c;
@@ -896,7 +929,7 @@ export class Life {
         const c = grid[j * N + i];
         if (c) { s.blend(x0 + i, y0 + j, c, 1); continue; }
         const near = (i > 0 && grid[j * N + i - 1]) || (i < N - 1 && grid[j * N + i + 1]) || (j > 0 && grid[(j - 1) * N + i]) || (j < N - 1 && grid[(j + 1) * N + i]);
-        if (near) s.darken(x0 + i, y0 + j, 0.6);
+        if (near) s.darken(x0 + i, y0 + j, 0.55);
       }
     }
     if (pal.bio > 0.3) s.add(p.x, p.y, pal.glow, 0.15 * pal.bio);
@@ -993,6 +1026,14 @@ export class Life {
       }
     }
   }
+}
+
+/** How near (px) a turtle's body (from its tail to the tip of its beak) is to (x, y). */
+function turtleGap(t: Turtle, x: number, y: number): number {
+  const ca = Math.cos(t.a), sa = Math.sin(t.a);
+  const ax = t.x - ca * 9, ay = t.y - sa * 9, bx = t.x + ca * 12, by = t.y + sa * 12;
+  const k = clamp01(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / 441);
+  return Math.hypot(x - ax - (bx - ax) * k, y - ay - (by - ay) * k);
 }
 
 const STAR_UP = [[0, -2], [-2, 0], [2, 0], [-1, 2], [1, 2]] as const, STAR_DOWN = [[0, 2], [-2, 0], [2, 0], [-1, -2], [1, -2]] as const;

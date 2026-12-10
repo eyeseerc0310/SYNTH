@@ -125,6 +125,8 @@ export class Ground {
   private low = new Float32Array(0);    // how low the floor is (0–1): where the water gathers
   private glint = new Uint8Array(0);    // the sun's streak on the water there (0–255)
   private dark = new Uint8Array(0);     // the canopy's reflection there (1)
+  /** On a stone: its shade (0 its dark edge, 1–3 shaded … lit, 4 a glint: the stone colours), +16 where moss grows on it. */
+  private stoneT = new Uint8Array(0);
   private dryD: Uint16Array = new Uint16Array(0);    // how far each pixel is from where the water can ever reach (in thirds of a pixel)
   private wetD: Uint16Array = new Uint16Array(0);    // … and from the water now (worked out when it's asked for, for the line `wetT`)
   private wetT = NaN;
@@ -139,6 +141,7 @@ export class Ground {
     this.mat = new Uint8Array(n);
     this.shade = new Uint8Array(n);
     this.mossAt = new Uint8Array(n);
+    this.stoneT = new Uint8Array(n);
     const r = rng(seed);
     // soil and where moss will grow (low, soft patches first)
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -289,7 +292,7 @@ export class Ground {
       const f = 0.3 + r() * 0.4, b = a + (r() < 0.5 ? 0.6 : -0.6);
       for (let i = 0; i < L * 0.4; i++) set(x0 + Math.cos(a) * L * f + Math.cos(b) * i, y0 + Math.sin(a) * L * f + Math.sin(b) * i, Mat.Twig, 0.5);
     }
-    // a few big stones, lit from the top left
+    // a few big stones, lit from the top left (see stone)
     this.stones = [];
     // (big ones, and smaller ones lying beside them)
     const ns = Math.max(3, Math.round((W * H) / 9000) + Math.round(r() * 2));
@@ -300,14 +303,82 @@ export class Ground {
       const y0 = near ? near.y + (r() < 0.5 ? -1 : 1) * (near.r + rr * 0.8) : H * (0.1 + 0.8 * r());
       if (x0 < 3 || y0 < 3 || x0 > W - 3 || y0 > H - 3) continue;
       if (this.dryDist(x0, y0) < rr * 1.2 + 2 || this.stones.some(o => Math.hypot(o.x - x0, o.y - y0) < (o.r + rr) * 0.9)) continue;
-      const s = { x: x0, y: y0, r: rr };
-      this.stones.push(s);
-      for (let y = Math.floor(s.y - s.r); y <= s.y + s.r; y++) for (let x = Math.floor(s.x - s.r * 1.2); x <= s.x + s.r * 1.2; x++) {
-        const dx = (x - s.x) / (s.r * 1.2), dy = (y - s.y) / s.r, d = Math.sqrt(dx * dx + dy * dy) + (fbm(x / 3, y / 3, 41 + k, 2) - 0.5) * 0.3;
-        if (d < 1) set(x, y, Mat.Stone, 0.55 - 0.45 * (dx + dy) * 0.6 - d * 0.25 + hash(x, y, 9) * 0.1);
-        else if (d < 1.2) { const xx = x + 1, yy = y + 1; if (xx < W && yy < H) this.shade[yy * W + xx] *= 0.6; }
-      }
+      const st = { x: x0, y: y0, r: rr };
+      this.stones.push(st);
+      this.stone(st, k, r);
       k++;
+    }
+  }
+
+  /**
+   * One stone, drawn into the floor like the sea's rocks: a lumpy dome, a
+   * little wider than it is tall, shaded in flat bands by which way each bit
+   * of it faces the light (with patches a shade lighter or darker), a crack
+   * or two, a dark edge on its shaded side; moss on top of most of them
+   * (it comes as the moss spreads); and on the ground, a dark rim where it
+   * sits and its shadow falling down to the right.
+   */
+  private stone(s: { x: number; y: number; r: number }, k: number, r: () => number): void {
+    const { W, H } = this;
+    const rx = s.r * 1.2, ry = s.r, ph = [r() * TAU, r() * TAU, r() * TAU];
+    const rad = (a: number) => 1 + 0.1 * Math.sin(2 * a + ph[0]) + 0.08 * Math.sin(3 * a + ph[1]) + 0.05 * Math.sin(5 * a + ph[2]);
+    const R = Math.ceil(rx * 1.2) + 4, N = 2 * R + 1, X0 = Math.floor(s.x) - R, Y0 = Math.floor(s.y) - R;
+    const hgt = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const dx = (X0 + i + 0.5 - s.x) / rx, dy = (Y0 + j + 0.5 - s.y) / ry;
+      const q = Math.hypot(dx, dy) / rad(Math.atan2(dy, dx));
+      if (q < 1) hgt[j * N + i] = Math.pow(1 - q * q, 0.45) * (0.85 + 0.3 * fbm((X0 + i) * 0.35, (Y0 + j) * 0.35, 60 + k, 2));
+    }
+    const at = (i: number, j: number) => (i < 0 || j < 0 || i >= N || j >= N ? 0 : hgt[j * N + i]);
+    const tone = new Int8Array(N * N).fill(-1);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      if (!hgt[j * N + i]) continue;
+      // which way it faces (from the slope round it): 3 lit … 1 shaded (a grey stone on the dark floor); its dark edge on the shaded side
+      const gx = (at(i + 1, j) - at(i - 1, j)) * s.r * 0.55, gy = (at(i, j + 1) - at(i, j - 1)) * s.r * 0.55;
+      const n = Math.hypot(gx, gy, 1), l = (-gx * -0.55 - gy * -0.62 + 0.56) / n;
+      let t = l >= 0.6 ? 3 : l >= 0.15 ? 2 : 1;
+      const m = fbm((X0 + i) * 0.5, (Y0 + j) * 0.5, 63 + k, 2);
+      if (l >= 0.3 && l < 0.75) t = m > 0.62 ? 3 : m < 0.38 ? 2 : t; // (patches a shade lighter or darker)
+      if (!at(i + 1, j) || !at(i, j + 1) || !at(i + 1, j + 1)) t = 0;
+      tone[j * N + i] = t;
+    }
+    // cracks: thin wandering lines in from the edge, the far lip catching the light
+    for (let c = 0, nc = s.r > 5 ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0; c < nc; c++) {
+      const a = r() * TAU;
+      let x = Math.cos(a) * rx * rad(a) * 0.9, y = Math.sin(a) * ry * rad(a) * 0.9, dir = a + Math.PI + (r() - 0.5) * 0.7;
+      for (let q = 0, len = Math.round(s.r * (0.5 + r() * 0.3)) * 2; q < len; q++) {
+        const i = Math.round(s.x + x) - X0, j = Math.round(s.y + y) - Y0, kk = j * N + i;
+        if (i < 1 || j < 1 || i >= N - 1 || j >= N - 1 || tone[kk] < 0) { if (q > 2) break; }
+        else if (tone[kk] > 0) {
+          tone[kk] = 0;
+          const below = kk + N + 1;
+          if (tone[below] > 1) tone[below] = 3;
+        }
+        dir += (r() - 0.5) * 0.5;
+        x += Math.cos(dir) * 0.5; y += Math.sin(dir) * 0.5;
+      }
+    }
+    // a glint here and there where it faces the light
+    const mossy = r() < 0.75 ? 0.35 + r() * 0.45 : 0;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const kk = j * N + i, x = X0 + i, y = Y0 + j;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const p = y * W + x, t = tone[kk];
+      if (t >= 0) {
+        this.mat[p] = Mat.Stone;
+        this.shade[p] = 128;
+        let st = t === 3 && hgt[kk] > 0.55 && hash(x, y, 70 + k) > 0.82 ? 4 : t;
+        // moss on top: patches over the upper, lit part (not on its edge or in a crack)
+        const mm = fbm(x / 2.2, y / 2.2, 50 + k, 2);
+        if (mossy && t > 0 && hgt[kk] > 0.3 && mm > 1 - mossy * 0.75 + (j - R) / (ry * 4)) { st |= 16; this.mossAt[p] = 40 + Math.min(200, (1 - mm) * 260); }
+        else this.mossAt[p] = 255;
+        this.stoneT[p] = st;
+      } else {
+        // the ground round it: a dark rim where it sits, and its shadow down to the right
+        const inside = (ii: number, jj: number) => at(ii, jj) > 0;
+        if (inside(i - 2, j - 2) || inside(i - 1, j - 2) || inside(i - 2, j - 1) || inside(i - 1, j - 1)) this.shade[p] *= 0.55;
+        else if (inside(i - 1, j) || inside(i + 1, j) || inside(i, j - 1) || inside(i, j + 1)) this.shade[p] *= 0.75;
+      }
     }
   }
 
@@ -317,7 +388,7 @@ export class Ground {
    * raises or lowers it all a little.
    */
   render(px: Uint32Array, pal: Palette, moss: number, light: number, t: number, lift = 0): void {
-    const { W, H, mat, shade, mossAt, low, glint, dark } = this;
+    const { W, H, mat, shade, mossAt, low, glint, dark, stoneT } = this;
     const deep: RGB = [0, 0, 0];
     // each ramp with a deep-shade step below and a sunlit step above
     const ext = (ramp: RGB[]) => {
@@ -328,7 +399,7 @@ export class Ground {
       ext(pal.soil), ext(pal.litter[0]), ext(pal.litter[1]), ext(pal.litter[2]),
       ext(pal.twig), ext(pal.stone), ext(pal.root),
     ];
-    const mossR = ext(pal.moss), skyR = ext(pal.sky), soilR = ramps[Mat.Soil];
+    const mossR = ext(pal.moss), skyR = ext(pal.sky), soilR = ramps[Mat.Soil], stoneR = ramps[Mat.Stone];
     const line = this.line, wet = this.mudLine - MUD, damp = this.mudLine - 2 * MUD;
     const mossMark = moss * 255;
     const sun = pal.sun * light;
@@ -340,6 +411,16 @@ export class Ground {
       for (let x = 0; x < W; x++) {
         const i = row + x;
         const m = mat[i];
+        // the canopy's light, two layers of it over each other
+        const L = (CANOPY[cy1 | ((x + ox1) & 127)] + CANOPY[cy2 | ((((x * 3) >> 2) + ox2) & 127)]) * 0.5;
+        if (m === Mat.Stone) {
+          // a stone: its own flat shades (no dither), a shade lighter or darker in the brightest and darkest light
+          const st = stoneT[i] & 15;
+          if (st === 0) { px[i] = stoneR[0]; continue; }
+          const lt = (L - 0.5) * sun * 0.8 + lift, q = st + (lt > 0.16 ? 1 : lt < -0.18 ? -1 : 0);
+          px[i] = stoneT[i] & 16 && mossAt[i] < mossMark ? mossR[Math.max(1, Math.min(5, q + 1))] : stoneR[Math.max(1, Math.min(5, q))];
+          continue;
+        }
         let ramp = ramps[m];
         let v = shade[i] / 255;
         const lo = low[i];
@@ -362,8 +443,6 @@ export class Ground {
             v *= 0.8;
           }
         } else if (m === Mat.Soil && mossAt[i] < mossMark) { ramp = mossR; v = 0.2 + v * 0.55 + Math.min(0.2, (mossMark - mossAt[i]) / 500); }
-        // the canopy's light, two layers of it over each other
-        const L = (CANOPY[cy1 | ((x + ox1) & 127)] + CANOPY[cy2 | ((((x * 3) >> 2) + ox2) & 127)]) * 0.5;
         v = 0.1 + lift + v * 0.72 + (L - 0.5) * sun * 0.8;
         const n = ramp.length - 1;
         let k = Math.floor(v * n + BAYER[by | (x & 3)] - 0.5 + 0.5);
@@ -381,6 +460,27 @@ export class Ground {
   setWater(level: number, mud: number): void {
     this.line = waterLine(level);
     this.mudLine = waterLine(Math.max(level, mud));
+  }
+
+  /**
+   * Keep these spots dry: the floor under each (a circle of radius r) is
+   * raised, easing back down over a few pixels round it, so the rain's water
+   * goes round what stands there (an island when a puddle fills round it).
+   */
+  keepDry(spots: { x: number; y: number; r: number }[]): void {
+    const { W, H, low } = this;
+    if (!low.length) return;
+    for (const s of spots) {
+      const R = s.r + 6;
+      for (let y = Math.max(0, Math.floor(s.y - R)); y <= Math.min(H - 1, s.y + R); y++) for (let x = Math.max(0, Math.floor(s.x - R)); x <= Math.min(W - 1, s.x + R); x++) {
+        const d = Math.hypot(x + 0.5 - s.x, y + 0.5 - s.y);
+        if (d > R) continue;
+        const k = d <= s.r ? 1 : 1 - (d - s.r) / 6, e = k * k * (3 - 2 * k);
+        low[y * W + x] *= 1 - e;
+      }
+    }
+    this.dryD = distances(W, H, i => low[i] >= WATER_LOW - MUD);
+    this.wetT = NaN;
   }
 
   /** How far (in pixels) this point is from the water now. */
