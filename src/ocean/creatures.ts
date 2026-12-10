@@ -468,13 +468,15 @@ export class Life {
         p.gy = p.y;
       } else if (f.t > p.next || Math.hypot(p.gx - p.x, p.gy - p.y) < 6) { // somewhere else to potter to
         p.gx = W * (0.15 + 0.7 * r()); p.gy = H * (0.2 + 0.6 * r());
-        p.next = f.t + 8 + r() * 10;
+        p.next = f.t + 5 + r() * 7;
       }
       const want = Math.atan2(p.gy - p.y, p.gx - p.x);
-      p.a += Math.atan2(Math.sin(want - p.a), Math.cos(want - p.a)) * Math.min(1, dt * 0.9) * (1 - 0.8 * p.puff);
-      const sp = (3 + 1.2 * Math.sin(p.ph * 0.25)) * (p.out ? 3 : 1) * (1 - 0.92 * p.puff);
-      p.x += (Math.cos(p.a) * sp + f.flowX * (0.2 + 0.3 * p.puff)) * dt;
-      p.y += (Math.sin(p.a) * sp + f.flowY * (0.2 + 0.3 * p.puff)) * dt;
+      p.a += Math.atan2(Math.sin(want - p.a), Math.cos(want - p.a)) * Math.min(1, dt * 2.2) * (1 - 0.8 * p.puff);
+      // it swims in little spurts, a push from its tail every so often, then a glide
+      const kick = Math.max(0, Math.sin(p.ph * 0.3));
+      const sp = (8 + 9 * kick * kick) * (p.out ? 2 : 1) * (1 - 0.92 * p.puff);
+      p.x += (Math.cos(p.a) * sp + f.flowX * (0.08 + 0.3 * p.puff)) * dt;
+      p.y += (Math.sin(p.a) * sp + f.flowY * (0.08 + 0.3 * p.puff)) * dt;
       const m = 16;
       if (p.x < -m || p.x > W + m || p.y < -m || p.y > H + m) {
         if (p.out) p.x = NaN; // gone
@@ -803,7 +805,7 @@ export class Life {
     }
     // a pufferfish's round shadow, near it (it swims low)
     for (const p of this.puffers) {
-      const R = 4.2 + 4 * p.puff, cx = p.x + 2, cy = p.y + 3;
+      const R = 4.2 + 2.6 * p.puff, cx = p.x + 2, cy = p.y + 3;
       for (let dy = -Math.ceil(R); dy <= R; dy++) for (let dx = -Math.ceil(R); dx <= R; dx++) if (dx * dx + dy * dy <= R * R) s.darken(cx + dx, cy + dy, 0.84);
     }
     // a turtle swims well above the sand: its shadow falls further off, and
@@ -873,13 +875,14 @@ export class Life {
     const [body, dark] = pal.puffer;
     const lit = shade(body, 0.22), dim = shade(body, -0.22), belly = mixRGB(body, [255, 250, 232], 0.6 - 0.25 * pal.bio);
     const spot = mixRGB(body, dark, 0.75), fin = mixRGB(body, belly, 0.4), finD = shade(body, -0.1), eyeW = mixRGB(belly, [255, 255, 250], 0.6), eyeP = shade(dark, -0.6), eyeR = shade(dark, -0.2);
-    const L = 6 + 2.6 * k, B = 4.4 + 4.2 * k;  // half its length and its width (a ball when blown up)
+    const L = 6 + 1.2 * k, B = 4.4 + 2.8 * k;  // half its length and its width (a ball when blown up)
     const ER = 1.9;                            // its eyes' radius (a dark ring round a white with a big pupil)
     const eu = L * (0.36 - 0.06 * k), ev = B * 0.8; // where they are
     const R = 15, N = R * 2 + 1;
     const x0 = Math.floor(p.x) - R, y0 = Math.floor(p.y) - R;
     const grid: (RGB | null)[] = new Array(N * N).fill(null);
-    const whir = Math.sin(p.ph), sway = (1 - k) * Math.sin(p.ph * 0.5) * 0.5;
+    const kick = Math.max(0, Math.sin(p.ph * 0.3)); // (its push: the tail beats harder through it)
+    const whir = Math.sin(p.ph), sway = (1 - k) * Math.sin(p.ph * 0.6) * (0.25 + 0.6 * kick);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const dx = x0 + i + 0.5 - p.x, dy = y0 + j + 0.5 - p.y;
@@ -917,7 +920,7 @@ export class Life {
           if (!c) {
             const ang = Math.atan2(v / (B * taper), u / L), sp = ((ang / TAU) * 22 % 1 + 1) % 1;
             const on = Math.abs(sp - 0.5) > 0.38;
-            const reach = 0.35 + 0.33 * k * k;   // how far they stand out (in its size)
+            const reach = 0.3 + 0.12 * k * k;    // how far they stand out (in its size)
             if (on && rr < 1 + reach && (k > 0.25 || u < L * 0.2)) c = rr > 1 + reach * 0.55 ? belly : dim;
           }
         }
