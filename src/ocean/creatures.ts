@@ -72,6 +72,15 @@ export interface Turtle {
   x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number;
   food?: { x: number; y: number; gap: number; held: boolean }; bite?: number; meal?: number; chew?: number; rest?: number;
 }
+/**
+ * A pufferfish (the Fish layer: one past 70, a second past 90). It potters
+ * about on its own, slowly, fins whirring, toward one spot and then another.
+ * Touch it and it blows itself up into a spiky ball (`puff` 0 → 1), floats
+ * a moment, then slowly lets the water out and swims on. `hold`: how long
+ * it stays blown up; `goal`: where it's pottering to; `next`: when it picks
+ * another.
+ */
+interface Puffer { x: number; y: number; a: number; ph: number; out: boolean; puff: number; hold: number; gx: number; gy: number; next: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 /** A shell of the Shells layer, out on the open sand: it glints when it rings. */
@@ -93,6 +102,7 @@ export class Life {
   plants: Plant[] = [];
   schools: School[] = [];
   turtles: Turtle[] = [];
+  puffers: Puffer[] = [];
   crabs: Crab[] = [];
   details: Detail[] = [];
   shells: Shell[] = [];
@@ -221,6 +231,7 @@ export class Life {
     });
     for (const sc of this.schools) for (const f of sc.fish) { f.x *= sx; f.y *= sy; }
     for (const t of this.turtles) { t.x *= sx; t.y *= sy; }
+    for (const p of this.puffers) { p.x *= sx; p.y *= sy; p.gx *= sx; p.gy *= sy; }
     for (const c of this.crabs) { c.x *= sx; c.y *= sy; }
   }
 
@@ -283,6 +294,7 @@ export class Life {
   hits(offer: (kind: number, who: number, x: number, y: number, size: number) => void): void {
     this.coral.forEach((c, i) => { if (c.g > 0.4) offer(POKE.coral, i, c.x, c.y, 4); });
     this.turtles.forEach((t, i) => { if (!t.out) offer(POKE.turtle, i, t.x, t.y, 7); });
+    this.puffers.forEach((p, i) => { if (!p.out) offer(POKE.puffer, i, p.x, p.y, 4 + 2 * p.puff); });
     this.crabs.forEach((c, i) => { if (c.on && c.vis > 0.5) offer(POKE.crab, i, c.x, c.y, 3); });
     this.details.forEach((d, i) => { if (d.vis > 0.5) offer(POKE.star, i, d.x, d.y, 2); });
     this.schools.forEach((sc, i) => { for (const p of sc.fish) if (!p.out) offer(POKE.fish, i, p.x, p.y, 1); });
@@ -295,9 +307,12 @@ export class Life {
     if (t) t.surge = Math.min(1.2, (t.surge ?? 0) + 0.6 + 0.4 * vel);
   }
 
-  /** A crab or a turtle you touched hurries away from (x, y). */
+  /** A crab or a turtle you touched hurries away from (x, y); a pufferfish blows itself up. */
   poke(kind: number, who: number, x: number, y: number): void {
-    if (kind === POKE.crab) {
+    if (kind === POKE.puffer) {
+      const p = this.puffers[who];
+      if (p) p.hold = 2.2 + this.r() * 0.8;
+    } else if (kind === POKE.crab) {
       const c = this.crabs[who];
       if (!c) return;
       c.dir = Math.sign(c.x - x) || 1;
@@ -434,6 +449,41 @@ export class Life {
     }
     this.turtles = this.turtles.filter(t => !Number.isNaN(t.x));
 
+    // pufferfish: one past 70 on the Fish layer, a second past 90
+    const puffers = (f.amt.fish > 0.7 ? 1 : 0) + (f.amt.fish > 0.9 ? 1 : 0);
+    const pStay = this.puffers.filter(p => !p.out);
+    if (pStay.length < puffers) this.puffers.push(this.newPuffer(W, H, f.t));
+    else for (const p of pStay.slice(puffers)) p.out = true;
+    for (const p of this.puffers) {
+      // blown up: it swells fast (with its "bwoop"), holds a moment, then lets the water out slowly
+      if (p.hold > 0) { p.puff = Math.min(1, p.puff + dt / 0.38); if (p.puff >= 1) p.hold -= dt; }
+      else p.puff = Math.max(0, p.puff - dt * 0.22);
+      p.ph += dt * (9 + 5 * p.puff); // the fins whir (faster, keeping its place, when it's a ball)
+      if (p.out) { // leaving: toward the nearest edge
+        p.gx = p.x < W / 2 ? -40 : W + 40;
+        p.gy = p.y;
+      } else if (f.t > p.next || Math.hypot(p.gx - p.x, p.gy - p.y) < 6) { // somewhere else to potter to
+        p.gx = W * (0.15 + 0.7 * r()); p.gy = H * (0.2 + 0.6 * r());
+        p.next = f.t + 8 + r() * 10;
+      }
+      const want = Math.atan2(p.gy - p.y, p.gx - p.x);
+      p.a += Math.atan2(Math.sin(want - p.a), Math.cos(want - p.a)) * Math.min(1, dt * 0.9) * (1 - 0.8 * p.puff);
+      const sp = (3 + 1.2 * Math.sin(p.ph * 0.25)) * (p.out ? 3 : 1) * (1 - 0.92 * p.puff);
+      p.x += (Math.cos(p.a) * sp + f.flowX * (0.2 + 0.3 * p.puff)) * dt;
+      p.y += (Math.sin(p.a) * sp + f.flowY * (0.2 + 0.3 * p.puff)) * dt;
+      const m = 16;
+      if (p.x < -m || p.x > W + m || p.y < -m || p.y > H + m) {
+        if (p.out) p.x = NaN; // gone
+        else Object.assign(p, this.newPuffer(W, H, f.t));
+      }
+    }
+    this.puffers = this.puffers.filter(p => !Number.isNaN(p.x));
+    // two pufferfish keep a little apart
+    for (let i = 0; i < this.puffers.length; i++) for (let j = i + 1; j < this.puffers.length; j++) {
+      const p = this.puffers[i], q = this.puffers[j], dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 16) { const push = (16 - d) * 0.5 * Math.min(1, dt * 2); p.x -= dx / d * push; p.y -= dy / d * push; q.x += dx / d * push; q.y += dy / d * push; }
+    }
+
     // crabs: scuttle sideways by their rocks, pause, scuttle again
     const crabs = (f.amt.coral > 0.35 ? 1 : 0) + (f.amt.coral > 0.6 ? 1 : 0) + (f.amt.coral > 0.85 ? 1 : 0);
     this.crabs.forEach((c, i) => {
@@ -479,6 +529,12 @@ export class Life {
     const sp = 14;
     const a = Math.atan2(H / 2 - y, W / 2 - x) + (r() - 0.5) * 0.6;
     return { x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ph: r() * TAU, flash: 0, out: false, col: r() < 0.7 ? 0 : 1 };
+  }
+
+  private newPuffer(W: number, H: number, t: number): Puffer {
+    const r = this.r;
+    const left = r() < 0.5, y = H * (0.25 + r() * 0.5);
+    return { x: left ? -10 : W + 10, y, a: left ? 0 : Math.PI, ph: r() * TAU, out: false, puff: 0, hold: 0, gx: W * (0.25 + r() * 0.5), gy: H * (0.25 + r() * 0.5), next: t + 6 + r() * 8 };
   }
 
   private newTurtle(W: number, H: number): Turtle {
@@ -725,6 +781,11 @@ export class Life {
         for (const o of n) s.darken(p.x + dx * o + 2, p.y + dy * o + 3, k);
       }
     }
+    // a pufferfish's round shadow, near it (it swims low)
+    for (const p of this.puffers) {
+      const R = 3 + 2.6 * p.puff, cx = p.x + 2, cy = p.y + 3;
+      for (let dy = -Math.ceil(R); dy <= R; dy++) for (let dx = -Math.ceil(R); dx <= R; dx++) if (dx * dx + dy * dy <= R * R) s.darken(cx + dx, cy + dy, 0.84);
+    }
     // a turtle swims well above the sand: its shadow falls further off, and
     // softer, where the sand is deeper; the shape of its shell and flippers, turned with it
     for (const t of this.turtles) {
@@ -748,6 +809,7 @@ export class Life {
     const pal = f.pal;
     const lift = Math.min(1, 0.1 + f.level * 0.9) * 0.45; // louder → brighter
     const lit = (c: RGB, k: number): RGB => [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k];
+    for (const p of this.puffers) this.drawPuffer(s, p, pal);
     for (const t of this.turtles) this.drawTurtle(s, t, pal);
     for (const sc of this.schools) {
       for (const p of sc.fish) {
@@ -776,6 +838,68 @@ export class Life {
         if (pal.bio > 0.3) s.add(p.x, p.y, pal.glow, 0.22 * pal.bio * (0.3 + f.level + p.flash));
       }
     }
+  }
+
+  /**
+   * A pufferfish from above: a stout body, blunt in front, with big eyes on
+   * top, dark spots down its back, little fins whirring at its sides and a
+   * small fan of a tail. Blown up, it's a round ball, the spots spread out,
+   * with spines standing out all round. Lit from the top left, a dark
+   * outline all round.
+   */
+  private drawPuffer(s: Surface, p: Puffer, pal: Palette): void {
+    const ca = Math.cos(p.a), sa = Math.sin(p.a), k = p.puff;
+    const [body, dark] = pal.puffer;
+    const lit = shade(body, 0.25), dim = shade(body, -0.2), fin = shade(body, 0.12), eye = shade(dark, -0.5), spot = mixRGB(body, dark, 0.6);
+    const L = 4.2 + 1.3 * k, B = 2.7 + 2.8 * k;  // half its length and its width (a ball when blown up)
+    const R = 11, N = R * 2 + 1;
+    const x0 = Math.floor(p.x) - R, y0 = Math.floor(p.y) - R;
+    const grid: (RGB | null)[] = new Array(N * N).fill(null);
+    const whir = Math.sin(p.ph);
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const dx = x0 + i + 0.5 - p.x, dy = y0 + j + 0.5 - p.y;
+        const u = dx * ca + dy * sa, v = -dx * sa + dy * ca; // u: along it (head at +), v: across
+        let c: RGB | null = null;
+        // the body: blunter in front, a little narrower behind
+        const bu = u / L, bv = v / (B * (u < 0 ? 1 - 0.18 * (1 - k) * Math.min(1, -bu) : 1));
+        const q = bu * bu + bv * bv;
+        if (q <= 1) {
+          const hl = -(dx * 0.6 + dy * 0.8) / (B + 1);
+          c = hl > 0.45 ? lit : hl < -0.5 ? dim : body;
+          // spots on its back (they spread as it swells)
+          const su = Math.round(u / (1 + 0.45 * k)), sv = Math.round(v / (1 + 0.45 * k));
+          if (Math.abs(sv) <= 1 && u < L * 0.55 && ((su * 3 + sv * 5 + 21) % 4 === 0)) c = spot;
+          // the eyes, on top toward the front
+          if (Math.abs(u - L * 0.5) < 0.9 && Math.abs(Math.abs(v) - B * 0.62) < 0.8) c = eye;
+        } else {
+          // the tail: a small fan behind
+          const tu = u + L + 0.6, tv = v + (1 - k) * 0.5 * whir * 0.6;
+          if (tu < 0 && tu > -2.6 && Math.abs(tv) <= 0.6 - tu * 0.45) c = fin;
+          // the side fins, whirring, just behind the eyes
+          else for (const side of [-1, 1]) {
+            const fu = u - L * 0.15, fv = v - side * (B + 0.5);
+            if (fu > -1.6 + 0.8 * whir * side && fu < 0.6 && Math.abs(fv) < 1.1) { c = fin; break; }
+          }
+          // spines, standing out as it swells
+          if (!c && k > 0.35) {
+            const ang = Math.atan2(v, u), rr = Math.hypot(u, v);
+            const near = Math.abs(((ang / TAU) * 16 % 1 + 1) % 1 - 0.5) > 0.36; // on one of 16 spokes
+            if (near && rr > Math.max(L, B) && rr < Math.max(L, B) + 1.2 + 0.8 * k) c = rr > Math.max(L, B) + 0.9 ? dim : body;
+          }
+        }
+        grid[j * N + i] = c;
+      }
+    }
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const c = grid[j * N + i];
+        if (c) { s.blend(x0 + i, y0 + j, c, 1); continue; }
+        const near = (i > 0 && grid[j * N + i - 1]) || (i < N - 1 && grid[j * N + i + 1]) || (j > 0 && grid[(j - 1) * N + i]) || (j < N - 1 && grid[(j + 1) * N + i]);
+        if (near) s.darken(x0 + i, y0 + j, 0.6);
+      }
+    }
+    if (pal.bio > 0.3) s.add(p.x, p.y, pal.glow, 0.15 * pal.bio);
   }
 
   /**

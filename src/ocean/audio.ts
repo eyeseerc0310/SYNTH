@@ -1,11 +1,11 @@
 // audio.ts — the sea's sound engine and its conductor.
 //
-// THE GRAPH. Eleven layers, each with its own bus (a gain the sliders control).
+// THE GRAPH. Twelve layers, each with its own bus (a gain the sliders control).
 // Every bus feeds the speakers directly ("dry"), a long generated reverb, and
 // for the melodic layers a ping-pong echo:
 //
-//   waves  music  chimes  fish  turtle  coral  plants  jelly  whale  rain  octopus
-//     └──────┴──────┴───────┴──────┴──────┴──────┴──────┴──────┴──────┴──────┘
+//   waves  music  chimes  fish  turtle  coral  plants  jelly  whale  rain  octopus  bubbles
+//     └──────┴──────┴───────┴──────┴──────┴──────┴──────┴──────┴──────┴──────┴────────┘
 //                 dry ─┐   reverb ─┤   echo ─┤
 //                       master (volume × sleep fade) → soft limiter → speakers
 //
@@ -18,7 +18,10 @@
 // note of the chord (a rippling run), and now and then curls just one; on
 // a big moment (thunder, a whale, the biggest wave of a set), or when a
 // turtle comes too close, it puffs ink with a deep, muffled swell. At night, stirring the water lights up the
-// plankton: tiny high twinkles of the key as your finger moves.
+// plankton: tiny high twinkles of the key as your finger moves. A crack in
+// the sand lets go bursts of bubbles, and each one pops with a soft "bloop"
+// on a note of the chord (more Bubbles, busier); touch a pufferfish and it
+// blows itself up with a rising "bwoop".
 // In a background tab timers only run about once a second, so we look 4 s
 // ahead there and the sound never stutters.
 //
@@ -51,10 +54,10 @@ export interface OceanParams {
 }
 
 // Each layer's loudness at full, then how much goes dry / to the reverb / to the echo.
-const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42, octopus: 0.19 };
-const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1, octopus: 0.6 };
-const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15, octopus: 0.8 };
-const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0, octopus: 0.45 };
+const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42, octopus: 0.19, bubbles: 0.24 };
+const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1, octopus: 0.6, bubbles: 0.7 };
+const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15, octopus: 0.8, bubbles: 0.7 };
+const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0, octopus: 0.45, bubbles: 0.35 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const hz = midiHz;
@@ -101,7 +104,8 @@ export class OceanAudio {
   private nextChord = 0;
   private chord = 0;
   private keyIdx = 0;
-  private next = { chime: 0, pluck: 0, turtle: 0, gust: 0, whale: 0, thunder: 0, jelly: 0, arm: 0 };
+  private next = { chime: 0, pluck: 0, turtle: 0, gust: 0, whale: 0, thunder: 0, jelly: 0, arm: 0, vent: 0 };
+  private ventN = 0;                // the vent's bubbles so far (each one's pop is matched to it by number)
   private inkAt = -99;              // when the octopus last puffed its ink
   private twinkleAt = 0;            // the plankton's last twinkle
   /** How much it's night (0–1, from the picture's palette): stirring lights up the plankton. */
@@ -255,7 +259,7 @@ export class OceanAudio {
     // a layer just turned up from silence: let it speak soon rather than wait out an old gap
     const now = this.ctx.currentTime;
     const wake = (L: Layer, k: keyof typeof this.next) => { if (was[L] < 0.02 && this.amt[L] >= 0.02) this.next[k] = Math.min(this.next[k], now + rnd(0.8, 3)); };
-    wake('chimes', 'chime'); wake('fish', 'pluck'); wake('turtle', 'turtle'); wake('plants', 'gust'); wake('jelly', 'jelly'); wake('whale', 'whale');
+    wake('chimes', 'chime'); wake('fish', 'pluck'); wake('turtle', 'turtle'); wake('plants', 'gust'); wake('jelly', 'jelly'); wake('whale', 'whale'); wake('bubbles', 'vent');
     if (was.coral < 0.02 && this.amt.coral >= 0.02) this.mel.next = Math.min(this.mel.next, now + rnd(1, 3));
   }
 
@@ -339,6 +343,7 @@ export class OceanAudio {
     this.next.whale = this.poisson(this.next.whale, end, a.whale > 0.02 ? 0.006 + 0.016 * a.whale : 0, t => this.whaleSong(t), 25);
     this.next.thunder = this.poisson(this.next.thunder, end, a.rain > 0.2 ? (0.006 + 0.026 * a.rain) * smooth(0.6, 0.95, I) : 0, t => this.thunder(t), 12);
     this.next.arm = this.poisson(this.next.arm, end, a.octopus > 0.02 ? 0.03 + 0.1 * a.octopus : 0, t => this.armNote(t, Math.floor(Math.random() * 8), 0.75), 3);
+    this.next.vent = this.poisson(this.next.vent, end, a.bubbles > 0.02 ? 0.1 + 0.5 * a.bubbles : 0, t => this.ventBurst(t, a.bubbles), 0.7);
 
     // 5) jellyfish sing on the pads' in-breath (every 6 s)
     while (this.next.jelly < end) {
@@ -364,9 +369,37 @@ export class OceanAudio {
     return next;
   }
 
-  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number, dx?: number, dy?: number, who?: number): void {
-    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y, dx, dy, who });
+  private emit(type: EventType, t: number, note: number, vel: number, pan: number, idx = 0, x?: number, y?: number, dx?: number, dy?: number, who?: number, dur?: number): void {
+    this.events.push({ t: t + this.offset, type, note, vel, pan, idx, x, y, dx, dy, who, dur });
     if (this.events.length > 300) this.events.shift(); // nobody's watching (background tab)
+  }
+
+  /**
+   * The crack in the sand lets go a burst of bubbles: one to five (more, and
+   * longer bursts, the more Bubbles there is), a moment apart. Each rises for
+   * a second or two and pops with a soft "bloop" on a note of the chord, so a
+   * burst pops as a little run, mostly rising; the bigger bubbles are the
+   * lower notes. The picture gets each bubble as it leaves the vent ('vent',
+   * with how long it rises) and its pop ('bloop', the same number).
+   */
+  private ventBurst(t: number, amt: number): void {
+    const notes = chordNotes(this.chordNow, 70, 93);
+    if (!notes.length) return;
+    const n = 1 + Math.floor(Math.random() * (1 + 4 * amt));
+    let dir = Math.random() < 0.7 ? 1 : -1;
+    let i = Math.floor(Math.random() * notes.length);
+    const gap = rnd(0.11, 0.2), rise = rnd(1.4, 2.4), pan = rnd(-0.25, 0.25);
+    for (let k = 0; k < n; k++) {
+      const note = notes[i], vel = rnd(0.55, 0.9) * (k ? 0.85 : 1);
+      const leave = t + k * gap * rnd(0.85, 1.15), pop = t + rise + k * gap + rnd(-0.015, 0.015);
+      V.bloop(this.ctx!, this.bus.bubbles, pop, hz(note), vel, pan);
+      const id = ++this.ventN;
+      this.emit('vent', leave, note, vel, pan, id, undefined, undefined, undefined, undefined, undefined, pop - leave);
+      this.emit('bloop', pop, note, vel, pan, id);
+      const step = Math.random() < 0.8 ? 1 : 2;
+      if (i + dir * step < 0 || i + dir * step >= notes.length) dir = -dir; // (turns back at the top or the bottom)
+      i = Math.max(0, Math.min(notes.length - 1, i + dir * step));
+    }
   }
 
   private waveAt(tc: number, half: number, now: number): void {
@@ -770,6 +803,12 @@ export class OceanAudio {
         this.pluckRun(t, who, 0, pan);
         ev(t, 0, 0.6);
         break;
+      case POKE.puffer: { // it blows itself up: a rising "bwoop" on a note of the chord
+        const note = pick(chordNotes(this.chordNow, 60, 70));
+        V.bwoop(ctx, this.bus.fish, t, hz(note), 1, pan);
+        ev(t, note, 1);
+        break;
+      }
       case POKE.giant: {
         const root = 45 + (this.chordNow[0] % 12);
         V.whaleCall(ctx, this.bus.whale, t, hz(root + 12), 2.5, 0.6, pan);

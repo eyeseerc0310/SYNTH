@@ -60,8 +60,7 @@ class Plate {
     this.img = new ImageData(W, H);
     this.px = new Uint32Array(this.img.data.buffer);
     this.p.bind(this.px, W, H);
-    this.g.resize(W, H, seed);
-    this.g.puddles = [];
+    this.g.resize(W, H, seed);   // (no rain, so no puddles)
   }
   floor(t: number): void { this.g.render(this.px, this.pal, this.moss, 1, t); }
   show(): void { this.ctx.putImageData(this.img, 0, 0); }

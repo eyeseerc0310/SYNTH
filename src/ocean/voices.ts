@@ -512,3 +512,58 @@ export function ink(ctx: AC, dest: AudioNode, t: number, f: number, vel: number,
 export function twinkle(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
   struck(ctx, dest, t, f, [[1, 1, 0.5], [2.01, 0.3, 0.18], [3.98, 0.1, 0.08]], vel, pan, 0.003);
 }
+
+// ---------- the bubble vent, and the pufferfish ----------
+
+/**
+ * A bubble from the vent popping: a soft, round "bloop". A sine that rises
+ * into its note as the bubble reaches the surface (the way a real bubble
+ * rings), with a breath of the octave on top, and a short, soft ring after.
+ */
+export function bloop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  let first: OscillatorNode | null = null;
+  for (const [r, a, tc] of [[1, 0.6, 0.11], [2, 0.07, 0.04]]) {
+    const o = osc(ctx, 'sine', f * r);
+    o.frequency.setValueAtTime(f * r * 0.62, t);
+    o.frequency.exponentialRampToValueAtTime(f * r, t + 0.045);
+    const e = ctx.createGain();
+    e.gain.setValueAtTime(0, t);
+    e.gain.linearRampToValueAtTime(a, t + 0.006);
+    e.gain.setTargetAtTime(0, t + 0.02, tc);
+    o.connect(e).connect(out.g);
+    o.start(t);
+    o.stop(t + tc * 10 + 0.1);
+    first ??= o;
+  }
+  if (first) out.done(first);
+}
+
+/**
+ * A pufferfish blowing itself up: a round "bwoop" that rises an octave into
+ * its note as it swells, through a filter that opens as it goes (the "oo"
+ * opening up), then lets go.
+ */
+export function bwoop(ctx: AC, dest: AudioNode, t: number, f: number, vel: number, pan: number): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const o = osc(ctx, 'triangle', f), sub = osc(ctx, 'sine', f / 2);
+  for (const [x, k] of [[o, 1], [sub, 0.5]] as const) {
+    x.frequency.setValueAtTime(f * k * 0.5, t);
+    x.frequency.exponentialRampToValueAtTime(f * k, t + 0.38);
+  }
+  const lp = filter(ctx, 'lowpass', f, 3);
+  lp.frequency.setValueAtTime(f * 0.8, t);
+  lp.frequency.exponentialRampToValueAtTime(Math.min(6000, f * 4), t + 0.38);
+  lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.5), t + 1);
+  const e = ctx.createGain(), se = ctx.createGain();
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(0.45, t + 0.06);
+  e.gain.setTargetAtTime(0.3, t + 0.1, 0.15);
+  e.gain.setTargetAtTime(0, t + 0.42, 0.14);
+  se.gain.value = 0.35;
+  o.connect(lp);
+  sub.connect(se).connect(lp);
+  lp.connect(e).connect(out.g);
+  for (const x of [o, sub]) { x.start(t); x.stop(t + 1.6); }
+  out.done(o);
+}

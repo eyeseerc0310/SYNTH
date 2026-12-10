@@ -441,6 +441,34 @@ export function lead(ctx: Ctx, out: AudioNode, t: number, dur: number, note: num
   for (const x of [o, lfo]) { x.start(t); x.stop(end + 0.5); }
 }
 
+/**
+ * A mushroom cap struck like a marimba bar: its note, with the note two
+ * octaves up ringing briefly over it and a soft knock as the mallet lands.
+ * Low ones ring longer. (Every part of it is the note, so it's always in key.)
+ */
+export function mallet(ctx: Ctx, out: AudioNode, t: number, note: number, vel: number, bank: Bank): void {
+  const f = hz(note), ring = Math.min(1.2, Math.max(0.35, 180 / f + 0.2));
+  const g = gainAt(ctx);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vel * 0.2, t + 0.003);
+  g.gain.setTargetAtTime(0, t + 0.003, ring / 4.5);
+  const oscs: OscillatorNode[] = [];
+  for (const [k, lvl, tc] of [[1, 1, 9], [4, 0.3, 0.035], [2, 0.12, 0.09]] as const) {
+    const o = ctx.createOscillator(), pg = gainAt(ctx);
+    o.frequency.value = f * k;
+    pg.gain.setValueAtTime(lvl, t);
+    pg.gain.setTargetAtTime(0, t, tc);
+    o.connect(pg).connect(g);
+    oscs.push(o);
+  }
+  // the mallet: a tick of soft noise
+  const n = noiseSrc(ctx, bank, t, 0.03), ng = gainAt(ctx);
+  hitEnv(ng, t, vel * 0.05, 0.012, 0.001);
+  n.connect(filt(ctx, 'bandpass', Math.min(6000, f * 3), 1.2)).connect(ng).connect(out);
+  g.connect(out);
+  for (const o of oscs) { o.start(t); o.stop(t + ring + 0.3); }
+}
+
 export function arp(ctx: Ctx, out: AudioNode, t: number, note: number, vel: number, sound: ArpSound, tone: number): void {
   const f = hz(note);
   const g = gainAt(ctx);

@@ -22,6 +22,7 @@ export interface Palette extends UiColours {
   coral: RGB[];       // five coral colours
   rock: RGB[];        // rocks: lit, light, mid, shaded
   turtle: [RGB, RGB]; // shell, skin
+  puffer: [RGB, RGB]; // a pufferfish: body, spots
   crab: RGB;
   bubble: RGB;
   glow: RGB;          // bioluminescence
@@ -41,6 +42,7 @@ export const PALETTES: Palette[] = [
     fish: hexes('#ff8758', '#ffb347', '#ffd76a'), tang: hexes('#2f63d8', '#7fa6ff', '#ffd23f'), silver: hex('#eef6f8'),
     jelly: hex('#f7a9c6'), weed: [hex('#2d6a3c'), hex('#4d9048')], grass: [hex('#4f9a4c'), hex('#7cbf62')], kelp: [hex('#6b6a24'), hex('#b0a23c')],
     coral: hexes('#ff7a6b', '#ffa94d', '#b77de0', '#ffd45e', '#ff5d8f'), rock: hexes('#e4dcc0', '#bdb79e', '#959480', '#64695c'), turtle: [hex('#7a5530'), hex('#8f9a5c')], crab: hex('#e0533a'),
+    puffer: [hex('#e9c766'), hex('#6e4b2a')],
     bubble: hex('#ecfdff'), glow: hex('#8ff7e4'), star: hex('#f47b4a'),
     caustics: 0.55, light: 1, bio: 0,
     uiBg: hex('#0d3a44'), uiLine: hex('#e9dcb4'), uiText: hex('#fbf1d4'), uiDim: hex('#bcdcc4'),
@@ -53,6 +55,7 @@ export const PALETTES: Palette[] = [
     fish: hexes('#ff7653', '#ffad5c', '#ffe08a'), tang: hexes('#4a5fc4', '#9aa6ef', '#ffcf6a'), silver: hex('#fbe8e2'),
     jelly: hex('#e79ad9'), weed: [hex('#3b5747'), hex('#5c7a52')], grass: [hex('#5d7b58'), hex('#86a06c')], kelp: [hex('#5e5a32'), hex('#a3914c')],
     coral: hexes('#ff8576', '#ffb067', '#c48ad8', '#ffd98a', '#ff6f9b'), rock: hexes('#e6c6ae', '#b99c96', '#8a7684', '#5a4e66'), turtle: [hex('#5e4230'), hex('#a09a74')], crab: hex('#ee6a48'),
+    puffer: [hex('#e6b874'), hex('#5c3f30')],
     bubble: hex('#ffe9f0'), glow: hex('#a3efff'), star: hex('#ff8a5c'),
     caustics: 0.38, light: 0.95, bio: 0.25,
     uiBg: hex('#1a1c38'), uiLine: hex('#f0c79c'), uiText: hex('#ffe8c8'), uiDim: hex('#d4b2a8'),
@@ -65,6 +68,7 @@ export const PALETTES: Palette[] = [
     fish: hexes('#ff9e78', '#ffbf7a', '#ffe39b'), tang: hexes('#3f6fd0', '#7ea4f0', '#e0c25a'), silver: hex('#b4f0f4'),
     jelly: hex('#89e6ff'), weed: [hex('#0f3229'), hex('#1b4a3a')], grass: [hex('#164a3a'), hex('#22604a')], kelp: [hex('#2c3a24'), hex('#4c5e34')],
     coral: hexes('#a86b71', '#a8815e', '#856ea0', '#b0a474', '#a5617b'), rock: hexes('#466466', '#344d51', '#273b42', '#1a2a32'), turtle: [hex('#3a2e20'), hex('#4f6a54')], crab: hex('#a8463a'),
+    puffer: [hex('#8c7c4c'), hex('#2e2a20')],
     bubble: hex('#8ef5ff'), glow: hex('#76ffde'), star: hex('#b0573a'),
     caustics: 0.14, light: 0.85, bio: 1,
     uiBg: hex('#040a15'), uiLine: hex('#4a9585'), uiText: hex('#cdeee6'), uiDim: hex('#7cc0ae'),

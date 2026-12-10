@@ -16,7 +16,7 @@
 import '../shared/pixel.css';
 import '../shared/place.css';
 import { BeatAudio, type BeatParams } from './audio';
-import { EVENT_LAYER, LAYERS, LAYER_NAMES, SLIDER_ORDER, amounts, stageOf, type Layer, type Mix } from './life';
+import { EVENT_LAYER, LAYERS, LAYER_NAMES, POKE, SLIDER_ORDER, amounts, stageOf, type Layer, type Mix } from './life';
 import { KEYS } from './music';
 import { STYLES } from './patterns';
 import { LIVE, LIVE_KEYS, PALETTES, glide, type Palette } from './palettes';
@@ -302,8 +302,9 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   $('start').addEventListener('click', () => void start());
 
   // Tapping the ground: a note from the chord, on the next 16th, and a ring.
-  // A bug (or a mushroom) under your finger answers too. Taps on the panel
-  // never get here (it sits above the picture).
+  // A bug under your finger answers too; a mushroom plays its own note
+  // instead (the caps are a xylophone). Taps on the panel never get here
+  // (it sits above the picture).
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (!started) return;
@@ -311,8 +312,8 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
     const r = canvas.getBoundingClientRect();
     const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
     const hit = scene.hit(u, v, 12 / (r.width / scene.W) + 3);
-    audio.touch(u, v);
-    if (hit) audio.poke(hit.kind, hit.x / scene.W, hit.y / scene.H);
+    if (hit?.kind !== POKE.mushroom) audio.touch(u, v);
+    if (hit) audio.poke(hit.kind, hit.x / scene.W, hit.y / scene.H, hit.p);
   });
   canvas.addEventListener('click', () => { if (!started) void start(); });
   showPause();

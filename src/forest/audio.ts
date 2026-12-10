@@ -764,8 +764,8 @@ export class BeatAudio {
     this.emit('touch', t, 0.8, note, (note - 60) / 26, undefined, x, y);
   }
 
-  /** A tap on a creature: it answers in its own voice, on the next 16th. */
-  poke(kind: number, x: number, y: number): void {
+  /** A tap on a creature: it answers in its own voice, on the next 16th. A mushroom plays its own note (`p`: 0 the biggest, lowest … 1 the smallest, highest). */
+  poke(kind: number, x: number, y: number, p?: number): void {
     if (!this.running) return;
     const ctx = this.ctx!, { t } = this.nextStep();
     const out = this.touchBus, root = tonicFrom(this.key, 60);
@@ -774,7 +774,11 @@ export class BeatAudio {
       case 1: for (let i = 0; i < 4; i++) V.perc(ctx, out, t + i * this.stepDur / 2, 0.7, 's', 0, this.bank); break; // ants: a scurry
       case 2: chordTones(this.chord, 72, 90).slice(0, 4).forEach((n, i) => V.arp(ctx, out, t + i * this.stepDur / 2, n, 0.7, 'bell', this.p.tone)); break; // a ladybug flies off
       case 3: V.cricket(ctx, out, t, tonicFrom(this.key, 96) + 7, 1.4, 4, this.stepDur / 3); break;  // a cricket
-      case 4: V.kick(ctx, out, t, 0.5, 'soft', this.bank); break;                         // a mushroom: a soft boop
+      case 4: {                                                                            // a mushroom: its note, like a marimba's
+        const notes = scaleNotes(this.key, 52, 84);
+        V.mallet(ctx, out, t, notes[Math.round((p ?? 0.5) * (notes.length - 1))], 0.9, this.bank);
+        break;
+      }
       default: V.arp(ctx, out, t, chordTones(this.chord, 76, 92)[0] ?? 84, 0.7, 'glass', this.p.tone);
     }
     this.emit('poke', t, 0.8, kind, undefined, undefined, x, y);
