@@ -272,7 +272,7 @@ body.forest .o-mini-top { grid-column: 2 / -1; }
 .o-slider:focus-visible .o-track { box-shadow: inset 0 0 0 2px var(--o-acc); }
 
 /* LAYERS rows: the layer's square (tap: mute) · name · slider */
-.o-row.lrow { grid-template-columns: 34px 92px minmax(0, 1fr); column-gap: 4px; }
+.o-row.lrow { grid-template-columns: 34px 102px minmax(0, 1fr); column-gap: 4px; }
 .o-row.lrow .o-mute { grid-column: 1; }
 .o-row.lrow .o-label { grid-column: 2; color: var(--o-text); letter-spacing: 1px; }
 .o-row.lrow .o-slider { grid-column: 3; }
@@ -291,7 +291,7 @@ body.forest .o-mini-top { grid-column: 2 / -1; }
 .lrow .o-label, .lrow .o-slider { transition: opacity .5s var(--o-ease); }
 .lrow.dim .o-label, .lrow.dim .o-slider { opacity: .38; }
 /* with solo (UNDERGROWTH): an S at the end of the row; on, it's filled */
-.o-row.lrow.solo { grid-template-columns: 34px 92px minmax(0, 1fr) 34px; }
+.o-row.lrow.solo { grid-template-columns: 34px 102px minmax(0, 1fr) 34px; }
 .o-row.lrow .o-solo { grid-column: 4; grid-row: 1; }
 .o-solo {
   width: 34px; height: 44px; padding: 0;

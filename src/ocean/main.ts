@@ -18,7 +18,7 @@ import '../shared/pixel.css';
 import '../shared/place.css';
 import { OceanAudio, type OceanParams } from './audio';
 import { Tide, breath, swellPeriod } from './tide';
-import { LAYERS, LAYER_NAMES, amounts, layerOf, type Layer, type Mix } from './life';
+import { LAYERS, LAYER_NAMES, SLIDER_ORDER, amounts, layerOf, type Layer, type Mix } from './life';
 import { KEYS } from './music';
 import { PALETTES, glide, type Palette } from './palettes';
 import { Scene, type Frame } from './scene';
@@ -178,7 +178,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // slider. A muted layer fades away in sound and picture alike; its slider
   // keeps its place.
   const rows = layerRows(page.panes.mix, {
-    layers: LAYERS, names: LAYER_NAMES, led: LED,
+    layers: SLIDER_ORDER, names: LAYER_NAMES, led: LED,
     get: L => s.mix[L], set: (L, v) => { s.mix[L] = v; },
     muted: () => s.muted, setMuted: list => { s.muted = list; },
     changed,

@@ -16,7 +16,7 @@
 import '../shared/pixel.css';
 import '../shared/place.css';
 import { BeatAudio, type BeatParams } from './audio';
-import { EVENT_LAYER, LAYERS, LAYER_NAMES, amounts, stageOf, type Layer, type Mix } from './life';
+import { EVENT_LAYER, LAYERS, LAYER_NAMES, SLIDER_ORDER, amounts, stageOf, type Layer, type Mix } from './life';
 import { KEYS } from './music';
 import { STYLES } from './patterns';
 import { LIVE, LIVE_KEYS, PALETTES, glide, type Palette } from './palettes';
@@ -176,7 +176,7 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
     chords: '#ff8fb1', lead: '#ffb347', arp: '#e9ff9a', texture: '#b4d36a', rain: '#8fc8e8', snails: '#d8a46a',
   };
   const rows = layerRows(page.panes.mix, {
-    layers: LAYERS, names: LAYER_NAMES, led: LED,
+    layers: SLIDER_ORDER, names: LAYER_NAMES, led: LED,
     get: L => s.mix[L], set: (L, v) => { s.mix[L] = v; },
     muted: () => s.muted, setMuted: list => { s.muted = list; },
     solo: { get: () => s.solo, set: L => { s.solo = L; } },

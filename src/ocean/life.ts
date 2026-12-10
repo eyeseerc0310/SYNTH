@@ -18,8 +18,11 @@ export type Mix = Record<Layer, number>;
 
 export const LAYER_NAMES: Record<Layer, string> = {
   waves: 'Waves', music: 'Current', chimes: 'Shells', fish: 'Fish', turtle: 'Turtles',
-  coral: 'Coral', plants: 'Plants', jelly: 'Jellies', whale: 'Whales', rain: 'Rain', octopus: 'Octopus',
+  coral: 'Coral', plants: 'Kelp', jelly: 'Jellies', whale: 'Whales', rain: 'Rain', octopus: 'Octopus',
 };
+
+/** The sliders' order in the panel: the water and the weather, then what grows, then the animals (smallest first). */
+export const SLIDER_ORDER: readonly Layer[] = ['waves', 'music', 'rain', 'plants', 'coral', 'chimes', 'fish', 'jelly', 'turtle', 'octopus', 'whale'];
 
 /** How much of each layer is present (0–1) at intensity I with the layer sliders `mix` (0–1). */
 export function amounts(I: number, mix: Mix): Mix {

@@ -55,7 +55,7 @@ export function chordOn(k: Key, degree: number, last: number[] | null, ninth: bo
   const base = tonicFrom(k, 36);
   const rootNote = degreeNote(k, degree, base);
   const stack = ninth ? [0, 2, 4, 6, 8] : [0, 2, 4, 6];
-  const tones = stack.map(s => degreeNote(k, degree + s, 0) % 12);
+  const tones = stack.map(s => degreeNote(k, degree + s, k.root) % 12); // (from the key's own root: pitch classes, not steps)
   // voice: the notes between 52 and 74, the arrangement closest to the last one
   const options: number[][] = [];
   const up = (from: number, pc: number) => from + ((pc - from) % 12 + 12) % 12;   // the first note ≥ from with that pitch class
