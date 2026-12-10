@@ -1004,10 +1004,10 @@ export class Scene implements Surface {
   render(f: Frame): void {
     const lf = this.lifeFrame(f);
     this.floor.clear();
-    this.octo.draw(this.floor, f.pal, false);   // near its den: under the rocks
+    this.octo.draw(this.floor, f.pal, 'den');   // near its den: under the rocks
     this.drawVent(f.pal);
-    this.life.drawFloor(this.floor, lf);
-    this.octo.draw(this.floor, f.pal, true);    // the rest (swimming over the other rocks)
+    this.life.drawFloor(this.floor, lf, () => this.octo.draw(this.floor, f.pal, 'sand')); // at home, the rest: under the coral
+    this.octo.draw(this.floor, f.pal, 'top');   // swimming, the rest: over the other rocks
     this.water(f);
     this.life.drawKelp(this, lf);
     if (this.giant) this.drawGiant(f);

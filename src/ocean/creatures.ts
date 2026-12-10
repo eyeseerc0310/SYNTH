@@ -81,7 +81,7 @@ export interface Turtle {
  * `calm`: till it can be startled again; `gx`, `gy`: where it's pottering
  * to; `next`: when it picks another.
  */
-export interface Puffer { x: number; y: number; a: number; ph: number; out: boolean; puff: number; hold: number; calm: number; gx: number; gy: number; next: number }
+export interface Puffer { x: number; y: number; a: number; ph: number; out: boolean; puff: number; hold: number; calm: number; gx: number; gy: number; next: number; run: number; runA: number }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
 /** A shell of the Shells layer, out on the open sand: it glints when it rings. */
@@ -462,7 +462,24 @@ export class Life {
       p.calm = Math.max(0, p.calm - dt);
       if (p.hold > 0) { p.puff = Math.min(1, p.puff + dt / 0.38); if (p.puff >= 1) p.hold -= dt; }
       else p.puff = Math.max(0, p.puff - dt * 0.22);
-      p.ph += dt * (9 + 5 * p.puff); // the fins whir (faster, keeping its place, when it's a ball)
+      // startled, like the fish (a touch on the water, a stir, a shell's bell nearby): it darts off away from it
+      let sx = 0, sy = 0;
+      for (const q of scares) {
+        const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy) || 1;
+        if (d < 60) { const kk = q.s * (1 - d / 60); sx += (dx / d) * kk; sy += (dy / d) * kk; }
+      }
+      const scared = Math.hypot(sx, sy);
+      if (scared > 0.03 && !p.out) {
+        p.runA = Math.atan2(sy, sx);
+        p.run = Math.max(p.run, Math.min(1, scared * 3));
+        // and makes for somewhere well away from it
+        p.gx = Math.max(W * 0.08, Math.min(W * 0.92, p.x + Math.cos(p.runA) * 70));
+        p.gy = Math.max(H * 0.1, Math.min(H * 0.9, p.y + Math.sin(p.runA) * 70));
+        p.next = f.t + 4 + r() * 3;
+      }
+      p.run *= Math.exp(-dt / 1);
+      if (p.run < 0.02) p.run = 0;
+      p.ph += dt * (9 + 5 * p.puff + 22 * p.run); // the fins whir (faster, keeping its place, when it's a ball; flat out when it's running)
       if (p.out) { // leaving: toward the nearest edge
         p.gx = p.x < W / 2 ? -40 : W + 40;
         p.gy = p.y;
@@ -471,12 +488,14 @@ export class Life {
         p.next = f.t + 5 + r() * 7;
       }
       const want = Math.atan2(p.gy - p.y, p.gx - p.x);
-      p.a += Math.atan2(Math.sin(want - p.a), Math.cos(want - p.a)) * Math.min(1, dt * 2.2) * (1 - 0.8 * p.puff);
+      const aim = p.run > 0.1 ? p.runA : want;
+      p.a += Math.atan2(Math.sin(aim - p.a), Math.cos(aim - p.a)) * Math.min(1, dt * (2.2 + 9 * p.run)) * (1 - 0.8 * p.puff);
       // it swims in little spurts, a push from its tail every so often, then a glide
       const kick = Math.max(0, Math.sin(p.ph * 0.3));
-      const sp = (8 + 9 * kick * kick) * (p.out ? 2 : 1) * (1 - 0.92 * p.puff);
-      p.x += (Math.cos(p.a) * sp + f.flowX * (0.08 + 0.3 * p.puff)) * dt;
-      p.y += (Math.sin(p.a) * sp + f.flowY * (0.08 + 0.3 * p.puff)) * dt;
+      const sp = (8 + 9 * kick * kick + 30 * p.run) * (p.out ? 2 : 1) * (1 - 0.92 * p.puff);
+      const dart = 18 * p.run * p.run * (1 - 0.92 * p.puff); // (a first shove away, before it's turned)
+      p.x += (Math.cos(p.a) * sp + Math.cos(p.runA) * dart + f.flowX * (0.08 + 0.3 * p.puff)) * dt;
+      p.y += (Math.sin(p.a) * sp + Math.sin(p.runA) * dart + f.flowY * (0.08 + 0.3 * p.puff)) * dt;
       const m = 16;
       if (p.x < -m || p.x > W + m || p.y < -m || p.y > H + m) {
         if (p.out) p.x = NaN; // gone
@@ -556,7 +575,7 @@ export class Life {
   private newPuffer(W: number, H: number, t: number): Puffer {
     const r = this.r;
     const left = r() < 0.5, y = H * (0.25 + r() * 0.5);
-    return { x: left ? -12 : W + 12, y, a: left ? 0 : Math.PI, ph: r() * TAU, out: false, puff: 0, hold: 0, calm: 0, gx: W * (0.25 + r() * 0.5), gy: H * (0.25 + r() * 0.5), next: t + 6 + r() * 8 };
+    return { x: left ? -12 : W + 12, y, a: left ? 0 : Math.PI, ph: r() * TAU, out: false, puff: 0, hold: 0, calm: 0, gx: W * (0.25 + r() * 0.5), gy: H * (0.25 + r() * 0.5), next: t + 6 + r() * 8, run: 0, runA: 0 };
   }
 
   private newTurtle(W: number, H: number): Turtle {
@@ -648,7 +667,7 @@ export class Life {
    * floor layer, which the water then shows bent by the waves, dimmer and
    * bluer where it's deeper, as it shows the sand.
    */
-  drawFloor(s: Surface, f: LifeFrame): void {
+  drawFloor(s: Surface, f: LifeFrame, beforeCoral?: () => void): void {
     const pal = f.pal;
     for (const d of this.details) {
       if (d.vis < 0.03) continue;
@@ -669,6 +688,7 @@ export class Life {
     const cols = rockTones(pal), edge = 1 - pal.bio; // in daylight, a darker edge against the bright sand
     this.rocks.forEach((rk, i) => drawShadow(s, this.rockSp[i], rk.u * s.W, rk.v * s.H, 1, 1, edge));
     this.drawShells(s, pal);
+    beforeCoral?.(); // (the octopus at home: its arms reach in under the coral)
     this.drawCoral(s, f);
     this.drawClam(s, pal);
     // the rocks on top: the coral grows up around them

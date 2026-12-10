@@ -18,8 +18,9 @@
 // open again. Near the new rock it stops stroking and glides on in under
 // it, its arms trailing, and peeks out again from there.
 //
-// It's drawn onto the sea floor in two parts: what's near its den before the
-// rocks (so the rock covers what's under it), the rest after them (so it
+// It's drawn onto the sea floor in parts: what's near its den before the
+// rocks (so the rock covers what's under it); the rest, at home, under the
+// coral (its arms reach in among it), or swimming, over everything (so it
 // swims over the other rocks); its ink goes into the water above.
 
 import { smooth } from './tide';
@@ -180,7 +181,7 @@ export class Octopus {
    */
   private homeAt(o: number, den = this.den): [number, number, number] {
     const k = this.rockAt(den);
-    const d = k.r * (0.1 + 0.85 * smooth(0.06, 0.24, o)) + smooth(0.25, 1, o) * (k.r * 0.4 + 10);
+    const d = k.r * (0.1 + 0.85 * smooth(0.06, 0.24, o)) + smooth(0.25, 1, o) * (k.r * 0.1 + 3); // (all the way out, it stays close by its rock)
     return [k.x + Math.cos(k.face) * d, k.y + Math.sin(k.face) * d, k.face];
   }
 
@@ -421,14 +422,17 @@ export class Octopus {
   }
 
   /**
-   * The octopus, on the sea floor: `over` false draws what's near its den
-   * (before the rocks), true the rest (after them).
+   * The octopus, on the sea floor: 'den' draws what's near its den (before
+   * the rocks; it works out the frame), 'sand' the rest while it's at home
+   * (before the coral), 'top' the rest while it swims (after the rocks).
    */
-  draw(s: Surface, pal: Palette, over: boolean): void {
+  draw(s: Surface, pal: Palette, layer: 'den' | 'sand' | 'top'): void {
     if (this.vis < 0.02) return;
-    if (!over) this.shape(pal);
+    if (layer === 'den') this.shape(pal);
+    else if ((layer === 'top') !== this.swim) return; // (at home it's under the coral; swimming, over it all)
+    const den = layer === 'den';
     for (const op of this.ops) {
-      if (this.under(op.x, op.y) === over) continue;
+      if (this.under(op.x, op.y) !== den) continue;
       if (op.k === 0) s.darken(op.x, op.y, op.a);
       else if (op.k === 1) s.blend(op.x, op.y, op.c, op.a);
       else s.add(op.x, op.y, op.c, op.a);
