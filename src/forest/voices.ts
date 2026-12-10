@@ -352,15 +352,26 @@ export function lead(ctx: Ctx, out: AudioNode, t: number, dur: number, note: num
   const g = gainAt(ctx);
   const end = t + dur;
   if (sound === 'bell') {
-    const c = ctx.createOscillator(), m = ctx.createOscillator(), mg = gainAt(ctx);
-    c.frequency.value = f;
-    m.frequency.value = f * 3.5;
-    mg.gain.setValueAtTime(f * 3.2, t);
-    mg.gain.setTargetAtTime(f * 0.2, t, 0.12);
-    m.connect(mg).connect(c.frequency);
-    hitEnv(g, t, vel * 0.22, Math.max(0.9, dur * 1.5), 0.002);
-    c.connect(g).connect(out);
-    for (const x of [c, m]) { x.start(t); x.stop(t + Math.max(0.9, dur * 1.5) * 1.6); }
+    // a bell whose overtones are the note's own (its octave, the fifth above
+    // that, two octaves), so every bit of it is in the key: bright as it's
+    // struck, the upper ones dying first; it rings for its note and dies away
+    // as the note ends, never on over the next one
+    const ring = Math.min(1.4, Math.max(0.35, dur * 1.2));
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vel * 0.2, t + 0.002);
+    g.gain.setTargetAtTime(0, t + 0.002, ring / 4);
+    g.gain.setTargetAtTime(0, t + dur, 0.06);
+    const oscs: OscillatorNode[] = [];
+    for (const [k, lvl, tc] of [[1, 1, 9], [2, 0.38, ring / 7], [3, 0.16, 0.12], [4, 0.14, 0.05]] as const) {
+      const o = ctx.createOscillator(), pg = gainAt(ctx);
+      o.frequency.value = f * k;
+      pg.gain.setValueAtTime(lvl, t);
+      pg.gain.setTargetAtTime(0, t, tc);
+      o.connect(pg).connect(g);
+      oscs.push(o);
+    }
+    g.connect(out);
+    for (const o of oscs) { o.start(t); o.stop(t + dur + 0.5); }
     return;
   }
   const o = ctx.createOscillator();
