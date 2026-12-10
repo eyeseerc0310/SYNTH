@@ -62,6 +62,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // ---------- the pieces ----------
   const scene = new Scene();
   const audio = new OceanAudio(params());
+  scene.octo.onInk = () => audio.inkNow(); // a turtle came too close: the ink's sound
   audio.set(params());
   const body = document.body;
   /** Something changed: the sound glides to it, and it's remembered. */

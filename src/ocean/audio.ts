@@ -16,8 +16,8 @@
 // sing a few notes like an aeolian harp, a whale sings. The octopus answers
 // each new chord, its arms curling one after another, each a soft watery
 // note of the chord (a rippling run), and now and then curls just one; on
-// a big moment (thunder, a whale, the biggest wave of a set) it puffs ink
-// with a deep, muffled swell. At night, stirring the water lights up the
+// a big moment (thunder, a whale, the biggest wave of a set), or when a
+// turtle comes too close, it puffs ink with a deep, muffled swell. At night, stirring the water lights up the
 // plankton: tiny high twinkles of the key as your finger moves.
 // In a background tab timers only run about once a second, so we look 4 s
 // ahead there and the sound never stutters.
@@ -627,6 +627,15 @@ export class OceanAudio {
     const root = 36 + (this.chordNow[0] % 12);
     V.ink(this.ctx!, this.bus.octopus, t, hz(root), 0.9, rnd(-0.3, 0.3), this.buf.brown);
     this.emit('ink', t, root, 1, 0);
+  }
+
+  /** The octopus inked because a turtle came too close (the picture already shows it): its sound, now. */
+  inkNow(): void {
+    if (!this.running || this.amt.octopus < 0.05) return;
+    const t = this.ctx!.currentTime + 0.02;
+    this.inkAt = Math.max(this.inkAt, t);
+    const root = 36 + (this.chordNow[0] % 12);
+    V.ink(this.ctx!, this.bus.octopus, t, hz(root), 0.9, rnd(-0.3, 0.3), this.buf.brown);
   }
 
   // ---------- for the picture ----------

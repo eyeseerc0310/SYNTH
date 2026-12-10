@@ -63,13 +63,14 @@ interface Fish { x: number; y: number; vx: number; vy: number; ph: number; flash
 interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; seed: number; ox: number; oy: number; dart: number; lastPluck: number; spawnT: number }
 /**
  * A sea turtle. The scene (scene.ts) feeds it jellyfish: `food` is the bit of
- * one it'll bite next (it turns to it and slows as its mouth gets there); `bite` is the time
+ * one it'll bite next (it turns to it; once it has hold of it, it swims on
+ * with it, a little slower); `bite` is the time
  * since it last snapped its head forward; `meal`, `chew` and `rest` are the
  * scene's own notes (which jellyfish, the next bite, a pause after eating).
  */
 export interface Turtle {
   x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number;
-  food?: { x: number; y: number; gap: number }; bite?: number; meal?: number; chew?: number; rest?: number;
+  food?: { x: number; y: number; gap: number; held: boolean }; bite?: number; meal?: number; chew?: number; rest?: number;
 }
 interface Crab { home: number; x: number; y: number; dir: number; walk: number; pause: number; ph: number; vis: number; on: boolean }
 interface Detail extends Anchor { kind: 'star' | 'shell'; rot: number; order: number; vis: number }
@@ -402,8 +403,8 @@ export class Life {
     else for (const t of staying.slice(turtles)) t.out = true;
     for (const t of this.turtles) {
       const surge = t.surge ?? 0;   // calling: a few quicker strokes
-      const eat = t.food && !t.out && !t.flee ? t.food : undefined; // eating: it holds still by the jellyfish
-      t.ph += dt * (t.out ? 3 : (1.4 + 2 * surge) * (eat ? 0.6 : 1));
+      const eat = t.food && !t.out && !t.flee ? t.food : undefined; // going for a jellyfish, or eating one as it swims
+      t.ph += dt * (t.out ? 3 : 1.4 + 2 * surge);
       if (surge) { t.surge = surge * Math.exp(-dt / 1.8); if (t.surge < 0.03) t.surge = 0; }
       t.a += Math.sin(f.t * 0.13 + t.ph * 0.1) * 0.12 * dt;
       if (t.out) { // leaving: turn toward the nearest edge and hurry
@@ -417,12 +418,11 @@ export class Life {
         if (t.flee < 0.05) t.flee = 0;
       }
       let hold = 1;
-      if (eat) { // it turns to the bit of jellyfish it'll bite next, and creeps up on it only once it faces it
+      if (eat && !eat.held) { // it turns to the jellyfish, easing off a little as it gets there to take it
         const want = Math.atan2(eat.y - t.y, eat.x - t.x), off = Math.atan2(Math.sin(want - t.a), Math.cos(want - t.a));
-        t.a += off * Math.min(1, dt * 1.6);
-        const face = Math.max(0, Math.cos(off));
-        hold = Math.max(0.04, Math.min(1, (eat.gap - 0.8) / 6) * face * face);
-      }
+        t.a += off * Math.min(1, dt * 1.8);
+        hold = Math.max(0.3, Math.cos(off)) * (eat.gap < 8 ? 0.8 : 1);
+      } else if (eat) hold = 0.8; // eating it as it swims
       const sp = (5 + 2 * Math.max(0, Math.sin(t.ph))) * (t.out ? 3 : 1) * (1 + (t.flee ?? 0) * 1.5 + surge * 0.9) * hold; // pushes with each stroke
       t.x += (Math.cos(t.a) * sp + f.flowX * 0.3) * dt;
       t.y += (Math.sin(t.a) * sp + f.flowY * 0.3) * dt;

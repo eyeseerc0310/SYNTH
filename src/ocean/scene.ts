@@ -92,7 +92,7 @@ interface Giant {
 
 const JELLY = 8;
 /** A bite out of a jellyfish: a circle of this radius (in the jellyfish's radius). */
-const BITE_R = 0.5;
+const BITE_R = 0.7;
 /** How far ahead of its mouth a turtle notices a jellyfish (pixels, past the bell's edge). */
 const SEEK = 22;
 /** How near (in the bell's radius) a point is to the nearest bite's centre: Infinity if none. */
@@ -467,7 +467,7 @@ export class Scene implements Surface {
     }
     for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
     this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
-    this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY);
+    this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY, this.life.turtles);
     // the plankton your finger lit: carried along a moment, then drifting with the current
     for (const p of this.glims) {
       p.life += dt;
@@ -492,10 +492,9 @@ export class Scene implements Surface {
       const thrust = Math.max(0, dBreath) * 5 + j.kick * 6;
       j.vx += (Math.cos(j.ang) * thrust + this.flowX * 0.25 + g.x * 4 - j.vx * 0.6) * dt;
       j.vy += (Math.sin(j.ang) * thrust + this.flowY * 0.25 + g.y * 4 - j.vy * 0.6) * dt;
-      if (j.held > 0) { // a turtle has hold of it
-        const k = Math.exp(-dt * 4 * j.held);
-        j.vx *= k; j.vy *= k;
+      if (j.held > 0) { // a turtle has hold of it: it goes where the turtle takes it (feed, below)
         j.held = Math.max(0, j.held - dt / 0.3);
+        if (j.held > 0.5) return;
       }
       carry(j, 1.5);
       j.x += j.vx * dt; j.y += j.vy * dt;
@@ -713,13 +712,14 @@ export class Scene implements Surface {
 
   /**
    * Sea turtles eat jellyfish. A jellyfish that drifts close in front of a
-   * turtle: the turtle turns to it, takes hold (it stops drifting) and bites
-   * a chunk out of the side nearest its mouth, then another every second or
-   * so, edging forward as the near side goes, till there's nothing left.
-   * Then it rests a little, and a new jellyfish drifts in from the edge.
+   * turtle: the turtle turns to it and takes hold of it with its beak, and
+   * swims on with it (a little slower), taking three quick bites as it goes:
+   * a chunk from the side at its mouth, then it pulls the rest back in and
+   * bites again, and the third bite is the rest. Then it rests a little, and a
+   * new jellyfish drifts in from the edge.
    */
   private feed(dt: number): void {
-    const r = this.rand;
+    const r = this.rand, snap = TURTLE_BITE * 0.45; // (the chunk comes away as the beak closes)
     for (const t of this.life.turtles) {
       if (t.bite !== undefined) { t.bite += dt; if (t.bite >= TURTLE_BITE) t.bite = undefined; }
       t.rest = Math.max(0, (t.rest ?? 0) - dt);
@@ -727,7 +727,7 @@ export class Scene implements Surface {
       const mx = t.x + ca * TURTLE_MOUTH, my = t.y + sa * TURTLE_MOUTH;
       let j = t.meal !== undefined ? this.jellies[t.meal] : undefined;
       // it lets go if it's touched, leaves, the jellyfish fades (the layer turned down), or they drift apart
-      if (j && (t.out || t.flee || j.vis < 0.6 || Math.hypot(j.x - mx, j.y - my) > j.r + SEEK + 8)) j = t.meal = undefined;
+      if (j && (t.out || t.flee || j.vis < 0.6 || Math.hypot(j.x - mx, j.y - my) > j.r + SEEK + 8)) { j = t.meal = undefined; t.food = undefined; }
       if (!j && !t.out && !t.flee && !t.rest) { // one close in front of it?
         let best = -1, bd = Infinity;
         this.jellies.forEach((q, i) => {
@@ -735,26 +735,32 @@ export class Scene implements Surface {
           const d = Math.hypot(q.x - mx, q.y - my) - q.r, dx = q.x - t.x, dy = q.y - t.y;
           if (d < SEEK && (dx * ca + dy * sa) > 0.35 * Math.hypot(dx, dy) && d < bd) { bd = d; best = i; }
         });
-        if (best >= 0) { t.meal = best; t.chew = 0.25; j = this.jellies[best]; }
+        if (best >= 0) { t.meal = best; j = this.jellies[best]; }
       }
       if (!j) { t.food = undefined; continue; }
       const p = this.nearest(j, mx, my);
-      if (p.d === Infinity || j.left < 0.2) { // all gone (the last shreds drift off)
+      let held = t.food?.held ?? false;
+      if (!held && p.d < 2.5 && Math.cos(Math.atan2(p.y - t.y, p.x - t.x) - t.a) > 0.8) { held = true; t.chew = 0.12; } // it takes hold
+      t.food = { x: p.x, y: p.y, gap: p.d, held };
+      if (!held) continue;
+      // it carries the jellyfish along at its mouth (and pulls what's left back in after each bite)
+      j.held = 1;
+      const k = 1 - Math.exp(-dt / 0.1);
+      const tx = mx + ca * 1.2 + (j.x - p.x), ty = my + sa * 1.2 + (j.y - p.y);
+      const nx = j.x + (tx - j.x) * k, ny = j.y + (ty - j.y) * k;
+      j.vx = (nx - j.x) / Math.max(dt, 1e-3); j.vy = (ny - j.y) / Math.max(dt, 1e-3);
+      j.x = nx; j.y = ny;
+      t.chew = (t.chew ?? 0) - dt;
+      if (t.chew <= 0 && t.bite === undefined) { t.bite = 0; t.chew = 0.5 + r() * 0.15; }
+      if (t.bite === undefined || t.bite < snap || t.bite - dt >= snap) continue;
+      if (j.bites.length >= 4) { // the third bite: the rest of it (the last shreds drift off)
         this.shred(j, 10);
         this.refill(j);
         t.food = t.meal = undefined;
-        t.rest = 3 + r() * 4;
+        t.rest = 4 + r() * 4;
         continue;
       }
-      j.held = 1;
-      t.food = { x: p.x, y: p.y, gap: p.d };
-      const facing = Math.cos(Math.atan2(p.y - t.y, p.x - t.x) - t.a) > 0.85;
-      if (p.d < 2 && facing) {
-        t.chew = (t.chew ?? 0) - dt;
-        if (t.chew <= 0 && t.bite === undefined) { t.bite = 0; t.chew = 0.8 + r() * 0.5; }
-      }
-      // the chunk comes away as the beak closes
-      if (t.bite !== undefined && t.bite >= TURTLE_BITE * 0.45 && t.bite - dt < TURTLE_BITE * 0.45) this.chomp(j, p.x, p.y, mx, my, t);
+      this.chomp(j, p.x, p.y, mx, my, t);
     }
   }
 
@@ -780,25 +786,26 @@ export class Scene implements Surface {
   private chomp(j: Jelly, px: number, py: number, mx: number, my: number, t: Turtle): void {
     const r = this.rand;
     const a = Math.atan2(my - py, mx - px) + (r() - 0.5) * 0.5; // toward the mouth, give or take
-    // a mouthful: from the nearest bit, into the bell (away from the mouth, or
-    // toward the bulk of what's left), whichever takes the most
+    // a mouthful, about a third of it: from the nearest bit, into the bell (away
+    // from the mouth, or toward the bulk of what's left), as near a third as it can
     const R = Math.ceil(j.r), pu = (px - j.x) / j.r, pv = (py - j.y) / j.r;
     const left: [number, number][] = [];
-    let cu = 0, cv = 0;
+    let cu = 0, cv = 0, all = 0;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       if (dx * dx + dy * dy > j.r * j.r) continue;
+      all++;
       const x = dx / j.r, y = dy / j.r;
       if (nibbled(j, x, y) >= BITE_R) { left.push([x, y]); cu += x; cv += y; }
     }
     cu /= Math.max(1, left.length); cv /= Math.max(1, left.length);
     const toBulk = Math.atan2(cv - pv, cu - pu);
-    let bu = pu, bv = pv, most = -1;
+    let bu = pu, bv = pv, miss = Infinity;
     for (const dir of [a + Math.PI, toBulk]) {
-      for (const deep of [0.12, 0.24, 0.36]) {
+      for (const deep of [0.12, 0.24, 0.36, 0.5, 0.64]) {
         const u = pu + Math.cos(dir) * deep, v = pv + Math.sin(dir) * deep;
         let n = 0;
         for (const [x, y] of left) if (Math.hypot(x - u, y - v) < BITE_R) n++;
-        if (n > most) { most = n; bu = u; bv = v; }
+        if (Math.abs(n - all / 3) < miss) { miss = Math.abs(n - all / 3); bu = u; bv = v; }
       }
     }
     j.bites.push(bu, bv);

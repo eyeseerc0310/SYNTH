@@ -7,6 +7,11 @@
 // a real octopus's does). On a big moment it blanches, puffs a cloud of ink,
 // darts back under its rock, and a few seconds later creeps out again.
 //
+// It's wary of the turtles. One that comes close, it inks and darts in under
+// its rock, and stays in till the turtle's gone. It won't move house with a
+// turtle about, picks a way that keeps clear of them, and if one swims across
+// its way anyway, it inks and makes for the nearest rock clear of it.
+//
 // Now and then it moves house: it swims to another of the bigger rocks,
 // mantle first. Each stroke its arms open slowly and snap shut, and the snap
 // is what drives it: it surges forward as they close, and slows as they
@@ -33,10 +38,18 @@ const INK: RGB = [22, 18, 34];
 const ARRIVE = 0.7;
 /** How fast it goes in under the new rock (px a second): the pace it slips under at, as it gets there. */
 const ENTER = 14;
+/** A turtle this near (px, from its shell or head to the octopus's head) and it inks. */
+const SCARE = 20;
+/** Till a turtle's this far from its rock (px) it stays in. */
+const CLEAR = 38;
+/** How clear of the turtles (px) its way to another rock must be. */
+const WIDE = 26;
 /** Slow, then faster, then slow. */
 const ease = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp01(x));
 
 interface Blob { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number }
+/** A turtle, as the octopus sees it: where, and which way it's heading. */
+export interface Swimmer { x: number; y: number; a: number }
 /** One thing drawn: darken (k 0), blend (1) or add (2) at a pixel. */
 interface Op { k: number; x: number; y: number; c: RGB; a: number }
 
@@ -81,6 +94,12 @@ export class Octopus {
   private pose = 0;                         // 0 its pose at home … 1 swimming (eased between)
   private boost = 0;                        // seconds of hurrying (inked while swimming)
   private ops: Op[] = [];
+  /** The turtles about (this frame). */
+  private turtles: readonly Swimmer[] = [];
+  private look = 0;                         // till it next looks along its way for turtles (s)
+  private calm = 0;                         // till it can be startled into inking again (s)
+  /** It inked because of a turtle (for its sound). */
+  onInk?: () => void;
 
   /** Its homes: the bigger rocks on the open sand (after the reef's four); it starts under the biggest. */
   layout(rocks: Rock[]): void {
@@ -104,8 +123,8 @@ export class Octopus {
   }
 
   /** A big moment: ink, and back under the rock (or, swimming, a hurry on to the next). */
-  ink(): void {
-    if (this.vis < 0.2 || (!this.swim && this.out < 0.08)) return;
+  ink(): boolean {
+    if (this.vis < 0.2 || (!this.swim && this.out < 0.08)) return false;
     if (this.swim) this.boost = 3;
     else this.hide = 5.5;
     this.pale = 1;
@@ -115,6 +134,38 @@ export class Octopus {
       const a = this.a + (Math.random() - 0.5) * 2.6, sp = 6 + Math.random() * 18;
       this.blobs.push({ x: bx, y: by, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 1, life: 0, max: 3.5 + Math.random() * 2 });
     }
+    return true;
+  }
+
+  /** A turtle came too close: it inks (with its sound), not again for a few seconds. */
+  private startle(): void {
+    if (this.calm > 0) return;
+    this.calm = 4;
+    if (this.ink()) this.onInk?.();
+  }
+
+  /** How near (px) the nearest turtle's shell or head is to (x, y), with each where it'll be in `ahead` seconds. */
+  private turtleGap(x: number, y: number, ahead = 0): number {
+    let m = Infinity;
+    for (const t of this.turtles) {
+      const ca = Math.cos(t.a), sa = Math.sin(t.a), cx = t.x + ca * 6 * ahead, cy = t.y + sa * 6 * ahead;
+      // its length: from its tail to the tip of its beak
+      const ax = cx - ca * 9, ay = cy - sa * 9, bx = cx + ca * 12, by = cy + sa * 12;
+      const k = clamp01(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / 441);
+      m = Math.min(m, Math.hypot(x - ax - (bx - ax) * k, y - ay - (by - ay) * k));
+    }
+    return m;
+  }
+
+  /** How clear of the turtles a way is (px), from `from` px along it (as it'll be when it gets to each bit). */
+  private clearance(pts: Float32Array, from: number, speed = 40): number {
+    let m = Infinity;
+    for (let i = 0; i < pts.length / 3; i++) {
+      const d = pts[i * 3 + 2] - from;
+      if (d < 0) continue;
+      m = Math.min(m, this.turtleGap(pts[i * 3], pts[i * 3 + 1], d / speed));
+    }
+    return m;
   }
 
   private rockAt(r: Rock): { x: number; y: number; r: number; face: number } {
@@ -127,14 +178,16 @@ export class Octopus {
    * rock's edge (its eyes peeping out), then out on the sand, facing the
    * open water.
    */
-  private homeAt(o: number): [number, number, number] {
-    const k = this.rockAt(this.den);
+  private homeAt(o: number, den = this.den): [number, number, number] {
+    const k = this.rockAt(den);
     const d = k.r * (0.1 + 0.85 * smooth(0.06, 0.24, o)) + smooth(0.25, 1, o) * (k.r * 0.4 + 10);
     return [k.x + Math.cos(k.face) * d, k.y + Math.sin(k.face) * d, k.face];
   }
 
-  update(dt: number, amount: number, W: number, H: number, flowX: number, flowY: number): void {
+  update(dt: number, amount: number, W: number, H: number, flowX: number, flowY: number, turtles: readonly Swimmer[] = []): void {
     const k = (tc: number) => 1 - Math.exp(-dt / tc);
+    this.turtles = turtles;
+    this.calm = Math.max(0, this.calm - dt);
     if (this.swim && this.W && (W !== this.W || H !== this.H)) this.rescale(W / this.W, H / this.H);
     this.W = W; this.H = H;
     this.t += dt;
@@ -156,6 +209,12 @@ export class Octopus {
     // its pose: into the swimming one as it sets off; back, slowly while it slips under a new rock
     this.pose = this.swim ? Math.min(1, this.pose + dt / 0.6) : Math.max(0, this.pose - dt / (this.tuck > 0 ? 5 : 1.2));
     if (this.swim) { this.swimOn(dt); return; }
+    // a turtle: too close, and it inks and darts in; once in, it stays in till the turtle's gone
+    if (this.vis > 0.5 && turtles.length) {
+      if (this.out > 0.2 && this.turtleGap(this.hx, this.hy) < SCARE) this.startle();
+      const den = this.rockAt(this.den);
+      if ((this.out < 0.2 || this.hide > 0) && this.turtleGap(den.x, den.y) < CLEAR + den.r) this.hide = Math.max(this.hide, 1.5);
+    }
     // at home: it darts in, slips in gently under a rock it's just reached,
     // and creeps out in pulls
     const want = this.hide > 0 ? 0.04 : this.tuck > 0 ? 0.08 : 0.18 + 0.82 * smooth(0.05, 0.75, amount);
@@ -174,18 +233,54 @@ export class Octopus {
     }
   }
 
-  /** Off to another rock: out from this one, round, and in to that one from the open water. */
+  /**
+   * Off to another rock: out from this one, round, and in to that one from
+   * the open water; the nearer ones more often, and only by a way that keeps
+   * clear of the turtles (if there's none, it waits).
+   */
   private leave(): void {
     const others = this.homes.filter(r => r !== this.den);
-    // the nearer ones more often
     const from = this.rockAt(this.den);
-    const w = others.map(r => { const q = this.rockAt(r); return 1 / (40 + Math.hypot(q.x - from.x, q.y - from.y)); });
-    let pick = Math.random() * w.reduce((s, v) => s + v, 0), to = others[0];
-    for (let i = 0; i < others.length; i++) { pick -= w[i]; if (pick <= 0) { to = others[i]; break; } }
+    const ways = others.map(r => this.plan(r, this.hx, this.hy, from.face));
+    const w = others.map((r, i) => {
+      if (this.clearance(ways[i], 0) < WIDE) return 0;
+      const q = this.rockAt(r);
+      return 1 / (40 + Math.hypot(q.x - from.x, q.y - from.y));
+    });
+    const sum = w.reduce((s, v) => s + v, 0);
+    if (!sum) { this.roam = 4; return; }
+    let pick = Math.random() * sum, i = 0;
+    while (i < others.length - 1 && (pick -= w[i]) > 0) i++;
+    while (!w[i]) i--; // (rounding)
     this.old = this.den;
-    this.den = to;
-    const [ex, ey, eFace] = this.homeAt(ARRIVE);
-    const sx = this.hx, sy = this.hy, sFace = from.face;
+    this.den = others[i];
+    this.go(ways[i], false);
+  }
+
+  /**
+   * A turtle across its way (or about to be): it makes for the nearest rock
+   * it can reach keeping clear of it (inking first if the turtle's on it).
+   */
+  private veer(scared: boolean): void {
+    if (scared) this.startle();
+    const back = this.a; // its arms trail back the way it came; it's heading the other way
+    let best = -1, bd = Infinity;
+    const ways = this.homes.map(r => this.plan(r, this.hx, this.hy, back + Math.PI));
+    this.homes.forEach((r, i) => {
+      const clear = this.clearance(ways[i], 0);
+      const q = this.rockAt(r), d = Math.hypot(q.x - this.hx, q.y - this.hy) + (clear < WIDE * 0.6 ? 1e4 : 0); // a clear way first
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best < 0) return;
+    if (this.homes[best] === this.den && !scared) return; // (its way's no worse than any)
+    this.den = this.homes[best];
+    this.go(ways[best], true);
+  }
+
+  /** Its way to a rock (x, y, distance along, at points along it): from (sx, sy) heading `dir`, in from the open water. */
+  private plan(to: Rock, sx: number, sy: number, dir: number): Float32Array {
+    const [ex, ey, eFace] = this.homeAt(ARRIVE, to);
+    const sFace = dir;
     const len = Math.hypot(ex - sx, ey - sy);
     // a curve: out from the old rock the way it faced, in to the new one from the way it faces
     const p1x = sx + Math.cos(sFace) * len * 0.4, p1y = sy + Math.sin(sFace) * len * 0.4;
@@ -199,11 +294,16 @@ export class Octopus {
       if (i) dist += Math.hypot(x - pts[(i - 1) * 3], y - pts[(i - 1) * 3 + 1]);
       pts[i * 3] = x; pts[i * 3 + 1] = y; pts[i * 3 + 2] = dist;
     }
+    return pts;
+  }
+
+  /** Off it goes along a way (already swimming: on from where it is, at the pace it's going). */
+  private go(pts: Float32Array, on: boolean): void {
     this.path = pts;
     this.gone = 0;
-    this.speed = 0;
-    this.stroke = 0;
+    if (!on) { this.speed = 0; this.stroke = 0; }
     this.gliding = false;
+    this.look = 0.25;
     this.swim = true;
   }
 
@@ -227,6 +327,16 @@ export class Octopus {
    * the new rock it finishes its stroke and glides on in.
    */
   private swimOn(dt: number): void {
+    // turtles: one right on it, and it inks and makes for the nearest rock clear
+    // of it; one about to cross its way, and it quietly makes for another
+    if (this.turtles.length && this.vis > 0.5) {
+      const left = this.path[this.path.length - 1] - this.gone;
+      if (this.turtleGap(this.hx, this.hy) < SCARE && this.calm <= 0) this.veer(true);
+      else if ((this.look -= dt) <= 0) {
+        this.look = 0.25;
+        if (left > 20 && this.clearance(this.path, this.gone) < WIDE * 0.7) this.veer(false);
+      }
+    }
     const pts = this.path, N = pts.length / 3 - 1, len = pts[N * 3 + 2];
     const prev = this.stroke;
     this.stroke = (this.stroke + dt / (this.boost > 0 ? 0.62 : 0.85)) % 1;
