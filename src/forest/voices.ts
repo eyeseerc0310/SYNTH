@@ -10,7 +10,7 @@
 //
 // PITCHED. Bass: sub (a pure low sine), pluck (a filtered saw) or acid (a
 // saw through a resonant filter, with accents and slides). Chords: pads,
-// stabs or soft electric keys. Lead: flute, square or bell. Arp: pluck, bell
+// stabs or soft electric keys. Lead: the dragonfly, flute, square or bell. Arp: pluck, bell
 // or glass. And the forest itself: wind, birds by day, crickets at night,
 // vinyl crackle, risers and reverse swells.
 
@@ -344,13 +344,52 @@ export function keys(ctx: Ctx, out: AudioNode, t: number, notes: number[], vel: 
 }
 
 // ---------- lead and arp ----------
-export type LeadSound = 'flute' | 'square' | 'bell';
+export type LeadSound = 'dragonfly' | 'flute' | 'square' | 'bell';
 export type ArpSound = 'pluck' | 'bell' | 'glass';
 
-export function lead(ctx: Ctx, out: AudioNode, t: number, dur: number, note: number, vel: number, sound: LeadSound, tone: number, bank: Bank): void {
+/** The lead's note; `from` (a note) slides into it from there. */
+export function lead(ctx: Ctx, out: AudioNode, t: number, dur: number, note: number, vel: number, sound: LeadSound, tone: number, bank: Bank, from: number | null = null): void {
   const f = hz(note);
   const g = gainAt(ctx);
   const end = t + dur;
+  if (sound === 'dragonfly') {
+    // the dragonfly: a soft, round whistle. A triangle, a sine a hair sharp
+    // beside it (so it shimmers) and a faint octave above, bright as it sets
+    // off and mellowing as it holds. It scoops up into each note (or slides
+    // in from the last one, when it darts), and a slow vibrato comes in on the
+    // long ones. Every part of it is the note itself, so it's always in key.
+    const slide = from !== null ? Math.min(0.06, dur * 0.4) : 0.025;
+    const f0 = from !== null ? hz(from) : f * Math.pow(2, -0.25 / 12);
+    const pk = vel * 0.16;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(pk, t + (from !== null ? 0.012 : 0.018));
+    g.gain.setTargetAtTime(pk * 0.8, t + 0.03, 0.3);
+    g.gain.setTargetAtTime(0, end, 0.06);
+    const lp = filt(ctx, 'lowpass', 1, 0.5);
+    lp.frequency.setValueAtTime(Math.min(12000, f * 5 + 2400 * tone), t);
+    lp.frequency.setTargetAtTime(f * 2.5 + 1200 * tone, t + 0.02, 0.2);
+    const vib = ctx.createOscillator(), vg = gainAt(ctx);
+    vib.frequency.value = 5;
+    vg.gain.setValueAtTime(0, t);
+    if (dur > 0.45) { vg.gain.setValueAtTime(0, t + 0.3); vg.gain.linearRampToValueAtTime(0.005, t + Math.min(dur, 0.75)); }
+    vib.connect(vg);
+    const oscs: OscillatorNode[] = [vib];
+    for (const [type, k, lvl, cents] of [['triangle', 1, 1, 0], ['sine', 1, 0.6, 7], ['sine', 2, 0.1, 0]] as const) {
+      const o = ctx.createOscillator(), og = gainAt(ctx), depth = gainAt(ctx);
+      o.type = type;
+      o.detune.value = cents;
+      o.frequency.setValueAtTime(f0 * k, t);
+      o.frequency.exponentialRampToValueAtTime(f * k, t + slide);
+      og.gain.value = lvl;
+      depth.gain.value = f * k;                   // the vibrato, as a share of the note
+      vg.connect(depth).connect(o.frequency);
+      o.connect(og).connect(lp);
+      oscs.push(o);
+    }
+    lp.connect(g).connect(out);
+    for (const o of oscs) { o.start(t); o.stop(end + 0.5); }
+    return;
+  }
   if (sound === 'bell') {
     // a bell whose overtones are the note's own (its octave, the fifth above
     // that, two octaves), so every bit of it is in the key: bright as it's

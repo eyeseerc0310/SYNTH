@@ -9,7 +9,7 @@
 //   perc     crickets flick, pebbles tick
 //   bass     worms ripple, roots glow along their length
 //   chords   flowers open and close, their colour following the chord
-//   lead     a butterfly (or the dragonfly) flies the tune: higher notes
+//   lead     the dragonfly (or a butterfly) flies the tune: higher notes
 //            further up the screen; its path traces the melody
 //   arp      fireflies blink in turn
 //   texture  leaves drift down, dew gathers on the web, gusts sway the ferns
@@ -51,7 +51,7 @@ export const hitEnv = (age: number, rel = 0.2, att = 0.025): number => (age < 0 
 const springEnv = (age: number, rel = 0.28, hz = 2.4): number => (age < 0 ? 0 : age < 0.03 ? age / 0.03 : Math.exp(-(age - 0.03) / rel) * Math.cos((age - 0.03) * hz * TAU));
 const FAR = 99;
 
-export type LeadLook = 'flute' | 'square' | 'bell';
+export type LeadLook = 'dragonfly' | 'flute' | 'square' | 'bell';
 
 export interface Frame {
   dt: number;        // seconds since the last frame (slows to 0 while paused)
@@ -62,7 +62,7 @@ export interface Frame {
   events: BeatEvent[];
   bugs: number;      // the Bug amount setting, 0–1
   beat: number;      // one beat (s)
-  lead: LeadLook;    // the lead's sound: a dragonfly for the square, else a butterfly
+  lead: LeadLook;    // the lead's sound: a dragonfly for its own sound (and the square), else a butterfly
   calm: boolean;     // reduced motion: smaller moves, no flashes
 }
 
@@ -886,7 +886,7 @@ export class Scene {
 
   private updateFlyers(f: Frame, first: boolean): void {
     const dt = f.dt, { W, H } = this;
-    const wantDragon = f.lead === 'square';
+    const wantDragon = f.lead === 'dragonfly' || f.lead === 'square';
     const want = f.amt.lead > 0.05 && f.bugs > 0.02;
     for (const fy of this.flyers) if (!want || fy.dragon !== wantDragon) {
       if (!fy.leaving) { fy.leaving = true; fy.land = -1; fy.tx = fy.x < W / 2 ? -30 : W + 30; fy.ty = fy.y - H * 0.3; }

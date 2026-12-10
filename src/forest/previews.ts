@@ -19,7 +19,7 @@ function* draw(look: Look): Generator<void, ImageData> {
   yield;
   const mix = Object.fromEntries(LAYERS.map(L => [L, look.mix[L] / 100])) as Mix;
   const I = look.intensity / 100;
-  const f: Frame = { dt: 0, now: 0, I, amt: amounts(I, mix), pal: PALETTES[Math.min(look.palette, PALETTES.length - 1)], events: [], bugs: 0.7, beat: 0.6, lead: 'flute', calm: true };
+  const f: Frame = { dt: 0, now: 0, I, amt: amounts(I, mix), pal: PALETTES[Math.min(look.palette, PALETTES.length - 1)], events: [], bugs: 0.7, beat: 0.6, lead: 'dragonfly', calm: true };
   sc.update(f);
   for (let i = 0; i < 6; i++) { sc.update({ ...f, dt: 0.25 }); yield; }
   sc.render(f);

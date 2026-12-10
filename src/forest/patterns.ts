@@ -36,6 +36,8 @@ export interface Style {
   bassLine: string[];
   /** Chord stabs (for stab and keys): X on, x softer, small o maybe. */
   stabs: string[];
+  /** The dragonfly's rhythms (the lead), half a bar each: X a note, - held, . a rest. */
+  lead: string[];
   delay: number;          // how much echo the style likes (0–1)
   /** A level trim (dB) so every style plays about as loud as the others (measured at its preset, in the groove: about −15 dB). */
   trim: number;
@@ -50,6 +52,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['..........k.....', 's.s.s.s.s.s.s.s.', '......w.......k.'],
     bassLine: ['R......5..R.....', 'R.......R.3.....', 'R......5..r...O.'],
     stabs: ['X.......x.......', 'X......x..o.....', 'X.....o.x.......'],
+    lead: ['X---X---', 'X-----X-', 'X-X-X---', '..X-X---', 'X-------', 'X-X-X-X-', '..X---X-'],
     delay: 0.25, trim: -4.2,
   },
   house: {
@@ -60,6 +63,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['s.s.s.s.s.s.s.s.', '.k.w...k.k.w....', '......t.......t.'],
     bassLine: ['..R...R...R...R.', '..R..rR...R..5R.', '.rR...O...R...5.'],
     stabs: ['...x..x....x..x.', '..X.....X.....o.', '...X......X.....'],
+    lead: ['..X-..X-', 'X--X--X-', '..X---X-', 'X-X-..X-', 'X-------', '..X-X-X-', 'X---..X-'],
     delay: 0.3, trim: 0.5,
   },
   dub: {
@@ -70,6 +74,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['......w.......w.', '..k...k...k...k.', '.......t......t.'],
     bassLine: ['R..R....5..O....', 'R.....R.5...3...', 'R...R..5..O..R..'],
     stabs: ['..X...X...X...X.', '..X...X...X...o.'],
+    lead: ['X-------', 'X-----X-', '..X-----', 'X---....', 'X--X----', '..X---X-'],
     delay: 0.7, trim: -5.6,
   },
   down: {
@@ -80,6 +85,7 @@ export const STYLES: Record<StyleId, Style> = {
     perc: ['s.ss.ss.s.ss.ss.', '...w.......w....', 'k.....k.....k...'],
     bassLine: ['R.....R...5.....', 'R.....r...5...3.', 'R..r..R...5.....'],
     stabs: ['X.......X.......'],
+    lead: ['X---X---', 'X-----X-', 'X-------', 'X-X-X---', '..X-X---', 'X---..X-'],
     delay: 0.4, trim: 4.5,
   },
 };

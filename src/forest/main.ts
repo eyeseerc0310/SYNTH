@@ -95,9 +95,9 @@ export function mountForest(host: HTMLElement, opts: MountOptions = {}): ForestH
   // presets: one tap sets everything
   const PRESETS: Record<string, Preset | (() => Preset)> = {
     Glade: GLADE,
-    Puddle: { title: 'Dub Puddle', style: 'dub', intensity: 64, palette: 2, key: 0, mood: 0, lead: 'bell', arp: 'pluck', reverb: 60, delay: 85, tone: 40, busy: 35, mix: M(85, 70, 55, 60, 100, 75, 40, 30, 60) },
-    // a slow, warm night groove: soft drums, round bass, dreamy pads, a gentle bell over the top
-    Firefly: { title: 'Firefly Night', style: 'down', intensity: 62, palette: 3, key: 3, mood: 2, lead: 'bell', arp: 'pluck', reverb: 65, delay: 45, tone: 46, busy: 35, mix: M(68, 55, 55, 50, 68, 88, 52, 58, 60) },
+    Puddle: { title: 'Dub Puddle', style: 'dub', intensity: 64, palette: 2, key: 0, mood: 0, lead: 'dragonfly', arp: 'pluck', reverb: 60, delay: 85, tone: 40, busy: 35, mix: M(85, 70, 55, 60, 100, 75, 40, 30, 60) },
+    // a slow, warm night groove: soft drums, round bass, dreamy pads, the dragonfly's whistle over the top
+    Firefly: { title: 'Firefly Night', style: 'down', intensity: 62, palette: 3, key: 3, mood: 2, lead: 'dragonfly', arp: 'pluck', reverb: 65, delay: 45, tone: 46, busy: 35, mix: M(68, 55, 55, 50, 68, 88, 52, 58, 60) },
     Clear: () => ({
       title: 'Clear', style: s.style, intensity: s.intensity, palette: s.palette, key: s.key, mood: s.mood, lead: s.lead, arp: s.arp,
       reverb: s.reverb, delay: s.delay, tone: s.tone, busy: s.busy, bpm: s.bpm, swing: s.swing, kit: s.kit, bassSound: s.bassSound,
