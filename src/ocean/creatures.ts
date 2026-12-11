@@ -71,7 +71,16 @@ interface School { kind: 0 | 1 | 2; max: number; start: number; fish: Fish[]; se
 export interface Turtle {
   x: number; y: number; a: number; ph: number; out: boolean; flee?: number; fleeA?: number; surge?: number;
   food?: { x: number; y: number; gap: number; held: boolean }; bite?: number; meal?: number; chew?: number; rest?: number;
+  /** Coming up for air: how high it is (0 down by the sand … 1 at the surface), till its next trip up (s), how far into this one (s). */
+  up?: number; air?: number; trip?: number;
 }
+/** A trip up for air: rising (s), at the surface (s), sinking back (s); the breath, just after it gets there. */
+const RISE = 3.6, TOP = 1.7, SINK = 4.4, BREATH = RISE + 0.15;
+/** How high a turtle is `tau` s into its trip up (0–1): slow, then faster, then slow, each way. */
+const upAt = (tau: number) => {
+  const e = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, x)));
+  return tau < RISE ? e(tau / RISE) : tau < RISE + TOP ? 1 : 1 - e((tau - RISE - TOP) / SINK);
+};
 /**
  * A pufferfish (the Fish layer: two past 70, a third past 90). It potters
  * about on its own, slowly, fins whirring, toward one spot and then another.
@@ -110,6 +119,8 @@ export class Life {
   clam: Clam | null = null;
   /** A pufferfish blew itself up by itself (at a turtle or the octopus): for its sound. */
   onPuff?: (x: number, y: number) => void;
+  /** A turtle got to the surface and took a breath, at (x, y): a ring on the water, and its sound. */
+  onBreath?: (x: number, y: number) => void;
   /** The wind's run along the shells: when its last note was, on which shell, which way it's going. */
   private run: { t: number; at: Shell | null; dir: number } = { t: -9, at: null, dir: 1 };
   private r: () => number;
@@ -422,7 +433,19 @@ export class Life {
     for (const t of this.turtles) {
       const surge = t.surge ?? 0;   // calling: a few quicker strokes
       const eat = t.food && !t.out && !t.flee ? t.food : undefined; // going for a jellyfish, or eating one as it swims
-      t.ph += dt * (t.out ? 3 : 1.4 + 2 * surge);
+      // now and then it comes up for air: it rises toward the surface (bigger, brighter, its shadow falling
+      // further behind), takes a breath, and sinks back down (not while it's eating, leaving or scared)
+      t.air = (t.air ?? 20 + r() * 30) - dt;
+      if (t.trip === undefined && t.air <= 0 && !t.out && !t.flee && !t.food && t.meal === undefined) t.trip = 0;
+      if (t.trip !== undefined) {
+        const was = t.trip;
+        t.trip += dt;
+        if (was < BREATH && t.trip >= BREATH) this.onBreath?.(t.x + Math.cos(t.a) * TURTLE_MOUTH * 1.3, t.y + Math.sin(t.a) * TURTLE_MOUTH * 1.3); // (at its head)
+        if (t.trip >= RISE + TOP + SINK) { t.trip = undefined; t.air = 45 + r() * 45; }
+      }
+      t.up = t.trip === undefined ? 0 : upAt(t.trip);
+      const climb = t.trip !== undefined && t.trip < RISE ? Math.sin(Math.PI * t.trip / RISE) : 0; // (it strokes harder on the way up)
+      t.ph += dt * (t.out ? 3 : 1.4 + 2 * surge + 1.2 * climb);
       if (surge) { t.surge = surge * Math.exp(-dt / 1.8); if (t.surge < 0.03) t.surge = 0; }
       t.a += Math.sin(f.t * 0.13 + t.ph * 0.1) * 0.12 * dt;
       if (t.out) { // leaving: turn toward the nearest edge and hurry
@@ -512,7 +535,7 @@ export class Life {
     for (const p of this.puffers) {
       if (p.out || p.calm > 0 || p.hold > 0) continue;
       this.turtles.forEach((t, i) => {
-        if (t.out || p.calm > 0 || turtleGap(t, p.x, p.y) > 15 + 3 * p.puff) return;
+        if (t.out || p.calm > 0 || (t.up ?? 0) > 0.5 || turtleGap(t, p.x, p.y) > 15 + 3 * p.puff) return;
         this.startle(p);
         this.poke(POKE.turtle, i, p.x, p.y);
       });
@@ -830,17 +853,19 @@ export class Life {
     }
     // a turtle swims well above the sand: its shadow falls further off, and
     // softer, where the sand is deeper; the shape of its shell and flippers, turned with it
+    // (up near the surface, further off still, and fainter and softer)
     for (const t of this.turtles) {
-      const d = s.depthAt(t.x, t.y), ca = Math.cos(t.a), sa = Math.sin(t.a);
-      const cx = Math.round(t.x + 3 + 4 * d), cy = Math.round(t.y + 4 + 6 * d);
-      const soft = 0.18 + 0.22 * d; // the width of the soft edge, as a share of the shape
-      for (let dy = -14; dy <= 14; dy++) {
-        for (let dx = -14; dx <= 14; dx++) {
-          const u = (dx * ca + dy * sa) / TURTLE, v = (-dx * sa + dy * ca) / TURTLE;
+      const d = s.depthAt(t.x, t.y), ca = Math.cos(t.a), sa = Math.sin(t.a), up = t.up ?? 0;
+      const cx = Math.round(t.x + 3 + 4 * d + 11 * up), cy = Math.round(t.y + 4 + 6 * d + 15 * up);
+      const soft = Math.min(0.9, 0.18 + 0.22 * d + 0.4 * up); // the width of the soft edge, as a share of the shape
+      const sz = TURTLE * (1 + 0.12 * up), dark = 0.8 + 0.05 * d + 0.1 * up, M = 16;
+      for (let dy = -M; dy <= M; dy++) {
+        for (let dx = -M; dx <= M; dx++) {
+          const u = (dx * ca + dy * sa) / sz, v = (-dx * sa + dy * ca) / sz;
           const q = Math.min((u / 7.5) ** 2 + (v / 5.4) ** 2, ((u - 1.5) / 3.2) ** 2 + (v / 8.6) ** 2);
           if (q > 1) continue;
-          if (q < 1 - soft) s.darken(cx + dx, cy + dy, 0.8 + 0.05 * d);
-          else if (((cx + dx + cy + dy) & 1) === 0) s.darken(cx + dx, cy + dy, 0.88); // the soft edge, dithered
+          if (q < 1 - soft) s.darken(cx + dx, cy + dy, dark);
+          else if (((cx + dx + cy + dy) & 1) === 0) s.darken(cx + dx, cy + dy, Math.min(0.94, dark + 0.08)); // the soft edge, dithered
         }
       }
     }
@@ -852,7 +877,7 @@ export class Life {
     const lift = Math.min(1, 0.1 + f.level * 0.9) * 0.45; // louder → brighter
     const lit = (c: RGB, k: number): RGB => [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k];
     for (const p of this.puffers) this.drawPuffer(s, p, pal);
-    for (const t of this.turtles) this.drawTurtle(s, t, pal);
+    for (const t of this.turtles) if ((t.up ?? 0) <= 0.3) this.drawTurtle(s, t, pal);
     for (const sc of this.schools) {
       for (const p of sc.fish) {
         const sp = Math.hypot(p.vx, p.vy) || 1, dx = p.vx / sp, dy = p.vy / sp;
@@ -965,8 +990,15 @@ export class Life {
    * flippers that row (pale on the leading edge, darker at the tips); small
    * back flippers that kick out of time with them; a dark outline all round.
    */
+  /** The turtles up near the surface (drawn over everything else in the water: they're nearer us). */
+  drawHigh(s: Surface, pal: Palette): void {
+    for (const t of this.turtles) if ((t.up ?? 0) > 0.3) this.drawTurtle(s, t, pal);
+  }
+
   private drawTurtle(s: Surface, t: Turtle, pal: Palette): void {
     const ca = Math.cos(t.a), sa = Math.sin(t.a);
+    const up = t.up ?? 0, TS = TURTLE * (1 + 0.45 * up); // nearer the surface, nearer us: bigger
+    const sun = 0.1 * up * (1 - 0.6 * pal.bio);           // … and in brighter light
     const [shell, skin] = pal.turtle;
     const seam = shade(shell, -0.5), plate = shade(shell, 0.3), rimC = shade(shell, 0.12), rimSeam = shade(shell, -0.28);
     const skinL = shade(skin, 0.3), skinD = shade(skin, -0.35);
@@ -978,13 +1010,13 @@ export class Life {
     // the scutes' centres: three down the middle, two each side
     const SC: [number, number][] = [[2.8, 0], [-0.5, 0], [-3.8, 0]];
     for (const side of [-1, 1]) for (const u of [1.2, -2.3]) SC.push([u, side * 3.3]);
-    const R = 19, N = R * 2 + 1;
+    const R = Math.ceil(19 * TS / TURTLE), N = R * 2 + 1;
     const x0 = Math.floor(t.x) - R, y0 = Math.floor(t.y) - R;
     const grid: (RGB | null)[] = new Array(N * N).fill(null);
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const dx = x0 + i + 0.5 - t.x, dy = y0 + j + 0.5 - t.y;
-        const u = (dx * ca + dy * sa) / TURTLE, v = (-dx * sa + dy * ca) / TURTLE; // u: along the body (head at +), v: across
+        const u = (dx * ca + dy * sa) / TS, v = (-dx * sa + dy * ca) / TS; // u: along the body (head at +), v: across
         let c: RGB | null = null;
         // the shell: rounder in front, drawn out to a point behind
         const su = (u - 0.4) / (u > 0.4 ? 5.4 : 7.6), sv = v / 5.1;
@@ -1003,7 +1035,7 @@ export class Life {
             c = d2 - d1 < 0.5 ? seam : d1 < 1.1 ? plate : shell;
           }
           // the dome catches the light on its upper left and falls off below right
-          const hl = -(dx * 0.6 + dy * 0.8) / 6;
+          const hl = -(dx * 0.6 + dy * 0.8) / (6 * TS / TURTLE);
           if (hl > 0.4 && c !== seam) c = shade(c, 0.14);
           else if (hl < -0.45) c = shade(c, -0.14);
         } else {
@@ -1040,16 +1072,20 @@ export class Life {
         grid[j * N + i] = c;
       }
     }
+    const outline = 0.55 - 0.08 * up; // (crisper, nearer us)
     for (let j = 0; j < N; j++) {
       for (let i = 0; i < N; i++) {
         const c = grid[j * N + i];
-        if (c) { s.blend(x0 + i, y0 + j, c, 1); continue; }
+        if (c) { s.blend(x0 + i, y0 + j, sun > 0 ? mixRGB(c, SUNLIT, sun) : c, 1); continue; }
         const near = (i > 0 && grid[j * N + i - 1]) || (i < N - 1 && grid[j * N + i + 1]) || (j > 0 && grid[(j - 1) * N + i]) || (j < N - 1 && grid[(j + 1) * N + i]);
-        if (near) s.darken(x0 + i, y0 + j, 0.55);
+        if (near) s.darken(x0 + i, y0 + j, outline);
       }
     }
   }
 }
+
+/** The light near the surface (a turtle coming up for air is washed toward it). */
+const SUNLIT: RGB = [255, 252, 236];
 
 /** How near (px) a turtle's body (from its tail to the tip of its beak) is to (x, y). */
 function turtleGap(t: Turtle, x: number, y: number): number {

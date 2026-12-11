@@ -33,6 +33,8 @@ import { Caustics } from './caustics';
 import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { Life, swayOf, TURTLE_BITE, TURTLE_MOUTH, type Food, type LifeFrame, type Rock, type Scare, type Surface, type Turtle } from './creatures';
 import { Octopus } from './octopus';
+import { Eel, EEL_REACH } from './eel';
+import { Rays, type Threat } from './ray';
 
 export interface Frame {
   t: number;          // scene time, seconds
@@ -192,6 +194,12 @@ export class Scene implements Surface {
   private cv2!: Int32Array;
   readonly life: Life;
   readonly octo = new Octopus();
+  readonly eel = new Eel();
+  /** The eel snapped, at x (for its sound). */
+  onEelSnap?: (x: number) => void;
+  readonly rays = new Rays();
+  /** A stingray lifted off the sand (`lift`) or settled, at x (for its sound). */
+  onRay?: (x: number, lift: boolean, vel: number) => void;
   private glims: Glim[] = [];
   private jellies: Jelly[] = [];
   private crumbs: Crumb[] = [];
@@ -210,6 +218,7 @@ export class Scene implements Surface {
   private vent: Vent | null = null;
   private nextRay = -1;   // when the next ray may come (first set on the first update)
   private prevBreath = 0;
+  private night = false;  // (as of the last update: rings glow at night)
   private rand = rng(7);
   // what the sound set going
   private flowX = 0;            // the current, px/s
@@ -303,7 +312,13 @@ export class Scene implements Surface {
     }
     this.life.layout(this.rocks);
     this.octo.layout(this.rocks);
+    // the eel lives in the big rock the octopus doesn't start under
+    const big = this.rocks.filter(k => k.r >= 0.05).sort((p, q) => p.r - q.r);
+    this.eel.layout(big[0] ?? null);
+    this.eel.onSnap = (x, y) => { this.scares.push({ x, y, s: 0.9 }); this.onEelSnap?.(x); };
     this.layoutVent();
+    this.rays.layout(this.openSand());
+    this.rays.onSound = (x, lift, vel) => this.onRay?.(x, lift, vel);
     this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0, bites: [], left: 1, held: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
   }
@@ -315,14 +330,8 @@ export class Scene implements Surface {
    * so the rest of the sea is as it was.
    */
   private layoutVent(): void {
-    const r = rng(14), lf = this.life;
-    const things = [
-      ...this.rocks.map((k, i) => ({ u: k.u, v: k.v, m: k.r * (i < 4 ? 2.6 : 1.6) + 0.05 })),
-      ...lf.coral.map(c => ({ u: c.u + c.ox, v: c.v + c.oy / 0.56, m: 0.05 })),
-      ...lf.plants.filter(p => p.kind === 'kelp').map(p => ({ u: p.u, v: p.v, m: 0.06 })),
-      ...lf.shells.map(s => ({ u: s.u, v: s.v, m: 0.04 })),
-      ...(lf.clam ? [{ u: lf.clam.u, v: lf.clam.v, m: 0.07 }] : []),
-    ];
+    const r = rng(14);
+    const things = this.sandThings();
     let best = { u: 0.4, v: 0.5 }, bestD = -1;
     for (let k = 0; k < 80; k++) {
       const u = 0.22 + r() * 0.4, v = 0.3 + r() * 0.4;
@@ -363,12 +372,41 @@ export class Scene implements Surface {
     this.vent = { ...best, ang, len, x: 0, y: 0, vis: 0, cells: [...cells.values()], rim: [...rim.values()], pebbles };
   }
 
+  /** What lies on the sand, and how much room each wants (in screen widths: a height is about 0.56 of one). */
+  private sandThings(): { u: number; v: number; m: number }[] {
+    const lf = this.life;
+    return [
+      ...this.rocks.map((k, i) => ({ u: k.u, v: k.v, m: k.r * (i < 4 ? 2.6 : 1.6) + 0.05 })),
+      ...lf.coral.map(c => ({ u: c.u + c.ox, v: c.v + c.oy / 0.56, m: 0.05 })),
+      ...lf.plants.filter(p => p.kind === 'kelp').map(p => ({ u: p.u, v: p.v, m: 0.06 })),
+      ...lf.shells.map(s => ({ u: s.u, v: s.v, m: 0.04 })),
+      ...(lf.clam ? [{ u: lf.clam.u, v: lf.clam.v, m: 0.07 }] : []),
+    ];
+  }
+
+  /**
+   * Patches of open sand for the stingrays to bury themselves in: clear of
+   * everything on the sand (the vent too) and of each other. Their own random
+   * numbers, so the rest of the sea is as it was.
+   */
+  private openSand(): { u: number; v: number }[] {
+    const r = rng(16), vt = this.vent;
+    const things = [...this.sandThings(), ...(vt ? [{ u: vt.u, v: vt.v, m: 0.06 }] : [])];
+    const out: { u: number; v: number }[] = [];
+    for (let k = 0; k < 400 && out.length < 14; k++) {
+      const u = 0.08 + r() * 0.84, v = 0.14 + r() * 0.72;
+      if (things.every(t => Math.hypot(u - t.u, (v - t.v) * 0.56) - t.m > 0.035) && out.every(p => Math.hypot(u - p.u, (v - p.v) * 0.56) > 0.09)) out.push({ u, v });
+    }
+    return out;
+  }
+
   /** New size (the window changed): rebuild the seabed, keep the creatures where they were. */
   resize(W: number, H: number): void {
     const sx = this.W ? W / this.W : W, sy = this.H ? H / this.H : H;
     for (const o of [...this.jellies, ...this.specks]) { o.x *= sx; o.y *= sy; }
     for (const o of [...this.bubbles, ...this.sparks, ...this.rings, ...this.scares, ...this.stirs, ...this.wakes, ...this.flakes, ...this.glims, ...this.crumbs]) { o.x *= sx; o.y *= sy; }
     if (this.lastStir) { this.lastStir.x *= sx; this.lastStir.y *= sy; }
+    if (this.W) this.rays.resize(sx, sy);
     if (this.giant) { const g = this.giant; g.x0 *= sx; g.x1 *= sx; g.y0 *= sy; g.y1 *= sy; g.size *= Math.sqrt(sx * sy); }
     const first = !this.W;
     this.W = W;
@@ -473,6 +511,7 @@ export class Scene implements Surface {
     const dt = Math.min(0.1, f.dt);
     const I = f.I, a = f.amt;
     const storm = this.storm(f);
+    this.night = f.pal.bio > 0.5;
     const area = (W * H) / 32400;
     const r = this.rand;
     const ease = (v: number, to: number, tc: number) => v + (to - v) * (1 - Math.exp(-dt / tc));
@@ -547,9 +586,28 @@ export class Scene implements Surface {
     }
     for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
     this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
-    this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY, this.life.turtles);
-    // a pufferfish puffs up at the octopus coming too close (out on the sand, or swimming by), and it goes back to hide
+    this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY, this.life.turtles.filter(t => (t.up ?? 0) < 0.5)); // (one up for air is no bother)
+    // the eel: it breathes with the music, and snaps at a fish that strays in front of it
+    this.eel.update(dt, a.eel, W, H, f.breath, this.flowX, this.flowY);
+    this.octo.keepOff(this.eel.vis > 0.3 ? this.eel.home : null);
+    const ee = this.eel.state;
+    if (ee.out > 0.45 && !ee.snapping) {
+      const ca = Math.cos(this.eel.ha), sa = Math.sin(this.eel.ha);
+      search: for (const sc of this.life.schools) for (const p of sc.fish) {
+        if (p.out) continue;
+        const dx = p.x - this.eel.hx, dy = p.y - this.eel.hy, d = Math.hypot(dx, dy);
+        if (d < EEL_REACH && dx * ca + dy * sa > 0.3 * d && this.eel.snapAt(p.x, p.y)) break search;
+      }
+    }
     const os = this.octo.state;
+    // the stingrays: a turtle coming near, your touch, or the octopus swimming by, and they lift off the sand
+    const threats: Threat[] = [
+      ...this.life.turtles.filter(t => (t.up ?? 0) < 0.5).map(t => ({ x: t.x, y: t.y, r: 20 })),
+      ...this.scares.filter(q => q.s > 0.25).map(q => ({ x: q.x, y: q.y, r: 14 + 18 * Math.min(1, q.s) })),
+      ...(os.vis > 0.5 && os.swim ? [{ x: os.x, y: os.y, r: 22 }] : []),
+    ];
+    this.rays.update(dt, a.ray, W, H, threats, this.flowX, this.flowY);
+    // a pufferfish puffs up at the octopus coming too close (out on the sand, or swimming by), and it goes back to hide
     if (os.vis > 0.5 && (os.swim || os.out > 0.3)) {
       for (const p of this.life.puffers) {
         if (p.out || p.calm > 0 || p.hold > 0 || Math.hypot(p.x - os.x, p.y - os.y) > 14 + 3 * p.puff) continue;
@@ -767,6 +825,7 @@ export class Scene implements Surface {
           }
         } else if (e.idx === POKE.fish) this.scares.push({ x: px, y: py, s: 0.5 });
         else if (e.idx === POKE.giant) for (let i = 0; i < 5; i++) this.bubble(px + (r() - 0.5) * 8, py + (r() - 0.5) * 8);
+        else if (e.idx === POKE.eel) this.eel.tuck(); // it pulls back into its hole
         break;
       }
       case 'gust':
@@ -836,7 +895,7 @@ export class Scene implements Surface {
       let j = t.meal !== undefined ? this.jellies[t.meal] : undefined;
       // it lets go if it's touched, leaves, the jellyfish fades (the layer turned down), or they drift apart
       if (j && (t.out || t.flee || j.vis < 0.6 || Math.hypot(j.x - mx, j.y - my) > j.r + SEEK + 8)) { j = t.meal = undefined; t.food = undefined; }
-      if (!j && !t.out && !t.flee && !t.rest) { // one close in front of it?
+      if (!j && !t.out && !t.flee && !t.rest && t.trip === undefined) { // one close in front of it? (not while it's up for air)
         let best = -1, bd = Infinity;
         this.jellies.forEach((q, i) => {
           if (q.vis < 0.9 || q.held > 0.2) return;
@@ -959,6 +1018,17 @@ export class Scene implements Surface {
     this.bubbles.push({ x: x + (r() - 0.5) * 3, y: y + (r() - 0.5) * 3, vx: 0, vy: 0, life: 0, max: 2.5 + r() * 3 });
   }
 
+  /** A turtle breathing at the surface, at (x, y): a little spray, and the water rings out from it (a wide ring and a quick small one). */
+  breathRing(x: number, y: number): void {
+    const glow = this.night, r = this.rand;
+    this.rings.push({ x, y, life: 0, max: 2.8, r: 17, a: 0.85, glow });
+    this.rings.push({ x, y, life: 0, max: 1.3, r: 8, a: 0.8, glow });
+    for (let i = 0; i < 7; i++) {
+      const a = r() * Math.PI * 2, d = 1 + r() * 5;
+      this.sparks.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d, life: 0, max: 0.35 + r() * 0.5, b: 0.6 + r() * 0.4 });
+    }
+  }
+
   /**
    * The creature you'd be touching at (u, v) (0–1 on the screen): the one
    * whose edge is nearest, within r sea pixels; the giant only if nothing
@@ -973,6 +1043,8 @@ export class Scene implements Surface {
     };
     this.jellies.forEach((j, i) => { if (j.vis > 0.5) offer(POKE.jelly, i, j.x, j.y, j.r); });
     this.life.hits(offer);
+    const ee = this.eel.state;
+    if (this.eel.vis > 0.5 && ee.out > 0.2) offer(POKE.eel, 0, this.eel.hx, this.eel.hy, 4);
     if (!best && this.giant && this.giant.vis > 0.5) {
       const g = this.giantAt(this.giant, this.now);
       if (g.k > 0.1 && g.k < 0.9 && Math.hypot(g.x - x, g.y - y) < this.giant.size) best = { kind: POKE.giant, who: 0, x: g.x, y: g.y };
@@ -1007,13 +1079,16 @@ export class Scene implements Surface {
     this.octo.draw(this.floor, f.pal, 'den');   // near its den: under the rocks
     this.drawVent(f.pal);
     this.life.drawFloor(this.floor, lf, () => this.octo.draw(this.floor, f.pal, 'sand')); // at home, the rest: under the coral
+    this.eel.draw(this.floor, f.pal);           // the eel, out of its hole in the rock
     this.octo.draw(this.floor, f.pal, 'top');   // swimming, the rest: over the other rocks
     this.water(f);
+    this.rays.draw(this, f.pal);                // the stingrays, low over the sand (or in it)
     this.life.drawKelp(this, lf);
     if (this.giant) this.drawGiant(f);
     this.shadows();
     this.life.drawSwimmers(this, lf);
     this.creatures(f);
+    this.life.drawHigh(this, f.pal);            // a turtle up for air, over the rest
     this.octo.drawInk(this);
     this.surface(f);
     this.life.drawGlints(this, lf);
