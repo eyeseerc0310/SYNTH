@@ -24,7 +24,7 @@ export interface Settings {
   sceneSig: string;                    // … and what it set, to tell when you've changed it since
   version: number;                     // of the saved layout, for moving old saves forward
 }
-const DEFAULT_MIX: Mix = { waves: 70, music: 70, chimes: 55, fish: 65, turtle: 50, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50, octopus: 0, bubbles: 0, eel: 0, ray: 0 };
+const DEFAULT_MIX: Mix = { waves: 70, music: 70, chimes: 55, fish: 65, turtle: 50, coral: 60, plants: 70, jelly: 50, whale: 40, rain: 50, octopus: 0, bubbles: 0, ray: 0 };
 const defaults = (): Settings => ({
   intensity: 55, volume: 80, mix: { ...DEFAULT_MIX }, muted: [],
   key: 0, pace: 50, noiseTone: 40, reverb: 60, echo: 35,

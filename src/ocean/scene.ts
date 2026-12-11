@@ -33,7 +33,6 @@ import { Caustics } from './caustics';
 import { BAYER, fbm, hash, rng } from '../shared/noise';
 import { Life, swayOf, TURTLE_BITE, TURTLE_MOUTH, type Food, type LifeFrame, type Rock, type Scare, type Surface, type Turtle } from './creatures';
 import { Octopus } from './octopus';
-import { Eel, EEL_REACH } from './eel';
 import { Rays, type Threat } from './ray';
 
 export interface Frame {
@@ -194,9 +193,6 @@ export class Scene implements Surface {
   private cv2!: Int32Array;
   readonly life: Life;
   readonly octo = new Octopus();
-  readonly eel = new Eel();
-  /** The eel snapped, at x (for its sound). */
-  onEelSnap?: (x: number) => void;
   readonly rays = new Rays();
   /** A stingray lifted off the sand (`lift`) or settled, at x (for its sound). */
   onRay?: (x: number, lift: boolean, vel: number) => void;
@@ -312,12 +308,8 @@ export class Scene implements Surface {
     }
     this.life.layout(this.rocks);
     this.octo.layout(this.rocks);
-    // the eel lives in the big rock the octopus doesn't start under
-    const big = this.rocks.filter(k => k.r >= 0.05).sort((p, q) => p.r - q.r);
-    this.eel.layout(big[0] ?? null);
-    this.eel.onSnap = (x, y) => { this.scares.push({ x, y, s: 0.9 }); this.onEelSnap?.(x); };
     this.layoutVent();
-    this.rays.layout(this.openSand());
+    this.rays.clear = (x, y) => this.sandRoom(x, y);
     this.rays.onSound = (x, lift, vel) => this.onRay?.(x, lift, vel);
     this.jellies = Array.from({ length: JELLY }, () => ({ x: r(), y: r(), vx: 0, vy: 0, r: 3.5 + r() * 2.5, ang: r() * 6.28, vis: 0, kick: 0, flash: 0, bites: [], left: 1, held: 0 }));
     this.specks = Array.from({ length: 70 }, () => ({ x: r(), y: r(), vx: 0, vy: 0, a: 0.3 + r() * 0.4, vis: 0 }));
@@ -385,19 +377,21 @@ export class Scene implements Surface {
   }
 
   /**
-   * Patches of open sand for the stingrays to bury themselves in: clear of
-   * everything on the sand (the vent too) and of each other. Their own random
-   * numbers, so the rest of the sea is as it was.
+   * How much room there is at (x, y) for a stingray to bury itself (px): how
+   * far to the edge of the nearest thing lying on the sand (a rock, coral,
+   * kelp or weed, a shell or the clam, the bubble vent).
    */
-  private openSand(): { u: number; v: number }[] {
-    const r = rng(16), vt = this.vent;
-    const things = [...this.sandThings(), ...(vt ? [{ u: vt.u, v: vt.v, m: 0.06 }] : [])];
-    const out: { u: number; v: number }[] = [];
-    for (let k = 0; k < 400 && out.length < 14; k++) {
-      const u = 0.08 + r() * 0.84, v = 0.14 + r() * 0.72;
-      if (things.every(t => Math.hypot(u - t.u, (v - t.v) * 0.56) - t.m > 0.035) && out.every(p => Math.hypot(u - p.u, (v - p.v) * 0.56) > 0.09)) out.push({ u, v });
-    }
-    return out;
+  private sandRoom(x: number, y: number): number {
+    const { W, H } = this, lf = this.life, vt = this.vent;
+    let d = 999;
+    const by = (cx: number, cy: number, r: number) => { d = Math.min(d, Math.hypot(x - cx, y - cy) - r); };
+    for (const k of this.rocks) by(k.u * W, k.v * H, k.r * 240 * 1.1 + 2);
+    for (const c of lf.coral) by(c.x, c.y, 7);
+    for (const p of lf.plants) by(p.x, p.y, p.kind === 'kelp' ? 6 : 3);
+    for (const sh of lf.shells) by(sh.x, sh.y, 4);
+    if (lf.clam) by(lf.clam.x, lf.clam.y, 9);
+    if (vt) by(vt.u * W, vt.v * H, vt.len / 2 + 3);
+    return d;
   }
 
   /** New size (the window changed): rebuild the seabed, keep the creatures where they were. */
@@ -587,18 +581,6 @@ export class Scene implements Surface {
     for (const k of this.flakes) if (k.life >= k.max) k.gone = true;
     this.life.update(this.lifeFrame(f), this, this.scares, this.flakes);
     this.octo.update(dt, a.octopus, W, H, this.flowX, this.flowY, this.life.turtles.filter(t => (t.up ?? 0) < 0.5)); // (one up for air is no bother)
-    // the eel: it breathes with the music, and snaps at a fish that strays in front of it
-    this.eel.update(dt, a.eel, W, H, f.breath, this.flowX, this.flowY);
-    this.octo.keepOff(this.eel.vis > 0.3 ? this.eel.home : null);
-    const ee = this.eel.state;
-    if (ee.out > 0.45 && !ee.snapping) {
-      const ca = Math.cos(this.eel.ha), sa = Math.sin(this.eel.ha);
-      search: for (const sc of this.life.schools) for (const p of sc.fish) {
-        if (p.out) continue;
-        const dx = p.x - this.eel.hx, dy = p.y - this.eel.hy, d = Math.hypot(dx, dy);
-        if (d < EEL_REACH && dx * ca + dy * sa > 0.3 * d && this.eel.snapAt(p.x, p.y)) break search;
-      }
-    }
     const os = this.octo.state;
     // the stingrays: a turtle coming near, your touch, or the octopus swimming by, and they lift off the sand
     const threats: Threat[] = [
@@ -825,7 +807,6 @@ export class Scene implements Surface {
           }
         } else if (e.idx === POKE.fish) this.scares.push({ x: px, y: py, s: 0.5 });
         else if (e.idx === POKE.giant) for (let i = 0; i < 5; i++) this.bubble(px + (r() - 0.5) * 8, py + (r() - 0.5) * 8);
-        else if (e.idx === POKE.eel) this.eel.tuck(); // it pulls back into its hole
         break;
       }
       case 'gust':
@@ -1043,8 +1024,6 @@ export class Scene implements Surface {
     };
     this.jellies.forEach((j, i) => { if (j.vis > 0.5) offer(POKE.jelly, i, j.x, j.y, j.r); });
     this.life.hits(offer);
-    const ee = this.eel.state;
-    if (this.eel.vis > 0.5 && ee.out > 0.2) offer(POKE.eel, 0, this.eel.hx, this.eel.hy, 4);
     if (!best && this.giant && this.giant.vis > 0.5) {
       const g = this.giantAt(this.giant, this.now);
       if (g.k > 0.1 && g.k < 0.9 && Math.hypot(g.x - x, g.y - y) < this.giant.size) best = { kind: POKE.giant, who: 0, x: g.x, y: g.y };
@@ -1079,7 +1058,6 @@ export class Scene implements Surface {
     this.octo.draw(this.floor, f.pal, 'den');   // near its den: under the rocks
     this.drawVent(f.pal);
     this.life.drawFloor(this.floor, lf, () => this.octo.draw(this.floor, f.pal, 'sand')); // at home, the rest: under the coral
-    this.eel.draw(this.floor, f.pal);           // the eel, out of its hole in the rock
     this.octo.draw(this.floor, f.pal, 'top');   // swimming, the rest: over the other rocks
     this.water(f);
     this.rays.draw(this, f.pal);                // the stingrays, low over the sand (or in it)

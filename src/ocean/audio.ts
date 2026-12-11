@@ -54,10 +54,10 @@ export interface OceanParams {
 }
 
 // Each layer's loudness at full, then how much goes dry / to the reverb / to the echo.
-const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42, octopus: 0.19, bubbles: 0.24, eel: 0.2, ray: 0.42 };
-const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1, octopus: 0.6, bubbles: 0.7, eel: 0.85, ray: 0.8 };
-const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15, octopus: 0.8, bubbles: 0.7, eel: 0.45, ray: 0.6 };
-const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0, octopus: 0.45, bubbles: 0.35, eel: 0, ray: 0 };
+const LEVEL: Mix = { waves: 0.95, music: 0.45, chimes: 0.3, fish: 0.3, turtle: 0.43, coral: 0.11, plants: 0.6, jelly: 0.26, whale: 0.2, rain: 0.42, octopus: 0.19, bubbles: 0.24, ray: 0.42 };
+const DRY: Mix = { waves: 1, music: 0.6, chimes: 0.4, fish: 0.75, turtle: 0.7, coral: 0.7, plants: 0.8, jelly: 0.4, whale: 0.35, rain: 1, octopus: 0.6, bubbles: 0.7, ray: 0.8 };
+const SEND: Mix = { waves: 0.22, music: 0.9, chimes: 1, fish: 0.55, turtle: 0.6, coral: 0.7, plants: 0.45, jelly: 1, whale: 1.4, rain: 0.15, octopus: 0.8, bubbles: 0.7, ray: 0.6 };
+const ECHO: Mix = { waves: 0, music: 0, chimes: 0.45, fish: 0.6, turtle: 0.35, coral: 0.8, plants: 0, jelly: 0.4, whale: 0.3, rain: 0, octopus: 0.45, bubbles: 0.35, ray: 0 };
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const hz = midiHz;
@@ -89,7 +89,6 @@ export class OceanAudio {
   private stormGain!: GainNode;
   private padFilter!: BiquadFilterNode;
   private padBreath!: GainNode;
-  private eelSwell!: GainNode;      // the eel's low note swells as it opens its mouth (with the pads' breathing)
   private rustleFilter!: BiquadFilterNode;  // water moving through the seagrass
   private rustleGain!: GainNode;
   private buf = {} as Record<'brown' | 'pink' | 'rain', AudioBuffer>;
@@ -193,8 +192,6 @@ export class OceanAudio {
       b.connect(g(SEND[L])).connect(wet);
       if (ECHO[L]) b.connect(g(ECHO[L])).connect(echoIn);
     }
-    this.eelSwell = g(0.5);
-    this.eelSwell.connect(this.bus.eel);
 
     // --- your touches: a little dry, more in the hall and the echo (it carries across the water) ---
     this.touchBus = g(0.5);
@@ -315,7 +312,6 @@ export class OceanAudio {
       this.bedSwell.gain.linearRampToValueAtTime(1 - depth + depth * s, at);
       this.bedFilter.frequency.linearRampToValueAtTime(toneBase * (0.5 + 0.25 * I + 0.6 * s), at);
       this.padBreath.gain.linearRampToValueAtTime(0.78 + 0.22 * breath(st), at);
-      this.eelSwell.gain.linearRampToValueAtTime(0.3 + 0.7 * breath(st), at);
       // the water surges back and forth twice a swell; the grass hisses as it moves
       const surge = Math.pow(0.5 + 0.5 * Math.sin(this.tide.phase(st) * 2 + 1), 2) * (0.5 + 0.5 * s);
       this.rustleGain.gain.linearRampToValueAtTime(0.2 + 0.8 * surge, at);
@@ -436,13 +432,6 @@ export class OceanAudio {
     const notes = this.chordNow;
     const a = this.amt;
     if (a.octopus > 0.02) this.armRipple(t + 0.3);
-    // the eel's low note: the chord's root, down low, held till the next chord (it swells as the eel breathes)
-    if (a.eel > 0.02) {
-      let root = 36 + (notes[0] % 12);
-      if (root > 43) root -= 12;
-      V.eelNote(this.ctx!, this.eelSwell, t, hz(root), dur + 0.8, 0.9);
-      this.emit('eel', t, root, a.eel, 0);
-    }
     if (a.music > 0.02) {
       V.padChord(this.ctx!, this.padFilter, t, notes, dur, hz);
       this.emit('chord', t, notes[0], a.music, 0);
@@ -688,12 +677,6 @@ export class OceanAudio {
     V.breath(this.ctx!, this.bus.turtle, this.ctx!.currentTime + 0.01, rnd(0.75, 0.95), (u - 0.5) * 1.4, this.buf.pink);
   }
 
-  /** The eel snapped at a fish, at u across: a quick, wet snap of its jaws (the picture shows it, so it's heard now). */
-  snapNow(u: number): void {
-    if (!this.running || this.amt.eel < 0.03) return;
-    V.snap(this.ctx!, this.bus.eel, this.ctx!.currentTime + 0.01, rnd(0.65, 0.8), Math.max(-0.8, Math.min(0.8, (u - 0.5) * 1.4)), this.buf.pink);
-  }
-
   /** A stingray lifting off the sand (`lift` true) in a puff of it, or settling back down into it, at u across. */
   rayNow(u: number, lift: boolean, vel = 1): void {
     if (!this.running || this.amt.ray < 0.03) return;
@@ -839,10 +822,6 @@ export class OceanAudio {
       }
       case POKE.fish: // the school plays its run (and turns), from where you touched; the fish nearest dart off
         this.pluckRun(t, who, 0, pan);
-        ev(t, 0, 0.6);
-        break;
-      case POKE.eel: // it pulls back into its hole: a quick swirl of water
-        V.raySettle(ctx, this.bus.eel, t, 0.7, pan, this.buf.brown);
         ev(t, 0, 0.6);
         break;
       case POKE.puffer: { // it blows itself up: a rising "bwoop" on a note of the chord
