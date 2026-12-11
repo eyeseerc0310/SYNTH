@@ -567,3 +567,143 @@ export function bwoop(ctx: AC, dest: AudioNode, t: number, f: number, vel: numbe
   for (const x of [o, sub]) { x.start(t); x.stop(t + 1.6); }
   out.done(o);
 }
+
+// ---------- a turtle's breath ----------
+
+/**
+ * A sea turtle at the surface: a quick, forceful breath out ("puh"), then a
+ * longer, softer breath in. Breathy noise through a band that opens as the
+ * air rushes, with a little low puff of the lips at the start.
+ */
+export function breath(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  // out: short and strong
+  const n1 = noiseSrc(ctx, pink, 1), b1 = filter(ctx, 'bandpass', 700, 0.9), e1 = ctx.createGain();
+  b1.frequency.setValueAtTime(500, t);
+  b1.frequency.exponentialRampToValueAtTime(1100, t + 0.08);
+  b1.frequency.exponentialRampToValueAtTime(650, t + 0.35);
+  e1.gain.setValueAtTime(0, t);
+  e1.gain.linearRampToValueAtTime(0.9, t + 0.025);
+  e1.gain.setTargetAtTime(0, t + 0.06, 0.09);
+  n1.connect(b1).connect(e1).connect(out.g);
+  // the puff of the lips
+  const o = osc(ctx, 'sine', 150), oe = ctx.createGain();
+  o.frequency.setValueAtTime(190, t);
+  o.frequency.exponentialRampToValueAtTime(90, t + 0.1);
+  oe.gain.setValueAtTime(0, t);
+  oe.gain.linearRampToValueAtTime(0.35, t + 0.01);
+  oe.gain.setTargetAtTime(0, t + 0.02, 0.035);
+  o.connect(oe).connect(out.g);
+  // in: longer, softer, rising
+  const ti = t + 0.42;
+  const n2 = noiseSrc(ctx, pink, 1), b2 = filter(ctx, 'bandpass', 600, 1.2), e2 = ctx.createGain();
+  b2.frequency.setValueAtTime(520, ti);
+  b2.frequency.exponentialRampToValueAtTime(1300, ti + 0.55);
+  e2.gain.setValueAtTime(0, ti);
+  e2.gain.linearRampToValueAtTime(0.32, ti + 0.38);
+  e2.gain.setTargetAtTime(0, ti + 0.45, 0.08);
+  n2.connect(b2).connect(e2).connect(out.g);
+  n1.start(t, Math.random() * 4); n1.stop(t + 0.7);
+  o.start(t); o.stop(t + 0.3);
+  n2.start(ti, Math.random() * 4); n2.stop(ti + 1.1);
+  out.done(n2);
+}
+
+// ---------- the moray eel ----------
+
+/**
+ * The eel's low note: the chord's root, round and soft (a sine and a little
+ * of its octave and twelfth, filtered dark), fading in slowly and held till
+ * the next chord. It goes through a gain the conductor swells with the
+ * music's breathing, as the eel opens its mouth.
+ */
+export function eelNote(ctx: AC, dest: AudioNode, t: number, f: number, dur: number, vel: number): void {
+  const out = outlet(ctx, dest, vel, 0);
+  const lp = filter(ctx, 'lowpass', 420, 0.6), e = ctx.createGain();
+  let last: OscillatorNode | null = null;
+  for (const [r, a, type] of [[1, 0.6, 'sine'], [2, 0.22, 'sine'], [3, 0.06, 'triangle']] as const) {
+    const o = osc(ctx, type, f * r), og = ctx.createGain();
+    og.gain.value = a;
+    o.detune.value = (Math.random() - 0.5) * 6;
+    o.connect(og).connect(lp);
+    o.start(t); o.stop(t + dur + 2.5);
+    last = o;
+  }
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(1, t + 1.4);
+  e.gain.setValueAtTime(1, t + dur);
+  e.gain.setTargetAtTime(0, t + dur, 0.6);
+  lp.connect(e).connect(out.g);
+  out.done(last!);
+}
+
+/** The eel snapping: a quick wet "chop" of its jaws, a low thump and a swirl of water. */
+export function snap(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const o = osc(ctx, 'sine', 120), oe = ctx.createGain();
+  o.frequency.setValueAtTime(170, t);
+  o.frequency.exponentialRampToValueAtTime(55, t + 0.12);
+  oe.gain.setValueAtTime(0, t);
+  oe.gain.linearRampToValueAtTime(0.8, t + 0.005);
+  oe.gain.setTargetAtTime(0, t + 0.01, 0.06);
+  o.connect(oe).connect(out.g);
+  // the jaws: a short, dull click
+  const n = noiseSrc(ctx, pink, 1), bp = filter(ctx, 'bandpass', 1500, 1.4), ne = ctx.createGain();
+  ne.gain.setValueAtTime(0, t);
+  ne.gain.linearRampToValueAtTime(0.7, t + 0.003);
+  ne.gain.setTargetAtTime(0, t + 0.006, 0.018);
+  n.connect(bp).connect(ne).connect(out.g);
+  // the water it moved
+  const w = noiseSrc(ctx, pink, 0.6), wl = filter(ctx, 'lowpass', 700, 0.7), we = ctx.createGain();
+  wl.frequency.setValueAtTime(900, t);
+  wl.frequency.exponentialRampToValueAtTime(200, t + 0.4);
+  we.gain.setValueAtTime(0, t);
+  we.gain.linearRampToValueAtTime(0.35, t + 0.03);
+  we.gain.setTargetAtTime(0, t + 0.06, 0.14);
+  w.connect(wl).connect(we).connect(out.g);
+  o.start(t); o.stop(t + 0.5);
+  n.start(t, Math.random() * 4); n.stop(t + 0.2);
+  w.start(t, Math.random() * 4); w.stop(t + 1);
+  out.done(w);
+}
+
+// ---------- the stingray ----------
+
+/**
+ * A stingray lifting off the sand: a low, soft whoosh as its wings push off
+ * (dark rumbling noise, swelling and opening up, then settling), with a
+ * breath of sand hissing in it.
+ */
+export function rayLift(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, brown: AudioBuffer, pink: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const n = noiseSrc(ctx, brown, 0.9), lp = filter(ctx, 'lowpass', 180, 0.9), e = ctx.createGain();
+  lp.frequency.setValueAtTime(140, t);
+  lp.frequency.exponentialRampToValueAtTime(620, t + 0.35);
+  lp.frequency.exponentialRampToValueAtTime(160, t + 1.6);
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(0.9, t + 0.25);
+  e.gain.setTargetAtTime(0, t + 0.45, 0.45);
+  n.connect(lp).connect(e).connect(out.g);
+  const h = noiseSrc(ctx, pink, 1), hp = filter(ctx, 'bandpass', 2600, 0.8), he = ctx.createGain();
+  he.gain.setValueAtTime(0, t);
+  he.gain.linearRampToValueAtTime(0.1, t + 0.08);
+  he.gain.setTargetAtTime(0, t + 0.15, 0.25);
+  h.connect(hp).connect(he).connect(out.g);
+  n.start(t, Math.random() * 6); n.stop(t + 3);
+  h.start(t, Math.random() * 4); h.stop(t + 1.5);
+  out.done(n);
+}
+
+/** A stingray settling into the sand: a soft, low puff as its wings flick sand over itself. */
+export function raySettle(ctx: AC, dest: AudioNode, t: number, vel: number, pan: number, brown: AudioBuffer): void {
+  const out = outlet(ctx, dest, vel, pan);
+  const n = noiseSrc(ctx, brown, 0.8), lp = filter(ctx, 'lowpass', 300, 0.8), e = ctx.createGain();
+  lp.frequency.setValueAtTime(380, t);
+  lp.frequency.exponentialRampToValueAtTime(120, t + 0.8);
+  e.gain.setValueAtTime(0, t);
+  e.gain.linearRampToValueAtTime(0.7, t + 0.06);
+  e.gain.setTargetAtTime(0, t + 0.1, 0.25);
+  n.connect(lp).connect(e).connect(out.g);
+  n.start(t, Math.random() * 6); n.stop(t + 1.6);
+  out.done(n);
+}
