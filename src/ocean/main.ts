@@ -65,7 +65,6 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   scene.octo.onInk = () => audio.inkNow(); // a turtle came too close: the ink's sound
   scene.life.onPuff = x => audio.puffNow(x / scene.W); // a pufferfish puffed up at a turtle or the octopus: its bwoop
   scene.life.onBreath = (x, y) => { scene.breathRing(x, y); audio.breathNow(x / scene.W); }; // a turtle up for air
-  scene.onEelSnap = x => audio.snapNow(x / scene.W); // the eel snapped at a fish
   scene.onRay = (x, lift, vel) => audio.rayNow(x / scene.W, lift, vel); // a stingray lifted off the sand, or settled
   audio.set(params());
   const body = document.body;
@@ -89,10 +88,10 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   // presets: a whole scene at once
   interface Preset { intensity: number; palette: number; key: number; pace: number; mix: Mix }
   const PRESETS: Record<string, Preset | (() => Preset)> = {
-    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, chimes: 50, fish: 80, turtle: 60, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0, octopus: 0, bubbles: 0, eel: 0, ray: 60 } },
-    Reef: { ...REEF, mix: { ...REEF.mix, eel: 60 } },
-    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, chimes: 65, fish: 45, turtle: 25, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0, octopus: 0, bubbles: 0, eel: 50, ray: 0 } },
-    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, chimes: 45, fish: 35, turtle: 0, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100, octopus: 0, bubbles: 0, eel: 0, ray: 0 } },
+    Lagoon: { intensity: 38, palette: 0, key: 1, pace: 40, mix: { waves: 65, music: 70, chimes: 50, fish: 80, turtle: 60, coral: 45, plants: 90, jelly: 20, whale: 0, rain: 0, octopus: 0, bubbles: 0, ray: 60 } },
+    Reef: { ...REEF, mix: { ...REEF.mix } },
+    Night: { intensity: 60, palette: 2, key: 0, pace: 30, mix: { waves: 45, music: 80, chimes: 65, fish: 45, turtle: 25, coral: 90, plants: 55, jelly: 100, whale: 60, rain: 0, octopus: 0, bubbles: 0, ray: 0 } },
+    Storm: { intensity: 95, palette: 1, key: 0, pace: 60, mix: { waves: 100, music: 55, chimes: 45, fish: 35, turtle: 0, coral: 50, plants: 75, jelly: 40, whale: 70, rain: 100, octopus: 0, bubbles: 0, ray: 0 } },
     Shuffle: () => {
       const r = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
       const m = Object.fromEntries(LAYERS.map(L => [L, Math.random() < 0.15 ? 0 : r(25, 100)])) as Mix;
@@ -177,7 +176,7 @@ export function mountOcean(host: HTMLElement, opts: MountOptions = {}): OceanHan
   const LED: Record<Layer, string> = {
     waves: '#9fe3ff', music: '#c9a7ff', chimes: '#fff3b0', fish: '#ff9a5a', turtle: '#b9c46a',
     coral: '#ff7a8a', plants: '#7fd17a', jelly: '#f7a9c6', whale: '#8fb7ff', rain: '#d4e8ff', octopus: '#e0845a', bubbles: '#bff4ff',
-    eel: '#a8b04c', ray: '#6fb4f0',
+    ray: '#6fb4f0',
   };
   // Each row: its light (tap to mute: the light goes hollow), the name and the
   // slider. A muted layer fades away in sound and picture alike; its slider

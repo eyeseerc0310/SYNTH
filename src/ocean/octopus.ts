@@ -101,12 +101,6 @@ export class Octopus {
   private calm = 0;                         // till it can be startled into inking again (s)
   /** It inked because of a turtle (for its sound). */
   onInk?: () => void;
-  /** A rock it keeps off (the eel's), if any; and till it next tries to move out, if it's there. */
-  private taken: Rock | null = null;
-  private evict = 0;
-
-  /** Keep off this rock (or none): it won't pick it, and if it's living there it moves out. */
-  keepOff(rock: Rock | null): void { this.taken = rock; }
 
   /** Its homes: the bigger rocks on the open sand (after the reef's four); it starts under the biggest. */
   layout(rocks: Rock[]): void {
@@ -233,18 +227,6 @@ export class Octopus {
     this.hx = x; this.hy = y;
     let d = face - this.a; d = Math.atan2(Math.sin(d), Math.cos(d));
     this.a += Math.max(-1.6 * dt, Math.min(1.6 * dt, d));
-    // living under a rock that's taken (the eel's): out of sight, it's simply elsewhere; out, it moves house
-    if (this.taken && this.den === this.taken && !this.swim) {
-      const free = this.homes.filter(r => r !== this.taken);
-      if (free.length && (this.vis < 0.1 || this.out < 0.05)) {
-        let best = free[0];
-        for (const r of free) if (r.r > best.r) best = r;
-        this.den = best;
-      } else if (free.length && this.hide <= 0 && this.tuck <= 0 && this.out > 0.3) {
-        this.evict -= dt;
-        if (this.evict <= 0) { this.evict = 3; this.leave(); }
-      }
-    }
     // now and then (out on the sand, nothing amiss, the slider well up) it moves house
     if (this.vis > 0.9 && this.hide <= 0 && this.tuck <= 0 && this.out > 0.7 && amount > 0.3 && this.homes.length > 1) {
       this.roam -= dt;
@@ -258,8 +240,7 @@ export class Octopus {
    * clear of the turtles (if there's none, it waits).
    */
   private leave(): void {
-    const others = this.homes.filter(r => r !== this.den && r !== this.taken);
-    if (!others.length) { this.roam = 10; return; }
+    const others = this.homes.filter(r => r !== this.den);
     const from = this.rockAt(this.den);
     const ways = others.map(r => this.plan(r, this.hx, this.hy, from.face));
     const w = others.map((r, i) => {
@@ -288,7 +269,7 @@ export class Octopus {
     const ways = this.homes.map(r => this.plan(r, this.hx, this.hy, back + Math.PI));
     this.homes.forEach((r, i) => {
       const clear = this.clearance(ways[i], 0);
-      const q = this.rockAt(r), d = Math.hypot(q.x - this.hx, q.y - this.hy) + (clear < WIDE * 0.6 ? 1e4 : 0) + (r === this.taken ? 1e5 : 0); // a clear way first (never the eel's)
+      const q = this.rockAt(r), d = Math.hypot(q.x - this.hx, q.y - this.hy) + (clear < WIDE * 0.6 ? 1e4 : 0); // a clear way first
       if (d < bd) { bd = d; best = i; }
     });
     if (best < 0) return;
@@ -309,7 +290,7 @@ export class Octopus {
     let best = -1, bd = Infinity;
     this.homes.forEach((r, i) => {
       const q = this.rockAt(r);
-      const d = Math.hypot(q.x - this.hx, q.y - this.hy) + (Math.hypot(q.x - x, q.y - y) < near + q.r ? 1e4 : 0) + (r === this.taken ? 1e5 : 0); // (not past it, nor the eel's)
+      const d = Math.hypot(q.x - this.hx, q.y - this.hy) + (Math.hypot(q.x - x, q.y - y) < near + q.r ? 1e4 : 0); // (not past it)
       if (d < bd) { bd = d; best = i; }
     });
     if (best < 0) return;

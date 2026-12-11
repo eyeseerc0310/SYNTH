@@ -23,7 +23,6 @@ export interface Palette extends UiColours {
   rock: RGB[];        // rocks: lit, light, mid, shaded
   turtle: [RGB, RGB]; // shell, skin
   puffer: [RGB, RGB]; // a pufferfish: body, spots
-  eel: [RGB, RGB];    // the moray: body, its dark mottling
   ray: [RGB, RGB, RGB]; // a stingray: back, its blue spots, its dark edge and tail
   crab: RGB;
   bubble: RGB;
@@ -45,7 +44,7 @@ export const PALETTES: Palette[] = [
     jelly: hex('#f7a9c6'), weed: [hex('#2d6a3c'), hex('#4d9048')], grass: [hex('#4f9a4c'), hex('#7cbf62')], kelp: [hex('#6b6a24'), hex('#b0a23c')],
     coral: hexes('#ff7a6b', '#ffa94d', '#b77de0', '#ffd45e', '#ff5d8f'), rock: hexes('#e4dcc0', '#bdb79e', '#959480', '#64695c'), turtle: [hex('#7a5530'), hex('#8f9a5c')], crab: hex('#e0533a'),
     puffer: [hex('#e9c766'), hex('#6e4b2a')],
-    eel: [hex('#8f8c3e'), hex('#3c3818')], ray: [hex('#bb9d6c'), hex('#3a8fe8'), hex('#5c4632')],
+    ray: [hex('#bb9d6c'), hex('#3a8fe8'), hex('#5c4632')],
     bubble: hex('#ecfdff'), glow: hex('#8ff7e4'), star: hex('#f47b4a'),
     caustics: 0.55, light: 1, bio: 0,
     uiBg: hex('#0d3a44'), uiLine: hex('#e9dcb4'), uiText: hex('#fbf1d4'), uiDim: hex('#bcdcc4'),
@@ -59,7 +58,7 @@ export const PALETTES: Palette[] = [
     jelly: hex('#e79ad9'), weed: [hex('#3b5747'), hex('#5c7a52')], grass: [hex('#5d7b58'), hex('#86a06c')], kelp: [hex('#5e5a32'), hex('#a3914c')],
     coral: hexes('#ff8576', '#ffb067', '#c48ad8', '#ffd98a', '#ff6f9b'), rock: hexes('#e6c6ae', '#b99c96', '#8a7684', '#5a4e66'), turtle: [hex('#5e4230'), hex('#a09a74')], crab: hex('#ee6a48'),
     puffer: [hex('#e6b874'), hex('#5c3f30')],
-    eel: [hex('#8a7c4c'), hex('#382c22')], ray: [hex('#b4926e'), hex('#6f8fe6'), hex('#4c3a32')],
+    ray: [hex('#b4926e'), hex('#6f8fe6'), hex('#4c3a32')],
     bubble: hex('#ffe9f0'), glow: hex('#a3efff'), star: hex('#ff8a5c'),
     caustics: 0.38, light: 0.95, bio: 0.25,
     uiBg: hex('#1a1c38'), uiLine: hex('#f0c79c'), uiText: hex('#ffe8c8'), uiDim: hex('#d4b2a8'),
@@ -73,7 +72,7 @@ export const PALETTES: Palette[] = [
     jelly: hex('#89e6ff'), weed: [hex('#0f3229'), hex('#1b4a3a')], grass: [hex('#164a3a'), hex('#22604a')], kelp: [hex('#2c3a24'), hex('#4c5e34')],
     coral: hexes('#a86b71', '#a8815e', '#856ea0', '#b0a474', '#a5617b'), rock: hexes('#466466', '#344d51', '#273b42', '#1a2a32'), turtle: [hex('#3a2e20'), hex('#4f6a54')], crab: hex('#a8463a'),
     puffer: [hex('#8c7c4c'), hex('#2e2a20')],
-    eel: [hex('#4c5632'), hex('#1a1e14')], ray: [hex('#5e5642'), hex('#3f78b4'), hex('#28241e')],
+    ray: [hex('#5e5642'), hex('#3f78b4'), hex('#28241e')],
     bubble: hex('#8ef5ff'), glow: hex('#76ffde'), star: hex('#b0573a'),
     caustics: 0.14, light: 0.85, bio: 1,
     uiBg: hex('#040a15'), uiLine: hex('#4a9585'), uiText: hex('#cdeee6'), uiDim: hex('#7cc0ae'),

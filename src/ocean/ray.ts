@@ -36,8 +36,8 @@ interface Ray {
   x: number; y: number;
   a: number;          // which way it faces
   sp: number;         // px/s
-  tx: number; ty: number;
-  spot: number;       // the patch of sand it's on or going to (−1: off the screen)
+  tx: number; ty: number; // where it'll settle (or, leaving, the way off the screen)
+  way: { x: number; y: number }[]; // where it'll glide by on the way (a cruise round the sea)
   swim: boolean;
   bury: number;       // 0 out … 1 under the sand
   lift: number;       // 0 on the sand … 1 gliding
@@ -56,8 +56,10 @@ interface Cloud { x: number; y: number; life: number; max: number; r: number }
 interface Mark { x: number; y: number; a: number; life: number; max: number }
 
 export class Rays {
-  private spots: { u: number; v: number }[] = [];
   private rays: Ray[] = [];
+  /** Where one lay till lately (so another doesn't settle right back there), and when it left. */
+  private recent: { x: number; y: number; t: number }[] = [];
+  private now = 0;
   private grains: Grain[] = [];
   private clouds: Cloud[] = [];
   private marks: Mark[] = [];
@@ -66,16 +68,49 @@ export class Rays {
   /** It lifted off (`lift` true) or settled, at x: for its sound. */
   onSound?: (x: number, lift: boolean, vel: number) => void;
 
-  /** Patches of open sand (0–1 across and down) it can bury itself in. */
-  layout(spots: { u: number; v: number }[]): void { this.spots = spots; }
+  /** How far (px) from (x, y) to the nearest thing lying on the sand: it buries itself only where there's room. */
+  clear?: (x: number, y: number) => number;
 
   resize(sx: number, sy: number): void {
-    for (const o of [...this.rays, ...this.grains, ...this.clouds, ...this.marks]) { o.x *= sx; o.y *= sy; }
-    for (const r of this.rays) { r.tx *= sx; r.ty *= sy; }
+    for (const o of [...this.rays, ...this.grains, ...this.clouds, ...this.marks, ...this.recent]) { o.x *= sx; o.y *= sy; }
+    for (const r of this.rays) { r.tx *= sx; r.ty *= sy; for (const w of r.way) { w.x *= sx; w.y *= sy; } }
   }
 
-  private spotAt(i: number): { x: number; y: number } { return { x: this.spots[i].u * this.W, y: this.spots[i].v * this.H }; }
-  private taken(i: number, but?: Ray): boolean { return this.rays.some(r => r !== but && !r.leave && r.spot === i); }
+  /**
+   * Somewhere to settle, anywhere on the open sand: room for it, away from
+   * the other rays and from where one lay lately. For `r` on the move: not
+   * too near where it is; and if something frightened it (`from`), away from
+   * that (never toward it or past it). A few dozen places tried, the best
+   * kept; if none will do (a crowded sea), the rules loosen.
+   */
+  private pick(r: Ray | null, from: { x: number; y: number } | null): { x: number; y: number } {
+    const { W, H } = this, mx = Math.max(14, W * 0.06), y0 = Math.max(14, H * 0.1), y1 = H * 0.86; // (clear of the edges, the back button and the bottom bar)
+    const others = this.rays.filter(q => q !== r && !q.leave);
+    const trip0 = rnd(70, 170);
+    let best: { x: number; y: number } | null = null, bestS = -Infinity;
+    for (const strict of [true, false]) {
+      for (let tries = 0; tries < 90; tries++) {
+        const x = mx + Math.random() * Math.max(1, W - 2 * mx), y = y0 + Math.random() * Math.max(1, y1 - y0);
+        const room = this.clear ? this.clear(x, y) : 99;
+        const crowd = Math.min(999, ...others.map(q => Math.min(Math.hypot(q.tx - x, q.ty - y), Math.hypot(q.x - x, q.y - y))));
+        const old = Math.min(999, ...this.recent.map(m => Math.hypot(m.x - x, m.y - y)));
+        if (strict && (room < 9 || crowd < 36 || old < 30)) continue;
+        let s = Math.min(room, 20) * 0.6 + Math.min(crowd, 90) * 0.2 + Math.min(old, 60) * 0.3 + rnd(0, 14);
+        if (r) {
+          const trip = Math.hypot(x - r.x, y - r.y);
+          if (strict && trip < 45) continue;
+          if (from) {
+            const dFrom = Math.hypot(x - from.x, y - from.y), dNow = Math.hypot(r.x - from.x, r.y - from.y);
+            if (strict && dFrom < dNow + 20) continue;
+            s += Math.min(dFrom, 130) * 0.5 - Math.abs(trip - 95) * 0.45; // (well away, but not right across the sea)
+          } else s -= Math.abs(trip - trip0) * 0.3;
+        }
+        if (s > bestS) { bestS = s; best = { x, y }; }
+      }
+      if (best) break;
+    }
+    return best ?? { x: W / 2, y: H / 2 };
+  }
 
   /** The nearest way off the screen from (x, y). */
   private edge(x: number, y: number): { x: number; y: number } {
@@ -89,28 +124,23 @@ export class Rays {
     if (!r.swim) {
       this.puff(r.x, r.y, vel);
       if (r.bury > 0.5) this.marks.push({ x: r.x, y: r.y, a: r.a, life: 0, max: 7 });
+      this.recent.push({ x: r.x, y: r.y, t: this.now });
       this.onSound?.(r.x, true, vel);
     }
     r.swim = true;
     r.sp = Math.max(r.sp, from ? 12 : 4);    // (frightened, it's off at once)
     if (from) r.dash = 1.1;
     r.calm = 4;
-    if (r.leave) { const e = this.edge(r.x, r.y); r.tx = e.x; r.ty = e.y; r.spot = -1; return; }
-    let best = -1, bestS = -Infinity;
-    const far = 0.75 * Math.max(this.W, this.H);
-    this.spots.forEach((_, i) => {
-      if (i === r.spot || this.taken(i, r)) return;
-      const p = this.spotAt(i), trip = Math.hypot(p.x - r.x, p.y - r.y);
-      if (trip < 45 || trip > far) return;
-      // away from what frightened it (and not past it); else not too far, not too near
-      const score = from ? Math.hypot(p.x - from.x, p.y - from.y) - 1.2 * Math.max(0, Math.hypot(r.x - from.x, r.y - from.y) + 10 - Math.hypot(p.x - from.x, p.y - from.y)) - 0.3 * Math.abs(trip - 110)
-        : -Math.abs(trip - rnd(70, 140)) + rnd(0, 30);
-      if (score > bestS) { bestS = score; best = i; }
-    });
-    if (best < 0) { const e = this.edge(r.x, r.y); r.tx = e.x; r.ty = e.y; r.spot = -1; r.leave = true; return; }
-    r.spot = best;
-    const p = this.spotAt(best);
+    r.way = [];
+    if (r.leave) { const e = this.edge(r.x, r.y); r.tx = e.x; r.ty = e.y; return; }
+    const p = this.pick(r, from);
     r.tx = p.x; r.ty = p.y;
+    // moving by itself, it often takes the long way: a cruise out over the sea first, curving round
+    if (!from && Math.random() < 0.55) {
+      const { W, H } = this, mx = (r.x + p.x) / 2, my = (r.y + p.y) / 2, d = Math.hypot(p.x - r.x, p.y - r.y) || 1;
+      const off = (Math.random() < 0.5 ? -1 : 1) * rnd(0.35, 0.8) * Math.max(50, d);
+      r.way.push({ x: Math.max(16, Math.min(W - 16, mx - ((p.y - r.y) / d) * off)), y: Math.max(16, Math.min(H - 16, my + ((p.x - r.x) / d) * off)) });
+    }
   }
 
   /** A puff of sand at (x, y): a cloud spreading out, and grains thrown up that settle. */
@@ -130,17 +160,16 @@ export class Rays {
   update(dt: number, amount: number, W: number, H: number, threats: Threat[], flowX: number, flowY: number): void {
     const k = (tc: number) => 1 - Math.exp(-dt / tc);
     this.W = W; this.H = H;
-    if (!this.spots.length) return;
-    // as many as the slider asks: one comes in from the nearest edge to a free patch of sand; one too many leaves
+    if (W < 40 || H < 40) return;
+    this.now += dt;
+    this.recent = this.recent.filter(m => this.now - m.t < 25);
+    // as many as the slider asks: one comes in from the nearest edge to somewhere on the open sand; one too many leaves
     const want = amount > 0.6 ? 2 : amount > 0.04 ? 1 : 0;
     const here = this.rays.filter(r => !r.leave);
     if (here.length < want) {
-      const free = this.spots.map((_, i) => i).filter(i => !this.taken(i));
-      if (free.length) {
-        const i = free[Math.floor(Math.random() * free.length)], p = this.spotAt(i), e = this.edge(p.x, p.y);
-        this.rays.push({ x: e.x, y: e.y, a: Math.atan2(p.y - e.y, p.x - e.x), sp: CRUISE, tx: p.x, ty: p.y, spot: i, swim: true, bury: 0, lift: 1,
-          ph: rnd(0, 6), calm: 2, dash: 0, idle: rnd(40, 80), leave: false, seed: Math.floor(rnd(1, 999)), curl: rnd(-1, 1) });
-      }
+      const p = this.pick(null, null), e = this.edge(p.x, p.y);
+      this.rays.push({ x: e.x, y: e.y, a: Math.atan2(p.y - e.y, p.x - e.x), sp: CRUISE, tx: p.x, ty: p.y, way: [], swim: true, bury: 0, lift: 1,
+        ph: rnd(0, 6), calm: 2, dash: 0, idle: rnd(20, 45), leave: false, seed: Math.floor(rnd(1, 999)), curl: rnd(-1, 1) });
     } else if (here.length > want) {
       const r = here[here.length - 1];
       r.leave = true;
@@ -158,28 +187,30 @@ export class Rays {
         r.idle -= dt;
         const t = r.calm > 0 ? undefined : threats.find(q => Math.hypot(q.x - r.x, q.y - r.y) < q.r);
         if (t) this.go(r, t, 1);
-        else if (r.idle <= 0) { r.idle = rnd(50, 100); this.go(r, null, 0.55); }
+        else if (r.idle <= 0) { r.idle = rnd(25, 60); this.go(r, null, 0.55); }
         continue;
       }
-      // gliding: up off the sand, turning toward where it's going, slowing as it gets there
+      // gliding: up off the sand, turning toward where it's going (by way of any place on its cruise), slowing as it gets there
       r.bury += (0 - r.bury) * k(0.12);
-      const dx = r.tx - r.x, dy = r.ty - r.y, d = Math.hypot(dx, dy);
+      if (r.way.length && Math.hypot(r.way[0].x - r.x, r.way[0].y - r.y) < 12) r.way.shift();
+      const goal = r.way[0] ?? { x: r.tx, y: r.ty }, cruising = r.way.length > 0;
+      const dx = goal.x - r.x, dy = goal.y - r.y, d = Math.hypot(dx, dy);
       let turn = Math.atan2(dy, dx) - r.a;
       turn = Math.atan2(Math.sin(turn), Math.cos(turn));
       r.a += Math.max(-dt * 2.6, Math.min(dt * 2.6, turn));
       const facing = Math.max(0, Math.cos(turn));          // (it turns before it sets off properly)
-      const want = Math.min(CRUISE + DASH * Math.min(1, r.dash / 0.5), r.leave ? 99 : d * 0.8 + 1);
+      const want = Math.min(CRUISE + DASH * Math.min(1, r.dash / 0.5), r.leave || cruising ? 99 : d * 0.8 + 1);
       r.sp += (want * (0.35 + 0.65 * facing) - r.sp) * k(r.dash > 0 ? 0.25 : 0.6);
-      r.lift += ((r.leave || d > 12 ? 1 : d / 12) - r.lift) * k(0.35);
+      r.lift += ((r.leave || cruising || d > 12 ? 1 : d / 12) - r.lift) * k(0.35);
       r.x += Math.cos(r.a) * r.sp * dt + flowX * 0.08 * dt;
       r.y += Math.sin(r.a) * r.sp * dt + flowY * 0.08 * dt;
       r.ph += dt * (2.4 + r.sp * 0.16);
-      if (!r.leave && d < 1.5 && r.sp < 4) {
+      if (!r.leave && !cruising && d < 1.5 && r.sp < 4) {
         // there: it settles in a puff of sand, and shuffles under
         r.swim = false;
         r.x = r.tx; r.y = r.ty;
         r.calm = 3;
-        r.idle = rnd(50, 100);
+        r.idle = rnd(25, 60);
         r.curl = rnd(-1, 1);
         this.puff(r.x, r.y, 0.6);
         this.onSound?.(r.x, false, 0.8);
@@ -334,8 +365,8 @@ export class Rays {
   }
 
   /** What they're doing (for tests). */
-  get state(): { x: number; y: number; swim: boolean; bury: number; leave: boolean; spot: number }[] {
-    return this.rays.map(r => ({ x: Math.round(r.x), y: Math.round(r.y), swim: r.swim, bury: +r.bury.toFixed(2), leave: r.leave, spot: r.spot }));
+  get state(): { x: number; y: number; swim: boolean; bury: number; leave: boolean; tx: number; ty: number }[] {
+    return this.rays.map(r => ({ x: Math.round(r.x), y: Math.round(r.y), swim: r.swim, bury: +r.bury.toFixed(2), leave: r.leave, tx: Math.round(r.tx), ty: Math.round(r.ty) }));
   }
   /** For tests: the first one moves now. */
   goNow(): void { const r = this.rays.find(q => !q.swim && !q.leave); if (r) this.go(r, null, 0.6); }
