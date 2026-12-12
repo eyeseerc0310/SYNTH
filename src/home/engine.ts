@@ -29,7 +29,7 @@ import { DRUMS, GROUP_OF, GROUPS, PATTERNS, STEPS, TRACKS, type Project, type Pe
 import { CHOKES, chokeVoice, drumHit, dropVoice, kitDirt, liveDrumVoices, type DrumVoice } from './drums';
 import { Synth } from './synth';
 import { notBefore, soon } from './soon';
-import { VERB_ROOMS, makePedal, type Pedal } from './pedals';
+import { VERB_ROOMS, makePedal, type Pedal, type Grid } from './pedals';
 import { hall, nextTask } from '../shared/dsp';
 import { loadWorklets, wav } from './worklet';
 import { makeBank, type Bank } from '../forest/voices';
@@ -577,19 +577,10 @@ export class Studio {
   }
   /** The current place in the pattern (0–15) as heard (for the step lights). */
   heardStep(): number { return this.patStep; }
-  /** Seconds to the next bar line, and that moment's audio frame (the looper starts there). */
-  nextBar(): { t: number; frame: number; barFrames: number } {
-    const ctx = this.ctx!;
-    const sd = this.stepDur;
-    const toBar = (STEPS - (this.step % STEPS)) % STEPS;
-    const t = this.nextT + toBar * sd;
-    return { t, frame: Math.round(t * ctx.sampleRate), barFrames: Math.round(STEPS * sd * ctx.sampleRate) };
-  }
-  stompLooper(): void {
-    const lp = this.pedals.get('loop');
-    if (!lp?.stomp || !this.ctx) return;
-    const b = this.nextBar();
-    lp.stomp(b.frame, b.barFrames);
+  /** How long a bar is (in audio frames) while the beat plays, for the looper; null when stopped. */
+  barGrid(): Grid | null {
+    if (!this.ctx || !this.playing) return null;
+    return { bar: STEPS * this.stepDur * this.ctx.sampleRate };
   }
 
   /** The metronome's click (straight to the speakers, whatever's patched). */

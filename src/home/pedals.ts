@@ -28,7 +28,9 @@ function curve(kind: 'soft' | 'fuzz' | 'tame', n = 2048): Float32Array<ArrayBuff
 const RECT = (() => { const c = new Float32Array(1024); for (let i = 0; i < 1024; i++) c[i] = Math.abs((i / 1023) * 2 - 1); return c; })();
 
 /** What the looper says about itself (for its lights). */
-export interface LoopState { state: 'empty' | 'rec' | 'play' | 'dub' | 'stopped'; pos: number; len: number }
+export interface LoopState { state: 'empty' | 'armed' | 'rec' | 'play' | 'dub'; pos: number; len: number }
+/** With a beat going: how many audio frames a bar lasts. */
+export interface Grid { bar: number }
 
 export interface Pedal {
   kind: PedalKind;
@@ -36,8 +38,13 @@ export interface Pedal {
   output: GainNode;
   set(k: number[], bpm: number): void;
   setOn(on: boolean): void;
-  /** The looper only: its footswitch (record, overdub, play), at the next bar line. */
-  stomp?(atFrame: number, barFrames: number): void;
+  /**
+   * The looper only. `arm`: it records from the first sound that comes in
+   * (whole bars long, if there's a beat (`grid`) and SNAP is on; `grid` again
+   * if the beat starts, stops or changes); `close` stops recording and it
+   * plays round; `dub` / `play`: overdub on and off.
+   */
+  looper?: { arm(grid: Grid | null): void; grid(grid: Grid | null): void; disarm(): void; close(): void; dub(): void; play(): void };
   clear?(): void;
   loop?: LoopState;
 }
@@ -228,27 +235,24 @@ export function makePedal(ctx: Ctx, kind: PedalKind, worklets: boolean, rooms?: 
     if (worklets) {
       const w = new AudioWorkletNode(ctx, 'hb-loop', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
       wetIn.connect(w).connect(lvl).connect(wetOut);
-      w.port.onmessage = e => { p.loop = e.data as LoopState; };
-      let bars = 2, recStart = 0;
-      p.set = k => { at(lvl.gain, k[0]); bars = [1, 2, 4, 8][Math.min(3, Math.floor(k[1] * 4))]; };
-      p.stomp = (atFrame, barFrames) => {
-        const s = p.loop!.state;
-        if (s === 'empty') {
-          // record from the next bar for Bars bars, then it plays round
-          w.port.postMessage({ cmd: 'rec', at: atFrame });
-          recStart = atFrame;
-          w.port.postMessage({ cmd: 'close', at: atFrame + bars * barFrames, len: bars * barFrames });
-          p.loop = { ...p.loop!, state: 'rec' };
-        } else if (s === 'rec') {
-          // stopped early: it closes at the next bar line instead
-          w.port.postMessage({ cmd: 'cancel', at: 0 });
-          const end = Math.max(atFrame, recStart + barFrames);
-          w.port.postMessage({ cmd: 'close', at: end, len: end - recStart });
-        } else if (s === 'play') { w.port.postMessage({ cmd: 'dub', at: atFrame }); p.loop = { ...p.loop!, state: 'dub' }; }
-        else if (s === 'dub') { w.port.postMessage({ cmd: 'play', at: atFrame }); p.loop = { ...p.loop!, state: 'play' }; }
-        else if (s === 'stopped') { w.port.postMessage({ cmd: 'play', at: atFrame }); }
+      // (what it says about itself counts once it has heard the last thing asked of it)
+      let seq = 0;
+      w.port.onmessage = e => { const d = e.data as LoopState & { seq: number }; if (d.seq >= seq) p.loop = { state: d.state, pos: d.pos, len: d.len }; };
+      let snap = true;   // SNAP: with a beat going, the loop is whole bars long
+      p.set = k => { at(lvl.gain, k[0]); snap = k[1] >= 0.25; };
+      const say = (cmd: string, state?: LoopState['state'], extra: Record<string, unknown> = {}) => {
+        w.port.postMessage({ cmd, seq: ++seq, ...extra });
+        if (state) p.loop = { ...p.loop!, state };
       };
-      p.clear = () => { w.port.postMessage({ cmd: 'cancel', at: 0 }); w.port.postMessage({ cmd: 'clear', at: 0 }); p.loop = { state: 'empty', pos: 0, len: 0 }; };
+      p.looper = {
+        arm: grid => say('arm', 'armed', { bar: snap && grid ? grid.bar : 0 }),
+        grid: grid => say('grid', undefined, { bar: snap && grid ? grid.bar : 0 }),
+        disarm: () => say('disarm', 'empty'),
+        close: () => say('close'),
+        dub: () => say('dub', 'dub'),
+        play: () => say('play', 'play'),
+      };
+      p.clear = () => { w.port.postMessage({ cmd: 'clear', seq: ++seq }); p.loop = { state: 'empty', pos: 0, len: 0 }; };
     } else p.set = k => { at(lvl.gain, k[0]); };
     // (its footswitch records; the pedal is always in)
     p.setOn = () => {};

@@ -36,7 +36,7 @@ const HOME_HTML = placeHTML({
   canvasLabel: 'A pixel-art desk seen from above: a groovebox, a synth, effect pedals, a mixer and speakers, patch cables between them, a mug, a plant and a glowing lava lamp, lit by a light bar on the wall',
   title: 'HOMEBASE',
   tagline: 'A little studio on a cluttered desk. Program beats, play the synth, patch it all through pedals.',
-  keys: 'ASDF… / 1234… synth (zoomed in) &nbsp;·&nbsp; 1–4 patterns &nbsp;·&nbsp; Ctrl+Z undo',
+  keys: 'ASDF… / 1234… synth (zoomed in) &nbsp;·&nbsp; 1–4 patterns &nbsp;·&nbsp; hold or tap \\ looper &nbsp;·&nbsp; Ctrl+Z undo',
 });
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -303,7 +303,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       const text = (v: number) => {
         if (kind === 'delay' && i === 0) return ['1/16', '1/8', '3/16', '1/4', '3/8', '1/2'][Math.min(5, Math.floor(v * 6))];
         if (kind === 'trem' && i === 1) return ['1/2', '1/4', '1/8', '1/8T', '1/16'][Math.min(4, Math.floor(v * 5))];
-        if (kind === 'loop' && i === 1) return `${[1, 2, 4, 8][Math.min(3, Math.floor(v * 4))]} BARS`;
+        if (kind === 'loop' && i === 1) return v < 0.25 ? 'SNAP OFF' : 'SNAP TO BARS';
         if (kind === 'verb' && i === 1) return ['SPRING', 'ROOM', 'HALL'][Math.round(v * 2)];
         return `${name} ${pct(v)}`;
       };
@@ -319,9 +319,10 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
 
   // the tooltip: a knob's name and value, by the knob
   let tipFor: HTMLElement | null = null;
-  function showTip(el: HTMLElement, textStr: string): void {
+  function showTip(el: HTMLElement, textStr: string, wide = false): void {
     tipFor = el;
     tipEl.textContent = textStr;
+    tipEl.classList.toggle('wide', wide);   // (a few lines)
     const r = el.getBoundingClientRect();
     tipEl.style.left = `${Math.round(r.left + r.width / 2)}px`;
     tipEl.style.top = `${Math.round(r.top - 6)}px`;
@@ -505,11 +506,21 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
       return;
     }
     if (c.kind === 'foot' && c.id === 'pd.loop.sw') {
-      // the looper: a press records, overdubs or plays; holding it clears
-      let downAt = 0, holdT = 0;
-      el.addEventListener('pointerdown', () => { downAt = performance.now(); holdT = window.setTimeout(() => { studio.pedals.get('loop')?.clear?.(); announce('Loop cleared'); downAt = 0; }, 700); });
-      el.addEventListener('pointerup', () => { clearTimeout(holdT); });
-      el.addEventListener('click', e => { if (e.detail > 0 && !downAt) return; stomp('loop'); });
+      // the looper (see loopDown): stepped on, held, let go; the same as \ from anywhere
+      el.setAttribute('aria-label', 'Looper footswitch: press or hold it (or the backslash key) to record what is plugged into it, from when you start playing');
+      el.addEventListener('pointerdown', e => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        hideTip(el);
+        try { el.setPointerCapture(e.pointerId); } catch { /* fine */ }
+        loopDown();
+      });
+      el.addEventListener('pointerup', () => loopUp());
+      el.addEventListener('pointercancel', () => loopUp());
+      el.addEventListener('lostpointercapture', () => loopUp());
+      el.addEventListener('click', e => { if (e.detail === 0) { loopDown(); loopUp(); } });   // (Enter or Space on it: a tap)
+      el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse' && !e.buttons) showTip(el, loopTip(), true); });
+      el.addEventListener('pointerleave', () => hideTip(el));
       return;
     }
     el.addEventListener('click', () => press(c, 1, -1));
@@ -771,19 +782,87 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
   }
 
   function stomp(kind: PedalKind): void {
+    if (kind === 'loop') { loopDown(); loopUp(); return; }
     flash(`pd.${kind}.sw`);
-    if (kind === 'loop') {
-      ensureStarted();
-      if (!studio.playing) startPlay();
-      studio.stompLooper();
-      const st = studio.pedals.get('loop')?.loop?.state;
-      announce(st === 'rec' ? 'Looper: recording from the next bar' : st === 'dub' ? 'Looper: overdub from the next bar' : 'Looper: playing');
-      return;
-    }
     const pd = p.pedals.find(x => x.kind === kind)!;
     pd.on = !pd.on;
     commit();
     announce(`${PEDALS[kind].name} ${pd.on ? 'on' : 'off'}`);
+  }
+
+  // ---------- the looper: its footswitch, and \ from anywhere ----------
+  // A press arms it: it starts recording when sound comes into it, and the
+  // next press stops it (it plays round). Held down, it's armed till you
+  // start playing, and letting go stops it. With a loop going, a press
+  // overdubs (held: while it's held). Two presses quickly clear it.
+  let loopHeld = false, loopDownAt = 0, loopLastPress = -1e9, loopMode: 'arm' | 'dub' | null = null;
+  let loopBusy: Promise<void> = Promise.resolve(), loopGridKey = '';
+  const TAP_MS = 250, DOUBLE_MS = 320;
+  /** What's plugged into the looper (through any pedals before it). */
+  function loopFeeds(): string[] {
+    const out = new Set<string>(), seen = new Set<string>();
+    const walk = (to: string): void => {
+      for (const cb of p.cables) {
+        if (cb.to !== to) continue;
+        const m = /^pd\.([a-z]+)\.out$/.exec(cb.from);
+        if (m) { if (!seen.has(m[1])) { seen.add(m[1]); walk(`pd.${m[1]}.in`); } }
+        else if (cb.from === 'syn.out') out.add('synth');
+        else if (cb.from.startsWith('gb.')) out.add('groovebox');
+        else if (cb.from === 'mx.out') out.add('mixer');
+      }
+    };
+    walk('pd.loop.in');
+    return [...out];
+  }
+  function loopTip(): string {
+    const f = loopFeeds(), st = studio.pedals.get('loop')?.loop?.state ?? 'empty';
+    const what = f.length ? `RECORDS THE ${f.join(' AND THE ').toUpperCase()} WHEN YOU PLAY` : 'NOTHING IS PLUGGED INTO IT YET';
+    const then = st === 'play' || st === 'dub' ? 'TAP OR HOLD TO OVERDUB · DOUBLE-TAP CLEARS' : 'TAP AGAIN OR LET GO TO STOP';
+    return `LOOPER: HOLD OR TAP \\ (ANYWHERE)\n${what}\n${then}`;
+  }
+  function loopDown(): void {
+    if (loopHeld) return;
+    loopHeld = true;
+    flash('pd.loop.sw');
+    loopBusy = loopBusy.then(() => ensureStarted()).then(() => {
+      const lp = studio.pedals.get('loop'), now = performance.now();
+      if (!lp?.looper) return;
+      const st = lp.loop?.state ?? 'empty', had = (lp.loop?.len ?? 0) > 0;
+      loopDownAt = now; loopMode = null;
+      // (two presses with the loop going: the stop press and one just after it don't count, so a fresh loop is safe)
+      if (now - loopLastPress < DOUBLE_MS && had) { lp.clear?.(); loopLastPress = -1e9; announce('Loop cleared'); return; }
+      loopLastPress = st === 'play' || st === 'dub' ? now : -1e9;
+      if (st === 'empty') {
+        lp.looper.arm(studio.barGrid());
+        loopMode = 'arm';
+        const f = loopFeeds();
+        announce(f.length ? `Looper armed: it records the ${f.join(' and the ')} when you start playing` : 'Looper armed, but nothing is plugged into it');
+      } else if (st === 'armed') { lp.looper.disarm(); announce('Looper off'); }
+      else if (st === 'rec') { lp.looper.close(); announce('Looper: playing'); }
+      else if (st === 'play') { lp.looper.dub(); loopMode = 'dub'; announce('Looper: overdub'); }
+      else if (st === 'dub') { lp.looper.play(); announce('Looper: playing'); }
+    });
+  }
+  function loopUp(): void {
+    if (!loopHeld) return;
+    loopHeld = false;
+    loopBusy = loopBusy.then(() => {
+      const lp = studio.pedals.get('loop'), mode = loopMode;
+      loopMode = null;
+      if (!lp?.looper || !mode || performance.now() - loopDownAt < TAP_MS) return;   // (a tap: it stays as it is)
+      // held: letting go stops what holding it started
+      if (mode === 'arm') { const was = lp.loop?.state; lp.looper.close(); if (was === 'rec') announce('Looper: playing'); }
+      else if (mode === 'dub') { lp.looper.play(); announce('Looper: playing'); }
+    });
+  }
+  /** Each frame: the footswitch stays down while held; armed or recording, the looper hears how long a bar is (the beat may start, stop or change). */
+  function looperFrame(): void {
+    if (loopHeld) lit['pd.loop.sw'] = 1;
+    const lp = studio.pedals.get('loop');
+    if (lp?.looper && (lp.loop?.state === 'armed' || lp.loop?.state === 'rec')) {
+      const g = studio.barGrid(), key = g ? String(Math.round(g.bar)) : '-';
+      if (key !== loopGridKey) { loopGridKey = key; lp.looper.grid(g); }
+    } else loopGridKey = '';
   }
 
   function genNow(): void {
@@ -1202,6 +1281,8 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) doRedo(); else doUndo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // \ from anywhere (zoomed in or not): the looper's footswitch, pressed and held
+    if (e.key === '\\' || e.code === 'Backslash') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) loopDown(); return; }
     // the synth's keys while the synth is in view (the letters and digits then all play)
     const k = e.key.toLowerCase();
     const i = QWERTY.get(k) ?? -1;
@@ -1223,6 +1304,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if (e.key === 'Escape' && view !== 'desk' && !$('panel').contains(document.activeElement)) { zoom('desk'); }
   }, true);
   window.addEventListener('keyup', e => {
+    if (e.key === '\\' || e.code === 'Backslash') { loopUp(); return; }
     const k = e.key.toLowerCase();
     const n = typed.get(k);
     if (n === undefined) return;
@@ -1230,6 +1312,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     keysDown.delete(QWERTY.get(k) ?? -1);
     studio.keyOff(n);
   }, true);
+  window.addEventListener('blur', () => loopUp());   // (the key let go where this page can't hear it)
   function onKey(e: KeyboardEvent): boolean {
     const n = Number(e.key);
     if (n >= 1 && n <= 4) { press({ id: `gb.pat${n - 1}`, kind: 'button', label: '', dev: 'gb', x: 0, y: 0, w: 0, h: 0 }, 1, -1); return true; }
@@ -1633,6 +1716,7 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
     if (!studio.playing) playhead = -1;
     synPulse = Math.max(0, synPulse - dt * 4);
     for (const k of Object.keys(lit)) lit[k] = Math.max(0, lit[k] - dt * 3);
+    looperFrame();
     pump = Math.max(0, pump - dt * 6);
     // the lights on the buttons
     const st = studio;
