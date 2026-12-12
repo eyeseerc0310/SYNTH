@@ -11,9 +11,12 @@
 //   PAN FLUTE      — a stopped pipe (odd harmonics), breath tuned to the note, a chiff to start
 //   PIANO          — 40–80 partials, stretched (inharmonic) and each in two strings that beat,
 //                    struck an eighth of the way along, dying away in two stages
-//   E.PIANO        — FM: a tine and its bell-like ping
-//   VIBES, MARIMBA, MUSIC BOX, KALIMBA, STEEL DRUM — their bars', tines' or pan's own modes
+//   E.PIANO        — a tine (a quick drop, a long sustain, its own high mode) seen lopsided by its
+//                    pickup: the bark, strongest as the note starts
+//   VIBES, MARIMBA, MUSIC BOX, KALIMBA, STEEL DRUM — their bars', tines' or pan's own modes (the
+//                    marimba's tube, the kalimba's buzz, the pan's octave swelling up after the strike)
 //   HARP, GUITAR, HARPSICHORD — plucked strings (Karplus–Strong), plucked where each is, with a body
+//                    (the harp by a fingertip near the middle, the guitar by a pick near the bridge)
 //
 // The sounds that hold (CHOIR, OOH, STRINGS, ACCORDION, PAN FLUTE) are built so that, once started,
 // they repeat exactly every two seconds (every pitch, wobble and noise is a whole number of times
@@ -399,19 +402,22 @@ function piano(root: number, sr: number): Take {
 }
 
 function epiano(root: number, sr: number): Take {
-  const f0 = hz(root), dur = clamp(3 + 2 * Math.pow(2, -(root - 48) / 24), 2.5, 5), x = lenFor(dur, sr);
-  const tau = clamp(2.4 * Math.pow(2, -(root - 60) / 20), 0.5, 6), idx = 1.3 * clamp((96 - root) / 36, 0.35, 1.2);
-  const room1 = (0.45 * sr) / (f0 * Math.pow(2, 3.5 / 12));
-  const [r2, i2] = ([[14, 1.2], [7, 1], [4, 0.8], [3, 0.6]] as const).find(([r, i]) => r * (i + 1.5) + 1 <= room1) ?? [2, 0.4];
-  const w = (TAU * f0) / sr, w2 = (TAU * (f0 + 0.45)) / sr;
+  // a tine piano: the tine rings (a quick drop, then a long sustain) with its own higher mode (a cantilever's, 6.27 times up)
+  // dying fast; the pickup sees it lopsided (tanh, off-centre), which gives the bark: the second harmonic and up, most at the start
+  const f0 = hz(root), R = rng(root * 37 + 3), dur = clamp(3.4 + 2 * Math.pow(2, -(root - 48) / 24), 2.5, 5.5), x = lenFor(dur, sr);
+  const tau = clamp(3 * Math.pow(2, -(root - 60) / 18), 0.5, 7), w = (TAU * f0) / sr, top = maxFor(sr, 6);
+  const ding = 6.27 * f0 < top ? 0.22 : 0, wd = (TAU * 6.27 * f0) / sr;
+  const gain = 2.6 * clamp((90 - root) / 36, 0.35, 1.1), off = 0.32, t0 = Math.tanh(gain * off);
+  const ph = R() * TAU;
   for (let n = 0; n < x.length; n++) {
-    const t = n / sr, A = 0.6 * Math.exp(-t / (tau / 4)) + 0.4 * Math.exp(-t / tau);
-    const I1 = idx * (0.25 + 0.75 * Math.exp(-t / 0.45));
-    let y = A * (Math.sin(w * n + I1 * Math.sin(w * n)) + 0.3 * Math.sin(w2 * n + 0.6 * I1 * Math.sin(w2 * n)));
-    y += 0.3 * Math.exp(-t / 0.25) * Math.sin(w * n + i2 * Math.exp(-t / 0.035) * Math.sin(r2 * w * n));
-    x[n] = Math.tanh(1.2 * y) / 1.2 * Math.min(1, n / (0.001 * sr));
+    const t = n / sr, A = 0.5 * Math.exp(-t / tau) + 0.5 * Math.exp(-t / (tau / 7));
+    const d = A * Math.sin(w * n) + ding * Math.exp(-t / 0.05) * Math.sin(wd * n + ph);
+    x[n] = (Math.tanh(gain * (d + off)) - t0) / gain * Math.min(1, n / (0.0008 * sr));
   }
-  bq('lp', 6000, 0.7, sr)(x); bq('hp', 40, 0.7, sr)(x);
+  // (the pickup hears the tine's speed more than where it is: a little more top)
+  for (const f of [bq('hp', 45, 0.7, sr), bq('hs', 1200, 0.7, sr, 3), bq('peak', 2600, 1.2, sr, 2), bq('lp', 7500, 0.7, sr)]) f(x);
+  const body = rmsOf(x, 0, Math.round(0.05 * sr));
+  knock(x, sr, R, 0.1 * body, 0.005, [bq('lp', 900, 0.7, sr)]);
   return finish(x, sr, f0, null, 0.005, 0.15);
 }
 
@@ -426,10 +432,12 @@ function vibes(root: number, sr: number): Take {
 }
 
 function marimba(root: number, sr: number): Take {
-  const f0 = hz(root), R = rng(root * 5 + 2), t0 = clamp(1.0 * Math.pow(2, -(root - 60) / 20), 0.22, 3);
-  const x = lenFor(Math.min(4, t0 * 4 + 0.3), sr);
-  modes(x, f0, sr, [{ r: 1, a: 1, tau: t0 }, { r: 1, a: 0.35, tau: t0 * 1.4, swell: 0.012 }, { r: 4, a: 0.28, tau: t0 / 5 }, { r: 9.9, a: 0.07, tau: t0 / 14 }], maxFor(sr, 6), 0.0025);
-  knock(x, sr, R, 0.25, 0.006, [bq('lp', 900, 0.7, sr)]);
+  // a rosewood bar: short, its fourth-partial "tok" gone at once, the tube under it swelling the note a moment; a soft mallet's thud
+  const f0 = hz(root), R = rng(root * 5 + 2), t0 = clamp(0.62 * Math.pow(2, -(root - 60) / 18), 0.16, 2.2);
+  const x = lenFor(Math.min(3.5, t0 * 5 + 0.3), sr);
+  modes(x, f0, sr, [{ r: 1, a: 1, tau: t0 }, { r: 1, a: 0.5, tau: t0 * 1.6, swell: 0.018 }, { r: 3.93, a: 0.32, tau: t0 / 7 }, { r: 9.2, a: 0.1, tau: t0 / 20 }, { abs: Math.min(2200, 2.4 * f0), a: 0.06, tau: 0.012 }], maxFor(sr, 6), 0.003);
+  knock(x, sr, R, 0.4, 0.007, [bq('lp', 700, 0.7, sr), bq('peak', 250, 1, sr, 4)]);
+  bq('peak', 2 * f0 < 4000 ? 2 * f0 : 4000, 1.5, sr, -3)(x);
   return finish(x, sr, f0, null, 0.005, 0.15);
 }
 
@@ -445,21 +453,29 @@ function musicbox(root: number, sr: number): Take {
 function kalimba(root: number, sr: number): Take {
   const f0 = hz(root), R = rng(root * 11 + 4), t0 = clamp(1.3 * Math.pow(2, -(root - 67) / 24), 0.4, 3.5);
   const x = lenFor(Math.min(5, t0 * 3 + 0.3), sr);
-  modes(x, f0, sr, [{ r: 1, a: 1, tau: t0, bend: 0.004, bendT: 0.025 }, { r: 3, a: 0.04, tau: t0 / 3 }, { r: 5.4, a: 0.3, tau: t0 / 12 }, { r: 13.2, a: 0.08, tau: t0 / 25 }, { abs: 230, a: 0.12, tau: 0.05 }], maxFor(sr, 6), 0.001);
-  knock(x, sr, R, 0.18, 0.01, [bq('lp', 700, 0.7, sr)]);
+  modes(x, f0, sr, [{ r: 1, a: 1, tau: t0, bend: 0.006, bendT: 0.02 }, { r: 2.02, a: 0.06, tau: t0 / 2 }, { r: 5.4, a: 0.5, tau: t0 / 9 }, { r: 13.2, a: 0.14, tau: t0 / 25 }, { abs: 230, a: 0.15, tau: 0.06 }], maxFor(sr, 6), 0.0008);
+  knock(x, sr, R, 0.16, 0.008, [bq('lp', 700, 0.7, sr)]);
+  // the buzz: the tine rattling on its bridge for a moment (a little noise, at the note's own beat)
+  const bz = new Float64Array(Math.round(0.25 * sr));
+  for (let n = 0; n < bz.length; n++) bz[n] = (2 * R() - 1) * Math.exp(-n / (0.05 * sr)) * Math.max(0, Math.sin((TAU * f0 * n) / sr));
+  bq('bp', Math.min(3500, 6 * f0), 1.2, sr)(bz);
+  const gb = (0.12 * rmsOf(x, 0, Math.round(0.05 * sr))) / (rmsOf(bz, 0, Math.round(0.05 * sr)) || 1);
+  for (let n = 0; n < bz.length; n++) x[n] += gb * bz[n];
   bq('peak', 220, 2, sr, 4)(x); bq('peak', 1000, 1, sr, 2)(x);
   return finish(x, sr, f0, null, 0.005, 0.15);
 }
 
 function steel(root: number, sr: number): Take {
-  const f0 = hz(root), R = rng(root * 19 + 6), t0 = clamp(1.5 * Math.pow(2, -(root - 64) / 30), 0.5, 3.5);
+  const f0 = hz(root), R = rng(root * 19 + 6), t0 = clamp(1.3 * Math.pow(2, -(root - 64) / 30), 0.45, 3);
   const x = lenFor(Math.min(5, t0 * 3.2 + 0.3), sr);
+  // a pan's note: its octave and twelfth tuned in, the octave swelling up after the strike (the "wah"), a ping of metal
   modes(x, f0, sr, [
-    { r: 1, a: 1, tau: t0, bend: 0.003, bendT: 0.03 }, { r: 2, a: 0.55, tau: t0 * 0.75, det: 4, swell: 0.03 },
-    { r: 3, a: 0.22, tau: t0 * 0.45 }, { r: 4, a: 0.1, tau: t0 * 0.3 }, { r: 2.62, a: 0.03, tau: t0 * 0.2 },
-  ], maxFor(sr, 6), 0.002);
-  knock(x, sr, R, 0.08, 0.005, [bq('lp', 500, 0.7, sr)]);
-  bq('lp', 8000, 0.7, sr)(x);
+    { r: 1, a: 1, tau: t0, bend: 0.005, bendT: 0.025 }, { r: 2, a: 0.85, tau: t0 * 0.8, det: 5, swell: 0.05 },
+    { r: 3, a: 0.4, tau: t0 * 0.5, swell: 0.025 }, { r: 4, a: 0.2, tau: t0 * 0.32 }, { r: 5, a: 0.08, tau: t0 * 0.2 }, { r: 2.62, a: 0.05, tau: t0 * 0.2 },
+  ], maxFor(sr, 6), 0.0015);
+  knock(x, sr, R, 0.08, 0.004, [bq('lp', 500, 0.7, sr)]);
+  knock(x, sr, R, 0.05, 0.002, [bq('hp', 2500, 0.7, sr)]);
+  bq('peak', 2200, 1, sr, 2)(x); bq('lp', 9000, 0.7, sr)(x);
   return finish(x, sr, f0, null, 0.005, 0.15);
 }
 
@@ -470,6 +486,7 @@ interface Pluck {
   tau: number;      // how long the note rings (s, to 1/e)
   noise: number;
   octave?: number;  // a second string an octave up (a harpsichord's 4'), this loud
+  pick?: number;    // a pick's click, this loud
   body: Filt[];
 }
 
@@ -504,17 +521,21 @@ function pluck(root: number, sr: number, o: Pluck, dur: number): Take {
   const n1 = o.octave ? Math.max(4, 2 * Math.round(sr / hz(root) / 2)) : Math.max(2, Math.round(sr / hz(root)));
   const len = Math.round(dur * sr), x = string(len, n1, sr, o, R);
   if (o.octave) { const y = string(len, n1 / 2, sr, { ...o, tau: o.tau * 0.7 }, R); for (let i = 0; i < len; i++) x[i] += o.octave * y[i]; }
+  if (o.pick) knock(x, sr, R, o.pick * rmsOf(x, 0, Math.round(0.03 * sr)), 0.0012, [bq('hp', 2500, 0.7, sr)]);
   for (const f of o.body) f(x);
   return finish(x, sr, sr / n1, null, 0.005, 0.15);
 }
 
 function harp(root: number, sr: number): Take {
-  const tau = clamp(3.2 * Math.pow(2, -(root - 55) / 22), 0.4, 6);
-  return pluck(root, sr, { beta: 0.35, width: 0.08, g1: 0.16, tau, noise: 0.03, body: [bq('hp', 50, 0.7, sr), bq('peak', 250, 1.2, sr, 3), bq('peak', 600, 1.5, sr, 1.5), bq('hs', 3000, 0.7, sr, -4), bq('lp', 6500, 0.7, sr)] }, Math.min(6, tau * 2.5 + 0.5));
+  // gut strings plucked by a fingertip near the middle (round, hollow: few even harmonics), ringing long
+  const tau = clamp(4 * Math.pow(2, -(root - 55) / 22), 0.5, 8);
+  return pluck(root, sr, { beta: 0.42, width: 0.1, g1: 0.12, tau, noise: 0.02, body: [bq('hp', 50, 0.7, sr), bq('peak', 280, 1.2, sr, 3), bq('peak', 700, 1.5, sr, 1), bq('hs', 3000, 0.7, sr, -3), bq('lp', 7000, 0.7, sr)] }, Math.min(6.5, tau * 2.4 + 0.5));
 }
 function guitar(root: number, sr: number): Take {
-  const tau = clamp(2.2 * Math.pow(2, -(root - 52) / 20), 0.35, 4);
-  return pluck(root, sr, { beta: 0.17, width: 0.05, g1: 0.22, tau, noise: 0.05, body: [bq('hp', 70, 0.7, sr), bq('peak', 98, 3, sr, 6), bq('peak', 205, 2.5, sr, 4), bq('peak', 400, 2, sr, 2), bq('peak', 620, 2, sr, -2), bq('hs', 3000, 0.7, sr, -5), bq('lp', 7000, 0.7, sr)] }, Math.min(5, tau * 2.6 + 0.4));
+  // a steel-string acoustic: picked near the bridge (bright, a pick's click), the spruce top's low body and a little sparkle
+  const tau = clamp(3 * Math.pow(2, -(root - 52) / 20), 0.5, 5);
+  const t = pluck(root, sr, { beta: 0.12, width: 0.015, g1: 0.07, tau, noise: 0.06, pick: 0.35, body: [bq('hp', 75, 0.7, sr), bq('peak', 100, 3, sr, 5), bq('peak', 210, 2.5, sr, 3.5), bq('peak', 420, 2, sr, 1), bq('peak', 3200, 1, sr, 2.5), bq('lp', 10000, 0.7, sr)] }, Math.min(5.5, tau * 2.6 + 0.4));
+  return t;
 }
 function harpsi(root: number, sr: number): Take {
   const tau = clamp(3.0 * Math.pow(2, -(root - 55) / 24), 0.5, 5);
@@ -530,7 +551,7 @@ const SPECS: Record<Inst, Spec> = {
   ooh: { lo: 36, hi: 96, step: 3, make: (r, sr) => choir(r, sr, 'u'), half: always },
   strings: { lo: 28, hi: 100, step: 4, make: strings, half: always },
   piano: { lo: 21, hi: 108, step: 4, make: piano, half: always },
-  epiano: { lo: 28, hi: 100, step: 6, make: epiano, half: always },
+  epiano: { lo: 28, hi: 100, step: 4, make: epiano, half: r => r <= 52 },
   vibes: { lo: 41, hi: 101, step: 6, make: vibes, half: r => r <= 72 },
   marimba: { lo: 33, hi: 99, step: 6, make: marimba, half: r => r <= 72 },
   musicbox: { lo: 48, hi: 108, step: 6, make: musicbox },

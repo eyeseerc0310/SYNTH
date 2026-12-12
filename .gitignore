@@ -3,3 +3,5 @@ dist
 *.log
 .DS_Store
 tests/pop/.out
+tests/sound/.out
+tests/sound/.build
