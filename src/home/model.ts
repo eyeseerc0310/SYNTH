@@ -88,7 +88,7 @@ export const PEDALS: Record<PedalKind, PedalInfo> = {
   delay: { name: 'Delay', label: 'DELAY', knobs: ['TIME', 'FDBK', 'TONE'], defaults: [0.5, 0.4, 0.5], colour: '#3d7fc8' },
   verb: { name: 'Reverb', label: 'VERB', knobs: ['MIX', 'SIZE', 'TONE'], defaults: [0.4, 0.5, 0.55], colour: '#7f8fa8' },
   comp: { name: 'Compressor', label: 'COMP', knobs: ['SQUASH', 'ATTACK', 'LEVEL'], defaults: [0.5, 0.4, 0.5], colour: '#a8a8a8' },
-  loop: { name: 'Looper', label: 'LOOP', knobs: ['LEVEL', 'BARS'], defaults: [0.8, 0.34], colour: '#d6d0c0' },
+  loop: { name: 'Looper', label: 'LOOP', knobs: ['LEVEL', 'SNAP'], defaults: [0.8, 1], colour: '#d6d0c0' },
 };
 export interface PedalSet { kind: PedalKind; on: boolean; k: number[] }
 

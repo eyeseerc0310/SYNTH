@@ -783,10 +783,11 @@ export class Desk {
   private pedals(v: View): void {
     v.p.board.forEach((kind, i) => {
       const b = pedalBox(i);
-      const on = kind === 'loop' ? v.loop.state !== 'empty' && v.loop.state !== 'stopped' : !!v.pedalOn[kind];
+      const on = kind === 'loop' ? v.loop.state !== 'empty' : !!v.pedalOn[kind];
       let col: RGB = on ? LED_RED : [70, 30, 28];
-      if (kind === 'loop') col = v.loop.state === 'rec' ? LED_RED : v.loop.state === 'dub' ? [255, 160, 60] : v.loop.state === 'play' ? LED_GREEN : [60, 40, 36];
-      const blink = kind === 'loop' && (v.loop.state === 'rec' || v.loop.state === 'dub') && Math.sin(v.t * 12) < 0;
+      if (kind === 'loop') col = v.loop.state === 'rec' || v.loop.state === 'armed' ? LED_RED : v.loop.state === 'dub' ? [255, 160, 60] : v.loop.state === 'play' ? LED_GREEN : [60, 40, 36];
+      // (armed, waiting for sound: a slow pulse; recording or overdubbing: a quick blink)
+      const blink = kind === 'loop' && ((v.loop.state === 'rec' || v.loop.state === 'dub') && Math.sin(v.t * 12) < 0 || v.loop.state === 'armed' && Math.sin(v.t * 4.5) < 0);
       this.ldisc(b.x + 23, b.y + 41, 2.4, [30, 26, 26]);
       this.ldisc(b.x + 23, b.y + 41, 1.6, blink ? dk(col, 0.5) : col);
       if (on) { for (const [x, y] of [[0, 0], [-1, 0], [0, -1]]) this.ep(b.x + 23 + x, b.y + 41 + y, col); this.glow(b.x + 23, b.y + 41, 9, col, 0.7); }

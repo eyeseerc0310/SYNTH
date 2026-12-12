@@ -20,50 +20,108 @@ class Crush extends AudioWorkletProcessor {
 }
 registerProcessor('hb-crush', Crush);
 
-// The looper: it records whole bars. Commands come with the audio frame they
-// take effect at (the next bar line), so everything stays on the grid.
+// The looper. Armed, it waits for sound to come in, and starts recording
+// from just before the first of it. Closed, it plays round. With a beat going
+// (bar: the frames in a bar) its length is whole bars, the nearest to what
+// was played (it records on to the end of the last bar, or what was played
+// past it wraps round onto its start), so it stays in time with the beat;
+// without one it's as long as you played. Overdub adds on top.
+const TH = 0.01;                     // what counts as sound (a peak), and a rise of three times the recent level
 class Looper extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.buf = [new Float32Array(sampleRate * 40), new Float32Array(sampleRate * 40)];
-    this.len = 0; this.pos = 0; this.state = 'empty'; this.queue = [];
-    this.port.onmessage = e => { const m = e.data; if (m.cmd === 'cancel') { this.queue = []; return; } this.queue.push(m); this.queue.sort((a, b) => a.at - b.at); };
+    const N = sampleRate * 40;
+    this.buf = [new Float32Array(N), new Float32Array(N)];        // the loop (while recording: from its start on)
+    this.R = 2048;
+    this.ring = [new Float32Array(this.R), new Float32Array(this.R)];    // the last moments in, always
+    this.lead = Math.round(sampleRate * 0.01);                           // (kept from before the first sound)
+    this.TAIL = Math.round(sampleRate * 0.03);
+    this.len = 0; this.pos = 0; this.state = 'empty';
+    this.inbox = []; this.bar = 0; this.seq = 0;
+    this.S = 0; this.E = -1; this.hi = -1; this.dirty = false;
+    this.slow = 0; this.act = 0; this.dg = 0; this.tail = 0;
+    this.port.onmessage = e => this.inbox.push(e.data);
     this.lastPost = 0;
   }
   process(ins, outs) {
-    const i = ins[0], o = outs[0];
-    const n = o[0].length;
+    const i = ins[0], o = outs[0], n = o[0].length;
+    while (this.inbox.length) this.apply(this.inbox.shift(), currentFrame);
+    const dgStep = 1 / (sampleRate * 0.005), slowK = 1 - Math.exp(-1 / (sampleRate * 0.2)), actK = Math.exp(-1 / (sampleRate * 0.05));
     for (let s = 0; s < n; s++) {
       const f = currentFrame + s;
-      while (this.queue.length && this.queue[0].at <= f) this.apply(this.queue.shift());
+      if (this.E >= 0 && f >= this.E) this.finish(f);
+      const xl = i && i.length ? i[0][s] : 0, xr = i && i.length ? (i[1] || i[0])[s] : 0;
+      const peak = Math.max(Math.abs(xl), Math.abs(xr));
+      const rise = peak > TH && peak > 3 * this.slow;
+      this.slow += (peak - this.slow) * slowK;
+      this.act = peak > TH ? 1 : this.act * actK;
+      this.ring[0][f % this.R] = xl; this.ring[1][f % this.R] = xr;
+      if (this.state === 'armed' && rise) this.start(f);
+      else if (this.state === 'rec') { this.put(f, xl, xr); if (f - this.S >= this.buf[0].length - 1) this.close(f, true); }
+      const playing = this.state === 'play' || this.state === 'dub';
+      this.dg = Math.max(0, Math.min(1, this.dg + (this.state === 'dub' ? dgStep : -dgStep)));
       for (let c = 0; c < 2; c++) {
-        const x = i && i.length ? (i[c] || i[0])[s] : 0;
-        const b = this.buf[c];
         let y = 0;
-        if (this.state === 'rec') { if (this.pos < b.length) b[this.pos] = x; }
-        else if (this.state === 'play' || this.state === 'dub') {
+        if (playing) {
+          const b = this.buf[c];
           y = b[this.pos];
-          if (this.state === 'dub') b[this.pos] = y * 0.97 + x;
+          const w = Math.max(this.dg, this.tail / this.TAIL);
+          if (w > 0) b[this.pos] = y * (1 - 0.03 * this.act * this.dg) + (c ? xr : xl) * w;
         }
         if (o[c]) o[c][s] = y;
       }
-      if (this.state === 'rec') { this.pos++; if (this.pos >= this.buf[0].length) { this.len = this.pos; this.pos = 0; this.state = 'play'; } }
-      else if (this.state === 'play' || this.state === 'dub') { this.pos++; if (this.pos >= this.len) this.pos = 0; }
+      if (playing) { this.pos++; if (this.pos >= this.len) this.pos = 0; if (this.tail > 0) this.tail--; }
     }
     if (currentFrame - this.lastPost > sampleRate / 20) {
       this.lastPost = currentFrame;
-      this.port.postMessage({ state: this.state, pos: this.len ? this.pos / this.len : 0, len: this.len / sampleRate });
+      this.port.postMessage({ state: this.state, pos: this.len ? this.pos / this.len : 0, len: this.len / sampleRate, seq: this.seq });
     }
     return true;
   }
-  apply(m) {
-    if (m.cmd === 'rec') { this.state = 'rec'; this.pos = 0; this.len = 0; }
-    else if (m.cmd === 'close') { this.len = m.len || this.pos; this.pos = 0; this.state = 'play'; }
+  /** A sample of the take, at frame f. */
+  put(f, l, r) {
+    const k = f - this.S;
+    if (k >= 0 && k < this.buf[0].length) { this.buf[0][k] = l; this.buf[1][k] = r; if (k > this.hi) this.hi = k; this.dirty = true; }
+  }
+  /** The first sound, at frame f: the loop starts just before it (faded in from the quiet there). */
+  start(f) {
+    this.S = f - this.lead;
+    this.state = 'rec'; this.hi = -1;
+    for (let g = this.S; g <= f; g++) {
+      const fade = Math.min(1, (g - this.S) / this.lead);
+      this.put(g, this.ring[0][g % this.R] * fade, this.ring[1][g % this.R] * fade);
+    }
+  }
+  /** Stop recording (asked at frame f). With a beat: whole bars, the nearest (a beat or so over rounds down); then it plays round. */
+  close(f, full) {
+    if (this.state !== 'rec') return;
+    if (this.bar > 0) {
+      const d = (f - this.S) / this.bar;
+      const k = full ? Math.max(1, Math.floor(d)) : Math.max(1, Math.ceil(d - 0.25));
+      this.E = this.S + Math.round(k * this.bar);
+      if (this.E <= f) this.finish(f);
+    } else { this.E = f; this.finish(f); }
+  }
+  /** The loop is E − S long: what was played past its end wraps round onto its start; it plays on from frame f. */
+  finish(f) {
+    const L = Math.max(1, this.E - this.S);
+    this.E = -1;
+    for (const b of this.buf) for (let k = L; k <= this.hi; k++) { b[k % L] += b[k]; b[k] = 0; }
+    this.len = L; this.pos = ((f - this.S) % L + L) % L; this.state = 'play'; this.tail = this.TAIL;
+    this.hi = -1;
+  }
+  apply(m, f) {
+    if (m.seq) this.seq = m.seq;
+    if (m.cmd === 'arm') { if (this.state === 'empty') { this.state = 'armed'; this.bar = m.bar || 0; } }
+    else if (m.cmd === 'grid') { if (this.state === 'armed' || this.state === 'rec') this.bar = m.bar || 0; }
+    else if (m.cmd === 'disarm') { if (this.state === 'armed') this.state = 'empty'; }
+    else if (m.cmd === 'close') this.close(f, false);
     else if (m.cmd === 'dub') { if (this.len) this.state = 'dub'; }
     else if (m.cmd === 'play') { if (this.len) this.state = 'play'; }
-    else if (m.cmd === 'stop') { if (this.len) this.state = 'stopped'; }
-    else if (m.cmd === 'restart') { this.pos = 0; }
-    else if (m.cmd === 'clear') { this.state = 'empty'; this.len = 0; this.pos = 0; for (const b of this.buf) b.fill(0); }
+    else if (m.cmd === 'clear') {
+      this.state = 'empty'; this.len = 0; this.pos = 0; this.E = -1; this.tail = 0; this.dg = 0; this.hi = -1;
+      if (this.dirty) { for (const b of this.buf) b.fill(0); this.dirty = false; }
+    }
   }
 }
 registerProcessor('hb-loop', Looper);
