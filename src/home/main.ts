@@ -14,7 +14,7 @@ import { Desk, TRACK_COL, type View } from './desk';
 import { Rope } from './cables';
 import {
   DRUMS, GEN_STYLES, KITS, NOTE_NAMES, PAT_NAME, PEDALS, PEDAL_KINDS, PRESET_ORDER, SAMPLED_ORDER, STEPS, SYNTH_PRESETS, TRACKS, TRACK_NAME, TRACK_SHORT,
-  WAVES, SRCS, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
+  WAVES, ENGINES, SRCS, FTYPES, LFO_TARGETS, ARP_MODES, blankProject, checkProject, checkSynth, clonePattern, emptyPattern, generate, generateLine, newProject, pagesUsed, snap,
   type Cable, type GenStyle, type Pattern, type PedalKind, type Project, type ScaleId, type SynthSet,
 } from './model';
 import { VIEWS, WW, WH, ZOOMS, SYNL, isBlack, pedalBox, trayPedal, type Ctl } from './layout';
@@ -286,9 +286,9 @@ export function mountHome(host: HTMLElement, opts: MountOptions = {}): HomeHandl
         const list: ScaleId[] = ['minor', 'major', 'dorian', 'penta'];
         return { get: () => list.indexOf(p.scale) / 3, set: v => { p.scale = list[Math.round(v * 3)]; }, text: v => list[Math.round(v * 3)].toUpperCase(), def: 0, steps: 4 };
       }
-      if (k === 'w1') return listed(SRCS, [...WAVES.map(w => w.toUpperCase()), ...INSTS.map(i => INST_NAME[i])]);
+      if (k === 'w1') return listed(SRCS, [...WAVES.map(w => w.toUpperCase()), ...ENGINES.map(w => w.toUpperCase()), ...INSTS.map(i => INST_NAME[i])]);
       if (k === 'w2') return listed(WAVES);
-      if (k === 'ftype') return listed(FTYPES, ['LOW PASS', 'HIGH PASS', 'BAND PASS']);
+      if (k === 'ftype') return listed(FTYPES, ['LOW PASS', 'HIGH PASS', 'BAND PASS', 'VOWEL']);
       if (k === 'lfoTarget') return listed(LFO_TARGETS);
       if (k === 'arp') return listed(ARP_MODES);
       if (k === 'arpRate') return { get: () => p.synth.arpRate / 3, set: v => { p.synth.arpRate = Math.round(v * 3); }, text: v => ['1/8', '1/16', '1/16T', '1/32'][Math.round(v * 3)], def: 1 / 3, steps: 4 };

@@ -46,11 +46,15 @@ export interface TrackSet { vol: number; pitch: number; decay: number; tone: num
 
 export type Wave = 'saw' | 'square' | 'tri' | 'sine';
 export const WAVES: Wave[] = ['saw', 'square', 'tri', 'sine'];
-/** What WAVE 1 can be: a wave, or one of the sampled sounds. */
-export type Src = Wave | Inst;
-export const SRCS: Src[] = [...WAVES, ...INSTS];
-export type FType = 'lp' | 'hp' | 'bp';
-export const FTYPES: FType[] = ['lp', 'hp', 'bp'];
+/** WAVE 1's bigger sources: seven saws a little apart (a supersaw), a pulse whose width moves (PWM), two-operator
+ * FM, and a drawbar organ. */
+export type Engine = 'super' | 'pulse' | 'fm' | 'organ';
+export const ENGINES: Engine[] = ['super', 'pulse', 'fm', 'organ'];
+/** What WAVE 1 can be: a wave, one of the bigger sources, or one of the sampled sounds. */
+export type Src = Wave | Engine | Inst;
+export const SRCS: Src[] = [...WAVES, ...ENGINES, ...INSTS];
+export type FType = 'lp' | 'hp' | 'bp' | 'vowel';
+export const FTYPES: FType[] = ['lp', 'hp', 'bp', 'vowel'];
 export type LfoTarget = 'pitch' | 'filter' | 'amp';
 export const LFO_TARGETS: LfoTarget[] = ['pitch', 'filter', 'amp'];
 export type ArpMode = 'off' | 'up' | 'down' | 'random';
@@ -71,7 +75,33 @@ export interface SynthSet {
   glide: number; mono: boolean; arp: ArpMode; arpRate: number;    // arpRate 0–3: 8ths, 16ths, 16th triplets, 32nds
   arpOct: number;                                                 // 1–3
   level: number;
+  // (no knobs: each sound's own character, kept when the knobs turn)
+  cho: number;      // the built-in stereo chorus: how much (0 off)
+  chr: number;      // …and how fast (0: a slow Juno-like swirl, 1: a fast spinning speaker)
+  wid: number;      // how wide the notes spread across the speakers
+  drv: number;      // drive into the filter
+  slope: 12 | 24;   // the filter's slope (dB per octave)
+  kt: number;       // the filter follows the keys (1: fully)
+  vf: number;       // how much harder notes open the filter
+  va: number;       // how much harder notes are louder (0: not at all, like an organ)
+  vd: number;       // how long before the vibrato comes in (with the LFO on the pitch)
+  drift: number;    // each note's oscillators a little out, like an old analogue synth
+  pw: number;       // PULSE: its width (0.5 square, lower thinner)
+  pwm: number;      // PULSE: how far the width sways
+  fmr: number;      // FM: the modulator's pitch, times the note's
+  fmi: number;      // FM: how much it modulates at the start (the brightness)
+  fmd: number;      // FM: how quickly that dies away (0–1)
+  fms: number;      // FM: …down to this much of it
+  tine: number;     // FM: a second, glassy ping as each note starts (a DX electric piano's tine)
+  bars: string;     // ORGAN: the nine drawbars (0–8 each), 16' to 1'
+  perc: number;     // ORGAN: the percussion (a quick third harmonic on each note)
+  click: number;    // a click as each key goes down (an organ's, an electric piano's)
 }
+
+/** The no-knob settings a sound has when it doesn't say (old saved sounds: as they always were). */
+export const TONE: Pick<SynthSet, 'cho' | 'chr' | 'wid' | 'drv' | 'slope' | 'kt' | 'vf' | 'va' | 'vd' | 'drift' | 'pw' | 'pwm' | 'fmr' | 'fmi' | 'fmd' | 'fms' | 'tine' | 'bars' | 'perc' | 'click'> = {
+  cho: 0, chr: 0.2, wid: 0, drv: 0, slope: 12, kt: 0, vf: 0, va: 0.75, vd: 0, drift: 0, pw: 0.5, pwm: 0, fmr: 1, fmi: 0, fmd: 0.4, fms: 0.2, tine: 0, bars: '888000000', perc: 0, click: 0,
+};
 
 export type PedalKind = 'drive' | 'fuzz' | 'crush' | 'wah' | 'chorus' | 'phaser' | 'trem' | 'delay' | 'verb' | 'comp' | 'loop';
 export const PEDAL_KINDS: PedalKind[] = ['drive', 'fuzz', 'crush', 'wah', 'chorus', 'phaser', 'trem', 'delay', 'verb', 'comp', 'loop'];
@@ -124,49 +154,64 @@ export const clonePattern = (p: Pattern): Pattern => ({ vel: p.vel.map(r => r.sl
 /** Which of the synth's pages have notes in a pattern. */
 export const pagesUsed = (p: Pattern): boolean[] => Array.from({ length: PAGES }, (_, i) => p.vel[DRUMS + i].some(Boolean));
 
-export const SYNTH_PRESETS: Record<string, SynthSet> = {
-  Pad: { w1: 'saw', w2: 'saw', det: 0.35, mix: 0.5, sub: 0.15, noise: 0.04, ftype: 'lp', cut: 0.45, res: 0.15, env: 0.62, fa: 0.55, fd: 0.6, fs: 0.6, fr: 0.6, a: 0.6, d: 0.5, s: 0.8, r: 0.65, lfoRate: 0.18, lfoDepth: 0.25, lfoTarget: 'filter', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
-  Pluck: { w1: 'saw', w2: 'square', det: 0.12, mix: 0.4, sub: 0.1, noise: 0.02, ftype: 'lp', cut: 0.3, res: 0.3, env: 0.85, fa: 0, fd: 0.28, fs: 0, fr: 0.2, a: 0, d: 0.35, s: 0, r: 0.25, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 1 },
-  Bass: { w1: 'saw', w2: 'square', det: 0.05, mix: 0.35, sub: 0.6, noise: 0, ftype: 'lp', cut: 0.22, res: 0.35, env: 0.75, fa: 0, fd: 0.3, fs: 0.15, fr: 0.2, a: 0, d: 0.4, s: 0.7, r: 0.12, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'filter', glide: 0.15, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
-  Lead: { w1: 'square', w2: 'saw', det: 0.2, mix: 0.5, sub: 0.1, noise: 0, ftype: 'lp', cut: 0.55, res: 0.4, env: 0.7, fa: 0.05, fd: 0.4, fs: 0.4, fr: 0.3, a: 0.04, d: 0.4, s: 0.7, r: 0.3, lfoRate: 0.45, lfoDepth: 0.15, lfoTarget: 'pitch', glide: 0.25, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.55 },
-  Keys: { w1: 'tri', w2: 'sine', det: 0.08, mix: 0.35, sub: 0.05, noise: 0.01, ftype: 'lp', cut: 0.5, res: 0.1, env: 0.65, fa: 0, fd: 0.45, fs: 0.3, fr: 0.35, a: 0.01, d: 0.55, s: 0.35, r: 0.4, lfoRate: 0.5, lfoDepth: 0.12, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
-  Bell: { w1: 'sine', w2: 'tri', det: 0.9, mix: 0.45, sub: 0, noise: 0, ftype: 'hp', cut: 0.25, res: 0.2, env: 0.5, fa: 0, fd: 0.5, fs: 0.2, fr: 0.5, a: 0, d: 0.6, s: 0.15, r: 0.7, lfoRate: 0.6, lfoDepth: 0.06, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
-  // an organ: a sine and a square with the sub under them, held as long as the key is, a fast tremolo like a spinning speaker
-  Organ: { w1: 'sine', w2: 'square', det: 0, mix: 0.3, sub: 0.45, noise: 0, ftype: 'lp', cut: 0.62, res: 0.05, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.2, a: 0.02, d: 0.2, s: 1, r: 0.12, lfoRate: 0.72, lfoDepth: 0.35, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.36},
-  // brass: two saws, the filter swelling open as the note starts, a touch of vibrato
-  Brass: { w1: 'saw', w2: 'saw', det: 0.1, mix: 0.5, sub: 0.2, noise: 0, ftype: 'lp', cut: 0.32, res: 0.15, env: 0.8, fa: 0.55, fd: 0.55, fs: 0.55, fr: 0.3, a: 0.35, d: 0.5, s: 0.85, r: 0.3, lfoRate: 0.55, lfoDepth: 0.12, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.5 },
-  // acid: one saw through a squelching, ringing filter that snaps shut, sliding from note to note
-  Acid: { w1: 'saw', w2: 'square', det: 0, mix: 0.1, sub: 0.1, noise: 0, ftype: 'lp', cut: 0.2, res: 0.82, env: 0.9, fa: 0, fd: 0.32, fs: 0.05, fr: 0.15, a: 0, d: 0.35, s: 0.6, r: 0.1, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'filter', glide: 0.3, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.55 },
-  // wobble: a thick low bass whose filter the LFO opens and shuts
-  Wobble: { w1: 'saw', w2: 'square', det: 0.15, mix: 0.45, sub: 0.55, noise: 0, ftype: 'lp', cut: 0.3, res: 0.5, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.2, a: 0.01, d: 0.3, s: 1, r: 0.15, lfoRate: 0.55, lfoDepth: 0.75, lfoTarget: 'filter', glide: 0.1, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
-  // arp: the held keys play one after another in sixteenths, up two octaves, short and bright
-  Arp: { w1: 'square', w2: 'saw', det: 0.08, mix: 0.35, sub: 0.1, noise: 0, ftype: 'lp', cut: 0.42, res: 0.35, env: 0.72, fa: 0, fd: 0.3, fs: 0.1, fr: 0.2, a: 0, d: 0.3, s: 0.25, r: 0.25, lfoRate: 0.2, lfoDepth: 0.3, lfoTarget: 'filter', glide: 0, mono: false, arp: 'up', arpRate: 1, arpOct: 2, level: 0.65},
-  // a flute: soft and round with breath in it, a gentle swell and vibrato, gliding between notes
-  Flute: { w1: 'sine', w2: 'tri', det: 0.02, mix: 0.3, sub: 0, noise: 0.4, ftype: 'lp', cut: 0.66, res: 0.1, env: 0.58, fa: 0.45, fd: 0.5, fs: 0.3, fr: 0.3, a: 0.5, d: 0.5, s: 0.85, r: 0.3, lfoRate: 0.8, lfoDepth: 0.3, lfoTarget: 'pitch', glide: 0.12, mono: true, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6 },
-  // chip: raw square waves, barely filtered, a quick vibrato, like an old games machine
-  Chip: { w1: 'square', w2: 'square', det: 0, mix: 0.5, sub: 0, noise: 0, ftype: 'lp', cut: 0.8, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.2, a: 0, d: 0.4, s: 0.55, r: 0.08, lfoRate: 0.82, lfoDepth: 0.22, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.4 },
-  // vox: voices: detuned saws through a band like a sung "ah", slow to come in, with a little vibrato
-  Vox: { w1: 'saw', w2: 'saw', det: 0.2, mix: 0.5, sub: 0.25, noise: 0.15, ftype: 'bp', cut: 0.5, res: 0.25, env: 0.55, fa: 0.6, fd: 0.6, fs: 0.5, fr: 0.5, a: 0.6, d: 0.6, s: 0.9, r: 0.5, lfoRate: 0.55, lfoDepth: 0.25, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 1},
-  // a mallet: a wooden knock, quickly dying away, like a marimba
-  Mallet: { w1: 'sine', w2: 'tri', det: 0, mix: 0.3, sub: 0, noise: 0.12, ftype: 'lp', cut: 0.55, res: 0.1, env: 0.7, fa: 0, fd: 0.15, fs: 0, fr: 0.1, a: 0, d: 0.55, s: 0, r: 0.35, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.8},
-  // the sampled sounds (WAVE 1 a recording, the filter open, the envelope leaving the recording's own shape alone)
-  Choir: { w1: 'choir', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.3, d: 0.5, s: 1, r: 0.6, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.42 },
-  Ooh: { w1: 'ooh', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.45, d: 0.5, s: 1, r: 0.62, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.29 },
-  Strings: { w1: 'strings', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.45, d: 0.5, s: 1, r: 0.6, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.45 },
-  Piano: { w1: 'piano', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.38, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
-  'E.Piano': { w1: 'epiano', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.4, lfoRate: 0.62, lfoDepth: 0.3, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.7 },
-  Vibes: { w1: 'vibes', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.62, lfoRate: 0.79, lfoDepth: 0.55, lfoTarget: 'amp', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
-  Marimba: { w1: 'marimba', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.45, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.8 },
-  'Music Box': { w1: 'musicbox', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 1, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.66, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.66 },
-  Kalimba: { w1: 'kalimba', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.55, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.75 },
-  'Steel Drum': { w1: 'steel', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.55, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.64 },
-  Harp: { w1: 'harp', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.68, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.68 },
-  Guitar: { w1: 'guitar', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.48, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.55 },
-  Harpsichord: { w1: 'harpsi', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 1, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0, d: 0.5, s: 1, r: 0.35, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.4 },
-  Accordion: { w1: 'accordion', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.3, d: 0.5, s: 1, r: 0.38, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.5 },
-  'Pan Flute': { w1: 'panflute', w2: 'sine', det: 0, mix: 0, sub: 0, noise: 0, ftype: 'lp', cut: 0.96, res: 0, env: 0.5, fa: 0, fd: 0.3, fs: 1, fr: 0.3, a: 0.35, d: 0.5, s: 1, r: 0.5, lfoRate: 0.3, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.44 },
+/** Where every sound starts from (each preset says only what's its own). */
+const BASE: SynthSet = {
+  w1: 'saw', w2: 'saw', det: 0.1, mix: 0.5, sub: 0, noise: 0, ftype: 'lp', cut: 0.6, res: 0.1, env: 0.5, fa: 0, fd: 0.4, fs: 0.5, fr: 0.3,
+  a: 0, d: 0.5, s: 1, r: 0.3, lfoRate: 0.4, lfoDepth: 0, lfoTarget: 'pitch', glide: 0, mono: false, arp: 'off', arpRate: 1, arpOct: 1, level: 0.6, ...TONE,
 };
-export const PRESET_ORDER = ['Pad', 'Pluck', 'Bass', 'Lead', 'Keys', 'Bell', 'Organ', 'Brass', 'Acid', 'Wobble', 'Arp', 'Flute', 'Chip', 'Vox', 'Mallet'];
+const mk = (o: Partial<SynthSet>): SynthSet => ({ ...BASE, ...o });
+/** A sampled sound: the recording, its filter open (a little darker for softer notes and lower ones), its own envelope left alone. */
+const smp = (w1: Src, o: Partial<SynthSet>): SynthSet => mk({ w1, w2: 'sine', det: 0, mix: 0, cut: 0.84, kt: 0.5, vf: 0.7, env: 0.5, a: 0, s: 1, ...o });
+
+export const SYNTH_PRESETS: Record<string, SynthSet> = {
+  // a Juno pad: a pulse whose width sways and a saw, slowly opening, through the chorus
+  Pad: mk({ w1: 'pulse', pw: 0.36, pwm: 0.75, w2: 'saw', det: 0.12, mix: 0.42, sub: 0.25, cut: 0.47, res: 0.12, env: 0.64, fa: 0.62, fd: 0.72, fs: 0.55, fr: 0.65, kt: 0.4, a: 0.64, d: 0.7, s: 0.85, r: 0.7, lfoTarget: 'filter', lfoRate: 0.22, lfoDepth: 0.16, cho: 1, chr: 0.12, wid: 0.45, drift: 0.35, va: 0.35, vf: 0.25, level: 0.45 }),
+  // a supersaw: seven saws a little apart, wide and bright
+  Super: mk({ w1: 'super', det: 0.6, w2: 'saw', mix: 0.12, sub: 0.15, cut: 0.8, res: 0.08, slope: 24, env: 0.56, fa: 0.1, fd: 0.6, fs: 0.6, kt: 0.3, a: 0.06, d: 0.6, s: 0.9, r: 0.55, cho: 0.45, chr: 0.2, wid: 0.5, va: 0.45, vf: 0.3, level: 0.23 }),
+  // a pluck: two saws, the filter snapping shut, round and quick, through the chorus
+  Pluck: mk({ w1: 'saw', w2: 'saw', det: 0.14, mix: 0.45, sub: 0.15, cut: 0.42, res: 0.26, slope: 24, env: 0.84, fa: 0, fd: 0.56, fs: 0.04, fr: 0.35, kt: 0.65, vf: 0.6, a: 0, d: 0.76, s: 0, r: 0.55, cho: 0.55, chr: 0.18, wid: 0.45, drift: 0.2, level: 1.0 }),
+  // a bass: a fat mono bass (24 dB, a little driven), the filter thumping open on each note
+  Bass: mk({ w1: 'saw', w2: 'square', det: 0.04, mix: 0.38, sub: 0.55, cut: 0.25, res: 0.22, slope: 24, env: 0.72, fa: 0, fd: 0.42, fs: 0.22, fr: 0.25, kt: 0.5, vf: 0.45, drv: 0.35, a: 0, d: 0.5, s: 0.78, r: 0.2, glide: 0.15, mono: true, va: 0.55, drift: 0.15, level: 0.41 }),
+  // a sub: a deep, nearly pure sine with a little knock and grit on top, dying away like an 808
+  Sub: mk({ w1: 'fm', fmr: 1, fmi: 1.6, fmd: 0.18, fms: 0, w2: 'sine', det: 0, mix: 0, cut: 0.62, drv: 0.4, a: 0, d: 0.82, s: 0.25, r: 0.4, glide: 0.2, mono: true, va: 0.5, level: 0.35 }),
+  // a Reese: two saws a little apart, slowly phasing against each other, driven, the filter swaying
+  Reese: mk({ w1: 'saw', w2: 'saw', det: 0.17, mix: 0.5, sub: 0.45, cut: 0.4, res: 0.18, slope: 24, kt: 0.4, drv: 0.55, lfoTarget: 'filter', lfoRate: 0.28, lfoDepth: 0.3, a: 0.01, d: 0.5, s: 1, r: 0.25, glide: 0.1, mono: true, cho: 0.2, chr: 0.1, level: 0.25 }),
+  // acid: one saw through a squelching, ringing filter that snaps shut, harder notes opening it further, sliding from note to note
+  Acid: mk({ w1: 'saw', w2: 'square', det: 0, mix: 0, sub: 0, cut: 0.24, res: 0.84, env: 0.86, fa: 0, fd: 0.46, fs: 0.1, fr: 0.15, kt: 0.3, vf: 0.8, drv: 0.6, a: 0, d: 0.45, s: 0.55, r: 0.12, glide: 0.3, mono: true, level: 0.36 }),
+  // a lead: a fat mono lead (24 dB, a little driven), gliding, the vibrato coming in as a note holds
+  Lead: mk({ w1: 'saw', w2: 'square', det: 0.1, mix: 0.45, sub: 0.25, cut: 0.55, res: 0.28, slope: 24, env: 0.66, fa: 0.02, fd: 0.5, fs: 0.45, fr: 0.3, kt: 0.6, vf: 0.4, drv: 0.3, a: 0.03, d: 0.5, s: 0.85, r: 0.35, lfoTarget: 'pitch', lfoRate: 0.78, lfoDepth: 0.24, vd: 0.5, glide: 0.28, mono: true, cho: 0.2, drift: 0.2, level: 0.25 }),
+  // keys: an FM electric piano (a DX's): a soft round tone, a glassy ping as each note starts, brighter the harder you play
+  Keys: mk({ w1: 'fm', fmr: 1, fmi: 1.5, fmd: 0.6, fms: 0.12, tine: 0.55, w2: 'sine', det: 0, mix: 0, cut: 0.85, a: 0, d: 0.86, s: 0.12, r: 0.5, va: 0.7, cho: 0.55, chr: 0.2, wid: 0.35, level: 0.7 }),
+  // an organ: drawbars, the percussion, the key click, through a spinning speaker
+  Organ: mk({ w1: 'organ', bars: '888000000', perc: 0.6, click: 0.35, w2: 'sine', det: 0, mix: 0, cut: 0.86, drv: 0.18, a: 0.005, d: 0.3, s: 1, r: 0.18, lfoTarget: 'amp', lfoRate: 0.84, lfoDepth: 0.22, cho: 0.65, chr: 1, wid: 0.25, va: 0, level: 0.19 }),
+  // brass: two saws, the filter swelling open as the note starts, a late vibrato, a little old-synth drift
+  Brass: mk({ w1: 'saw', w2: 'saw', det: 0.1, mix: 0.5, sub: 0.15, cut: 0.36, res: 0.12, env: 0.78, fa: 0.42, fd: 0.58, fs: 0.5, fr: 0.35, kt: 0.5, vf: 0.5, a: 0.3, d: 0.55, s: 0.85, r: 0.4, lfoTarget: 'pitch', lfoRate: 0.72, lfoDepth: 0.14, vd: 0.55, cho: 0.35, chr: 0.15, wid: 0.35, drift: 0.4, va: 0.5, level: 0.45 }),
+  // a bell: FM a little out of tune with itself (3.5 times), ringing a long time
+  Bell: mk({ w1: 'fm', fmr: 3.5, fmi: 3.2, fmd: 0.78, fms: 0.05, w2: 'sine', det: 0.93, mix: 0.1, cut: 0.9, a: 0, d: 0.93, s: 0, r: 0.82, cho: 0.4, chr: 0.2, wid: 0.55, va: 0.7, level: 0.55 }),
+  // arp: the held keys one after another in sixteenths, up two octaves: a thin pulse through a quick, ringing filter
+  Arp: mk({ w1: 'pulse', pw: 0.22, pwm: 0.2, w2: 'saw', det: 0.08, mix: 0.3, sub: 0.1, cut: 0.56, res: 0.38, slope: 24, env: 0.74, fa: 0, fd: 0.48, fs: 0.2, fr: 0.2, kt: 0.6, vf: 0.3, a: 0, d: 0.5, s: 0.38, r: 0.35, arp: 'up', arpOct: 2, cho: 0.3, chr: 0.2, wid: 0.5, level: 0.85 }),
+  // vox: saws through a singing vowel (CUTOFF picks it), opening from "o" towards "a", a late vibrato
+  Vox: mk({ w1: 'saw', w2: 'saw', det: 0.12, mix: 0.5, sub: 0.15, noise: 0.12, ftype: 'vowel', cut: 0.38, res: 0.35, env: 0.6, fa: 0.62, fd: 0.7, fs: 0.8, fr: 0.5, a: 0.45, d: 0.6, s: 0.95, r: 0.55, lfoTarget: 'pitch', lfoRate: 0.76, lfoDepth: 0.2, vd: 0.4, cho: 0.6, chr: 0.15, wid: 0.4, drift: 0.3, va: 0.5, level: 0.41 }),
+  // chip: a thin pulse like an old games machine, the vibrato coming in late
+  Chip: mk({ w1: 'pulse', pw: 0.25, pwm: 0, w2: 'square', det: 0, mix: 0, cut: 1, res: 0, a: 0, d: 0.4, s: 0.7, r: 0.12, lfoTarget: 'pitch', lfoRate: 0.84, lfoDepth: 0.22, vd: 0.45, va: 0.3, level: 0.4 }),
+  // the sampled sounds
+  Choir: smp('choir', { a: 0.3, r: 0.6, cho: 0.3, wid: 0.4, level: 0.16 }),
+  Ooh: smp('ooh', { a: 0.45, r: 0.62, cho: 0.3, wid: 0.4, level: 0.18 }),
+  Strings: smp('strings', { a: 0.45, r: 0.6, cho: 0.35, chr: 0.25, wid: 0.5, level: 0.27 }),
+  Piano: smp('piano', { cut: 0.8, vf: 1, kt: 0.6, r: 0.38, wid: 0.5, va: 0.8, level: 0.55 }),
+  'E.Piano': smp('epiano', { cut: 0.78, vf: 0.9, r: 0.4, lfoTarget: 'amp', lfoRate: 0.62, lfoDepth: 0.3, cho: 0.45, wid: 0.4, va: 0.8, level: 0.62 }),
+  Vibes: smp('vibes', { r: 0.62, lfoTarget: 'amp', lfoRate: 0.79, lfoDepth: 0.55, wid: 0.45, level: 0.55 }),
+  Marimba: smp('marimba', { cut: 0.8, r: 0.45, wid: 0.45, level: 0.61 }),
+  'Music Box': smp('musicbox', { cut: 1, vf: 0.3, r: 0.66, wid: 0.35, level: 0.55 }),
+  Kalimba: smp('kalimba', { r: 0.55, wid: 0.35, level: 0.54 }),
+  'Steel Drum': smp('steel', { r: 0.55, wid: 0.35, cho: 0.2, level: 0.45 }),
+  Harp: smp('harp', { r: 0.68, wid: 0.55, level: 0.48 }),
+  Guitar: smp('guitar', { r: 0.48, wid: 0.3, level: 0.51 }),
+  Harpsichord: smp('harpsi', { cut: 1, vf: 0.2, r: 0.35, wid: 0.45, level: 0.42 }),
+  Accordion: smp('accordion', { a: 0.3, r: 0.38, wid: 0.25, cho: 0.25, level: 0.29 }),
+  'Pan Flute': smp('panflute', { a: 0.35, r: 0.5, wid: 0.25, level: 0.34 }),
+};
+export const PRESET_ORDER = ['Pad', 'Super', 'Pluck', 'Bass', 'Sub', 'Reese', 'Acid', 'Lead', 'Keys', 'Organ', 'Brass', 'Bell', 'Arp', 'Vox', 'Chip'];
 export const SAMPLED_ORDER = ['Choir', 'Ooh', 'Strings', 'Piano', 'E.Piano', 'Vibes', 'Marimba', 'Music Box', 'Kalimba', 'Steel Drum', 'Harp', 'Guitar', 'Harpsichord', 'Accordion', 'Pan Flute'];
 
 export const TRACK_DEFAULT: TrackSet = { vol: 0.75, pitch: 0.5, decay: 0.5, tone: 0.5, mute: false, solo: false };
@@ -320,6 +365,12 @@ export function checkSynth(x: unknown, d: SynthSet): SynthSet {
   s.arp = one(o.arp, ARP_MODES, d.arp);
   s.arpRate = int(o.arpRate, d.arpRate, 0, 3);
   s.arpOct = int(o.arpOct, d.arpOct, 1, 3);
+  // (the no-knob settings: a sound saved before they existed gets none of them, whatever `d` has)
+  for (const k of ['cho', 'chr', 'wid', 'drv', 'kt', 'vf', 'va', 'vd', 'drift', 'pw', 'pwm', 'fms', 'tine', 'perc', 'click', 'fmd'] as const) s[k] = num(o[k], TONE[k]);
+  s.fmr = typeof o.fmr === 'number' && isFinite(o.fmr) ? Math.max(0.25, Math.min(16, o.fmr)) : TONE.fmr;
+  s.fmi = typeof o.fmi === 'number' && isFinite(o.fmi) ? Math.max(0, Math.min(12, o.fmi)) : TONE.fmi;
+  s.slope = o.slope === 24 ? 24 : 12;
+  s.bars = typeof o.bars === 'string' && /^[0-8]{9}$/.test(o.bars) ? o.bars : TONE.bars;
   return s;
 }
 
